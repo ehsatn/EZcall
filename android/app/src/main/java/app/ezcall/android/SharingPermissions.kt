@@ -1,16 +1,18 @@
 package app.ezcall.android
 
 import android.Manifest.permission
+import android.os.Build
 
 internal object SharingPermissions {
-    val nearby = arrayOf(permission.BLUETOOTH_ADVERTISE, permission.BLUETOOTH_CONNECT)
+    fun nearby(sdkInt: Int): Array<String> = if (sdkInt >= Build.VERSION_CODES.S)
+        arrayOf(permission.BLUETOOTH_ADVERTISE, permission.BLUETOOTH_CONNECT) else emptyArray()
 
     fun missing(
-        selected: Set<Feature>, includeNearby: Boolean, includeNotifications: Boolean,
+        selected: Set<Feature>, includeNearby: Boolean, includeNotifications: Boolean, sdkInt: Int,
         hasPermission: (String) -> Boolean
     ): Array<String> = buildSet {
         selected.forEach { addAll(it.permissions) }
-        if (includeNearby) addAll(nearby)
+        if (includeNearby) addAll(nearby(sdkInt))
         if (includeNotifications) add(permission.POST_NOTIFICATIONS)
     }.filterNot(hasPermission).toTypedArray()
 

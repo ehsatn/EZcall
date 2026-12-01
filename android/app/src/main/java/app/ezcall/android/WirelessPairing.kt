@@ -1,6 +1,7 @@
 package app.ezcall.android
 
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,6 +10,7 @@ import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import io.github.muntashirakon.adb.PairingConnectionCtx
@@ -18,6 +20,11 @@ class WirelessPairing : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val expiresAt = intent.getLongExtra(EXPIRY, 0)
         if (expiresAt <= SystemClock.elapsedRealtime()) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            context.getSystemService(KeyguardManager::class.java).isDeviceLocked) {
+            showPrompt(context, expiresAt, context.ezcallContext().getString(R.string.s_wireless_leave_open))
+            return
+        }
         val notifications = context.getSystemService(NotificationManager::class.java)
         val input = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(CODE)
         val entry = parse(input)
@@ -104,8 +111,9 @@ class WirelessPairing : BroadcastReceiver() {
                 PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_ONE_SHOT)
             val code = RemoteInput.Builder(CODE).setLabel(context.ezcallContext().getString(R.string.s_wireless_code)).build()
             val action = Notification.Action.Builder(null, context.ezcallContext().getString(R.string.s_wireless_enter), reply)
-                .setAuthenticationRequired(true).setAllowGeneratedReplies(false).addRemoteInput(code).build()
-            notifications.notify(NOTICE_ID, notification(context, message).addAction(action).setTimeoutAfter(remaining).build())
+                .setAllowGeneratedReplies(false).addRemoteInput(code)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) action.setAuthenticationRequired(true)
+            notifications.notify(NOTICE_ID, notification(context, message).addAction(action.build()).setTimeoutAfter(remaining).build())
         }
 
         private fun notification(context: Context, message: String) = Notification.Builder(context, CHANNEL)

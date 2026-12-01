@@ -495,8 +495,10 @@ internal class RelayService : Service() {
             .setContentTitle(ezcallContext().getString(R.string.ez_brand))
             .setContentText(ezcallContext().getString(if (connected) R.string.s_relay_notice_connected else R.string.s_relay_notice_wait))
             .setContentIntent(main).setVisibility(Notification.VISIBILITY_SECRET)
-            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+                }
                 if (control != null) {
                     val action = Intent(this@RelayService, RelayService::class.java).setAction(ACTION_HANDSET_AUDIO)
                         .setData(Uri.fromParts("ezcall-audio", control.id, null))
@@ -1043,8 +1045,15 @@ internal class RelayService : Service() {
                 completeSms(id, "Wait for Android to finish sending the previous SMS.")
             else -> {
                 val manager = runCatching {
-                    val default = getSystemService(SmsManager::class.java)
-                    SenderSim(this).resolve(requestedSim, calls = false)?.let(default::createForSubscriptionId) ?: default
+                    val subscriptionId = SenderSim(this).resolve(requestedSim, calls = false)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        val default = getSystemService(SmsManager::class.java)
+                        if (subscriptionId == null) default else default.createForSubscriptionId(subscriptionId)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        if (subscriptionId == null) SmsManager.getDefault()
+                        else SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+                    }
                 }.getOrElse { return completeSms(id, SIM_UNAVAILABLE) }
                 val parts = runCatching { manager.divideMessage(text) }.getOrNull()
                 if (parts == null || parts.size !in 1..8) {
@@ -1648,8 +1657,8 @@ internal class RelayService : Service() {
             return number.toString().takeIf(DIALABLE::matches)
         }
 
-        fun hasBluetoothPermissions(context: Context) = context.hasPermission(permission.BLUETOOTH_ADVERTISE) &&
-            context.hasPermission(permission.BLUETOOTH_CONNECT)
+        fun hasBluetoothPermissions(context: Context) =
+            SharingPermissions.nearby(Build.VERSION.SDK_INT).all(context::hasPermission)
 
         internal fun nextRetryDelay(current: Long) = (current * 2).coerceAtMost(30_000L)
     }

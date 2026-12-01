@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import androidx.annotation.RequiresApi
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.DataInputStream
@@ -764,7 +765,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 }.getOrNull()
                 "$name=$present"
             }
-        val soc = "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL} (${Build.HARDWARE})"
+        val soc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+            "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL} (${Build.HARDWARE})" else Build.HARDWARE
         val header = buildString {
             appendLine("Component: uid=${Process.myUid()} sdk=${Build.VERSION.SDK_INT} android=${Build.VERSION.RELEASE} bridge=${AudioBridge.VERSION}")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}) soc=$soc")
@@ -888,7 +890,8 @@ private object AudioProcessContext {
             threadClass.field("mBoundApplication").set(activityThread, binding)
         }
         val system = threadClass.getDeclaredMethod("getSystemContext").invoke(activityThread) as Context
-        context = ProcessIdentity(system)
+        context = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) ProcessIdentityWithAttribution(system)
+            else ProcessIdentity(system)
         runCatching {
             val application = Application()
             ContextWrapper::class.java.field("mBase").set(application, context)
@@ -898,11 +901,15 @@ private object AudioProcessContext {
 
     private fun Class<*>.field(name: String) = getDeclaredField(name).apply { isAccessible = true }
 
-    private class ProcessIdentity(base: Context) : ContextWrapper(base) {
+    private open class ProcessIdentity(base: Context) : ContextWrapper(base) {
         override fun getPackageName() = identityPackage
         override fun getOpPackageName() = identityPackage
+        override fun getApplicationContext(): Context = this
+    }
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private class ProcessIdentityWithAttribution(base: Context) : ProcessIdentity(base) {
         override fun getAttributionSource(): AttributionSource =
             AttributionSource.Builder(uid).setPackageName(identityPackage).build()
-        override fun getApplicationContext(): Context = this
     }
 }

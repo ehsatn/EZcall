@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.content.Context
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.Process
@@ -132,7 +133,7 @@ internal object SenderNetworkControl {
                     13 -> true // WIFI_AP_STATE_ENABLED
                     else -> null
                 }
-                SenderNetwork.MOBILE_DATA -> if (canChangeData) {
+                SenderNetwork.MOBILE_DATA -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canChangeData) {
                     telephony?.isDataEnabledForReason(TelephonyManager.DATA_ENABLED_REASON_USER)
                 } else null
                 SenderNetwork.INTERNET -> if (canDisableWifi) {
@@ -160,8 +161,10 @@ internal object SenderNetworkControl {
                     }
                     manager.javaClass.getMethod("stopTethering", Int::class.javaPrimitiveType).invoke(manager, 0)
                 }
-                SenderNetwork.MOBILE_DATA -> checkNotNull(telephony)
-                    .setDataEnabledForReason(TelephonyManager.DATA_ENABLED_REASON_USER, enabled)
+                SenderNetwork.MOBILE_DATA -> {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+                    checkNotNull(telephony).setDataEnabledForReason(TelephonyManager.DATA_ENABLED_REASON_USER, enabled)
+                }
                 SenderNetwork.INTERNET, SenderNetwork.INTERNET_TOGGLE -> return setInternet(
                     enabled, ensureWifiOff = {
                         wifiEnabled() == false || disableWifi() && waitForState { wifiEnabled() == false }

@@ -1902,6 +1902,7 @@ class MainActivity : AppCompatActivity() {
         includeNotifications = setupChanges[SetupPermission.NOTIFICATIONS] == true && Build.VERSION.SDK_INT >= 33 &&
             (!getPreferences(MODE_PRIVATE).getBoolean("askedNotification", false) ||
                 shouldShowRequestPermissionRationale(permission.POST_NOTIFICATIONS)),
+        sdkInt = Build.VERSION.SDK_INT,
         hasPermission = ::hasPermission
     )
 
@@ -2126,7 +2127,7 @@ class MainActivity : AppCompatActivity() {
     private fun ensureBluetooth() {
         if (relayStarting) return
         connectionIssue = null
-        val needed = SharingPermissions.nearby
+        val needed = SharingPermissions.nearby(Build.VERSION.SDK_INT)
         if (needed.any { !hasPermission(it) }) {
             requestPermissions(needed, NEARBY)
             return

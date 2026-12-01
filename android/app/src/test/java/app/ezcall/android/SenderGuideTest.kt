@@ -49,11 +49,18 @@ class SenderGuideTest {
         val alreadyGranted = setOf(permission.READ_PHONE_STATE, permission.BLUETOOTH_CONNECT)
         assertEquals(setOf(permission.ANSWER_PHONE_CALLS, permission.CALL_PHONE, permission.READ_CONTACTS,
             permission.BLUETOOTH_ADVERTISE, permission.POST_NOTIFICATIONS),
-            SharingPermissions.missing(selected, includeNearby = true, includeNotifications = true,
+            SharingPermissions.missing(selected, includeNearby = true, includeNotifications = true, sdkInt = 33,
                 alreadyGranted::contains).toSet())
         assertEquals(setOf(permission.ANSWER_PHONE_CALLS, permission.CALL_PHONE, permission.READ_CONTACTS),
-            SharingPermissions.missing(selected, includeNearby = false, includeNotifications = false,
+            SharingPermissions.missing(selected, includeNearby = false, includeNotifications = false, sdkInt = 33,
                 alreadyGranted::contains).toSet())
+    }
+
+    @Test fun android11SetupDoesNotRequestAndroid12BluetoothPermissions() {
+        assertEquals(setOf(permission.READ_CONTACTS), SharingPermissions.missing(
+            setOf(Feature.CONTACTS), includeNearby = true, includeNotifications = false, sdkInt = 30,
+            hasPermission = { false }
+        ).toSet())
     }
 
     @Test fun deniedCallAlertsKeepDependentSharingOffEvenIfTheirPermissionsWereGranted() {
