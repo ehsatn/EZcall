@@ -186,6 +186,7 @@ h1 span { display: block; color: var(--accent); }
 }
 .steps h3 { font-size: 1.19rem; }
 .steps p { margin-block-start: .35rem; color: var(--muted); text-wrap: pretty; }
+.setup-guide-link { margin-block-start: 1.15rem; }
 
 .audio-guides { margin-block-start: clamp(1.6rem, 4vw, 3.1rem); }
 .guide-intro { margin-block-end: 1.05rem; }
