@@ -14,7 +14,7 @@
 
 با ایزی‌کال می‌توانید از آیفون یا گوشی اندرویدی دوم، با سیم‌کارت گوشی اندرویدی اول تماس بگیرید، به تماس‌ها پاسخ دهید و پیامک بفرستید. دو گوشی باید در برد بلوتوث یکدیگر باشند. گیرنده به سیم‌کارت، حساب کاربری یا اینترنت نیاز ندارد. تماس و پیامک از شبکهٔ اپراتورِ فرستنده عبور می‌کند.
 
-[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-2026-12-01/ezcall-sender-0.1.43-release.apk
+[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-2026-12-01-2/ezcall-sender-0.1.44-release.apk
 [download-receiver]: https://github.com/ehsatn/EZcall/releases/download/android-2026-12-01/ezcall-receiver-0.1.30-release.apk
 [join-testflight]: https://testflight.apple.com/join/gRnJCZ5E
 
@@ -22,7 +22,7 @@
 
 | دستگاه | فایل | پیش‌نیاز |
 | --- | --- | --- |
-| اندروید دارای سیم‌کارت | [فرستنده ۰٫۱٫۴۳ · APK][download-sender] | اندروید ۱۲ یا بالاتر، قابلیت تماس و پشتیبانی از اعلان حضور به‌عنوان دستگاه جانبی بلوتوث کم‌مصرف (BLE) |
+| اندروید دارای سیم‌کارت | [فرستنده ۰٫۱٫۴۴ · APK][download-sender] | اندروید ۱۱ یا بالاتر، قابلیت تماس و پشتیبانی از اعلان حضور به‌عنوان دستگاه جانبی بلوتوث کم‌مصرف (BLE) |
 | گوشی اندرویدی دوم | [گیرنده ۰٫۱٫۳۰ · APK][download-receiver] | اندروید ۱۲ یا بالاتر و BLE |
 | آیفون | [پیوستن به EasyCall Relay در TestFlight][join-testflight] | iOS ۱۷ یا بالاتر و برنامهٔ TestFlight |
 

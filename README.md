@@ -10,7 +10,7 @@
 
 ezcall displays Android calls and SMS on an iPhone or a second Android phone and syncs a copy of Android contacts. The phones communicate over Bluetooth Low Energy. Linking and everyday use work without a server, account or Internet connection. Android runs a visible background relay that reconnects automatically after pairing. Support is optional and every relay feature is free.
 
-[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-2026-12-01/ezcall-sender-0.1.43-release.apk
+[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-2026-12-01-2/ezcall-sender-0.1.44-release.apk
 [download-receiver]: https://github.com/ehsatn/EZcall/releases/download/android-2026-12-01/ezcall-receiver-0.1.30-release.apk
 [join-testflight]: https://testflight.apple.com/join/gRnJCZ5E
 
@@ -18,7 +18,7 @@ ezcall displays Android calls and SMS on an iPhone or a second Android phone and
 
 | Device | Release file | Requirements |
 | --- | --- | --- |
-| Android with the SIM | [Sender 0.1.43 · APK][download-sender] | Android 12+, telephony and BLE peripheral advertising |
+| Android with the SIM | [Sender 0.1.44 · APK][download-sender] | Android 11+, telephony and BLE peripheral advertising |
 | Second Android phone | [Receiver 0.1.30 · APK][download-receiver] | Android 12+ and BLE |
 | iPhone | [Join EasyCall Relay on TestFlight][join-testflight] | iOS 17+ and the TestFlight app |
 
@@ -26,7 +26,7 @@ Open the APK on the phone that will perform that role and follow Android’s ins
 
 ## Set up a sending and receiving phone
 
-1. On Android 12 or later, install the Sender APK from the table above on a phone that supports BLE peripheral advertising. To build it yourself, open the `android` directory in Android Studio and follow the [Android build instructions](android/README.md).
+1. On Android 11 or later, install the Sender APK from the table above on a phone that supports BLE peripheral advertising. To build it yourself, open the `android` directory in Android Studio and follow the [Android build instructions](android/README.md).
 2. On the receiving phone, install the Android Receiver APK or open the TestFlight invitation from the table above. The iPhone app uses Liquid Glass on iOS 26 or later. [Android Receiver instructions](android/receiver/README.md) · [iOS build instructions](ios/README.md)
 3. On the sender, open **Connection → Start pairing**, choose what to share and show the QR. Optional call audio setup is under **Settings**. On the receiving phone, scan the Android QR and grant Bluetooth access. Allow notifications for incoming calls and SMS.
 4. On iPhone, tap the gear at the top left of **Recents**, then **Test Connection**. Use the bottom tabs for **Recents**, **Contacts**, **Keypad** and **Messages**. In **Messages**, search or tap the compose button to send an SMS. Sending uses the Android SIM and requires **Send SMS** on the sender.
@@ -40,7 +40,7 @@ The app uses its own calls, SMS and contacts views. Without call control, an inc
 
 | Platform | Stack | Primary guides |
 | --- | --- | --- |
-| Android 12+ | Kotlin, Android BLE GATT server for the sender, central for the receiver, and foreground services | [BLE overview](https://developer.android.com/develop/connectivity/bluetooth/ble/ble-overview) · [Bluetooth permissions](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions) · [GATT server](https://developer.android.com/reference/android/bluetooth/BluetoothGattServer) · [Foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types) · [SMS APIs](https://developer.android.com/reference/android/provider/Telephony.Sms) · [Contacts Provider](https://developer.android.com/identity/providers/contacts-provider) |
+| Android 11+ Sender, Android 12+ Receiver | Kotlin, Android BLE GATT server for the sender, central for the receiver, and foreground services | [BLE overview](https://developer.android.com/develop/connectivity/bluetooth/ble/ble-overview) · [Bluetooth permissions](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions) · [GATT server](https://developer.android.com/reference/android/bluetooth/BluetoothGattServer) · [Foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types) · [SMS APIs](https://developer.android.com/reference/android/provider/Telephony.Sms) · [Contacts Provider](https://developer.android.com/identity/providers/contacts-provider) |
 | iOS 17+ | SwiftUI, Core Bluetooth central/restoration and local notifications | [Central programming guide](https://developer.apple.com/library/archive/documentation/NetworkingInternetWeb/Conceptual/CoreBluetooth_concepts/PerformingCommonCentralRoleTasks/PerformingCommonCentralRoleTasks.html) · [Bluetooth background execution](https://developer.apple.com/library/archive/documentation/NetworkingInternetWeb/Conceptual/CoreBluetooth_concepts/CoreBluetoothBackgroundProcessingForIOSApps/PerformingTasksWhileYourAppIsInTheBackground.html) · [Restoration limits](https://developer.apple.com/library/archive/qa/qa1962/_index.html) · [Local notifications](https://developer.apple.com/documentation/usernotifications/scheduling-a-notification-locally-from-your-app) · [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines) |
 
 - [Bluetooth protocol and test vectors](docs/protocol-v1.md)
