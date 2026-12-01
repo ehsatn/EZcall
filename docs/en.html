@@ -17,12 +17,13 @@
 <title>ezcall | Android calls and SMS on a second phone</title>
 <link href="assets/ezcall-app-icon.svg" rel="icon" sizes="any" type="image/svg+xml"/>
 <link href="assets/ezcall-app-icon.png?v=vector" rel="apple-touch-icon"/>
-<link href="site.css?v=20261129.2" rel="stylesheet"/>
+<link href="site.css?v=20261201.15" rel="stylesheet"/>
 <script src="landing.js" defer></script>
 </head>
-<body>
+<body id="top">
 <a class="skip" href="#main">Skip to content</a>
-<header class="site-header" id="top">
+<a class="guide-banner" href="guide-en.html">See the illustrated setup guide<svg class="icon forward-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-right"/></svg></a>
+<header class="site-header">
 <div class="header wrap">
 <a aria-label="ezcall home" class="brand" href="#top">
 <img alt="" height="44" src="assets/ezcall-app-icon.svg" width="44"/><span>ezcall</span>
@@ -44,9 +45,8 @@
 <section aria-labelledby="title" class="hero">
 <div class="hero-layout wrap">
 <div class="hero-copy">
-<p class="eyebrow">Bluetooth LE · End-to-end encryption</p>
 <h1 id="title">Your Android calls and texts <span>on a second phone</span></h1>
-<p class="hero-description">Answer calls, send texts and look up contacts on a nearby iPhone or Android phone using the SIM in your sending phone.</p>
+<p class="hero-description">Call and text on iPhone or Android using the Sender’s SIM.</p>
 <div class="actions">
 <a class="button primary" href="#download"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#download"/></svg>Download</a>
 <a class="button secondary" href="#how"><svg class="icon forward-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-right"/></svg>Pair your phones</a>
@@ -54,21 +54,6 @@
 </div>
 <figure class="hero-art">
 <div class="hero-devices">
-<svg aria-hidden="true" class="hero-routes" fill="none" focusable="false" preserveAspectRatio="none" viewBox="0 0 800 400">
-<defs>
-<linearGradient id="relay-midline">
-<stop offset="0" stop-color="#98b6ff"></stop>
-<stop offset=".28" stop-color="#98b6ff" stop-opacity=".65"></stop>
-<stop offset=".4" stop-color="#98b6ff" stop-opacity="0"></stop>
-<stop offset=".6" stop-color="#98b6ff" stop-opacity="0"></stop>
-<stop offset=".72" stop-color="#98b6ff" stop-opacity=".65"></stop>
-<stop offset="1" stop-color="#98b6ff"></stop>
-</linearGradient>
-</defs>
-<path class="route-outer" d="M0 155C136 155 149 44 289 44H511C651 44 664 155 800 155" vector-effect="non-scaling-stroke"></path>
-<path class="route-inner" d="M0 200C158 200 140 180 281 180H519C660 180 642 200 800 200" vector-effect="non-scaling-stroke"></path>
-<path class="route-outer" d="M0 245C136 245 149 340 289 340H511C651 340 664 245 800 245" vector-effect="non-scaling-stroke"></path>
-</svg>
 <img alt="Maryam calling the Android sender on SIM 1" class="hero-phone hero-phone-android" fetchpriority="high" height="1080" src="assets/ezcall-hero-android-maryam.webp" width="720"/>
 <span aria-hidden="true" class="hero-relay"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#bluetooth"/></svg></span>
 <img alt="The same call from Maryam on an iPhone without a SIM" class="hero-phone hero-phone-iphone" fetchpriority="high" height="1080" src="assets/ezcall-hero-iphone-maryam.webp" width="720"/>
@@ -111,15 +96,13 @@
 </div>
 <img alt="" height="500" loading="lazy" src="assets/ezcall-feature-internet.webp" width="500"/>
 </article>
-</div>
-</section>
-<section aria-labelledby="privacy-title" class="privacy wrap">
-<div class="privacy-panel">
-<span aria-hidden="true" class="privacy-icon"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#bluetooth"/></svg></span>
-<div>
-<h2 id="privacy-title">A direct, encrypted connection</h2>
-<p>The paired phones exchange data over end-to-end encrypted Bluetooth. No relay server handles your calls, messages or contacts.</p>
-</div>
+<article class="feature-card feature-privacy">
+  <div>
+    <h3><svg class="icon feature-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#bluetooth"/></svg>A direct, encrypted connection</h3>
+    <p>The paired phones exchange data over end-to-end encrypted Bluetooth. Call audio can travel directly to your second phone over the same Wi-Fi network or the Sender’s hotspot without using internet data.</p>
+  </div>
+  <img src="assets/ezcall-feature-privacy.webp" width="500" height="500" alt="" loading="lazy">
+</article>
 </div>
 </section>
 <section aria-labelledby="how-title" class="how wrap" id="how">
@@ -138,21 +121,20 @@
 <div><h3>Test the connection</h3><p>Tap <b>Test connection</b> on the receiver. Choose which call, SMS and contact features to share on the Sender and grant their individual permissions.</p></div>
 </li>
 </ol>
-<a class="button primary setup-guide-link" href="guide-en.html">Illustrated setup and user guide</a>
 <section class="audio-guides" id="audio-guides" aria-labelledby="audio-guides-title">
   <div class="guide-intro">
     <h3 id="audio-guides-title">Set up call audio</h3>
-    <p>To hear calls on the receiver, choose one of these methods on the sending Android phone. Call audio can travel over local Wi-Fi or Bluetooth.</p>
+    <p>Choose a setup method on the Sender. Call audio uses the same Wi-Fi network or the Sender’s hotspot without using internet data, and falls back to Bluetooth.</p>
   </div>
   <div class="guide-cards">
+    <a class="guide-card guide-card-shizuku" href="#shizuku">
+      <span class="guide-icon"><img class="guide-app-icon" src="assets/shizuku-icon.png" width="144" height="144" alt=""></span>
+      <span class="guide-card-copy"><strong>Shizuku</strong><span class="guide-recommended">Recommended</span><small>Use Shizuku on the Sender</small></span>
+      <svg class="icon guide-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-right"/></svg>
+    </a>
     <a class="guide-card guide-card-wifi" href="#wireless-debugging">
       <span class="guide-icon"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#wifi"/></svg></span>
       <span class="guide-card-copy"><strong>Wireless debugging</strong><small>Use Wi-Fi on the sending Android phone</small></span>
-      <svg class="icon guide-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-right"/></svg>
-    </a>
-    <a class="guide-card guide-card-shizuku" href="#shizuku">
-      <span class="guide-icon"><img class="guide-app-icon" src="assets/shizuku-icon.png" width="144" height="144" alt=""></span>
-      <span class="guide-card-copy"><strong>Shizuku</strong><small>Use Shizuku on the Sender</small></span>
       <svg class="icon guide-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-right"/></svg>
     </a>
     <a class="guide-card guide-card-usb" href="#usb-debugging">
@@ -223,92 +205,57 @@
 <div class="download wrap">
 <header class="section-intro">
 <h2 id="download-title">Download ezcall</h2>
-<p>Install Sender on the Android phone with your SIM and Receiver on the second phone. The Sender needs BLE peripheral advertising.</p>
 </header>
 <div class="platforms">
-<article class="platform">
-<header class="platform-header">
-<span aria-hidden="true" class="platform-icon"><svg class="icon" viewBox="0 0 152 89" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#mark-android"/></svg></span>
-<div><h3>Android</h3><p>Android 12 or later</p></div>
-</header>
-<ul class="platform-roles" role="list">
-<li><a class="platform-action" href="https://github.com/ehsatn/EZcall/releases/download/android-2026-12-01/ezcall-sender-0.1.43-release.apk">
-  <svg class="platform-brand platform-brand-github" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#mark-github"/></svg>
-  <span>Download Sender<small>Version 0.1.43 · APK</small></span><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#download"/></svg>
-</a></li>
-<li><a class="platform-action" href="https://github.com/ehsatn/EZcall/releases/download/android-2026-12-01/ezcall-receiver-0.1.30-release.apk">
-  <svg class="platform-brand platform-brand-github" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#mark-github"/></svg>
-  <span>Download Receiver<small>Version 0.1.30 · APK</small></span><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#download"/></svg>
-</a></li>
-</ul>
-<a class="platform-release" href="https://github.com/ehsatn/EZcall/releases/latest" id="android-download">Release notes<svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-up-right"/></svg></a>
+<article class="platform platform-sender">
+  <header class="platform-header">
+    <span aria-hidden="true" class="platform-icon"><svg class="icon" viewBox="0 0 152 89" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#mark-android"/></svg></span>
+    <div><h3>Android Sender</h3><p>Android 12 or later</p></div>
+  </header>
+  <a class="platform-action" href="https://github.com/ehsatn/EZcall/releases/download/android-2026-12-01/ezcall-sender-0.1.43-release.apk">
+    <svg class="platform-brand platform-brand-github" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#mark-github"/></svg>
+    <span>Download Sender<small>Version 0.1.43 · APK</small></span><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#download"/></svg>
+  </a>
+  <a class="platform-release" href="https://github.com/ehsatn/EZcall/releases/latest" id="android-download">Release notes<svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-up-right"/></svg></a>
 </article>
-<article class="platform platform-ios">
-<header class="platform-header">
-<span aria-hidden="true" class="platform-icon"><svg class="icon" viewBox="0 0 17 20" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#mark-apple"/></svg></span>
-<div><h3>iPhone</h3><p>Receiver · iOS 17 or later</p></div>
-</header>
-<ul class="platform-roles" role="list">
-<li><a class="platform-action" href="https://testflight.apple.com/join/gRnJCZ5E">
-  <img class="platform-brand platform-brand-testflight" src="assets/testflight-icon.jpg" width="100" height="100" alt="">
-  <span>Get it on TestFlight<small>EasyCall Relay</small></span><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-up-right"/></svg>
-</a></li>
-</ul>
-<a class="platform-release" href="https://github.com/ehsatn/EZcall/blob/main/ios/README.md" id="ios-download">Build with Xcode<svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-up-right"/></svg></a>
+<article class="platform">
+  <header class="platform-header">
+    <span aria-hidden="true" class="platform-icon"><svg class="icon" viewBox="0 0 152 89" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#mark-android"/></svg></span>
+    <div><h3>Android Receiver</h3><p>Android 12 or later</p></div>
+  </header>
+  <a class="platform-action" href="https://github.com/ehsatn/EZcall/releases/download/android-2026-12-01/ezcall-receiver-0.1.30-release.apk">
+    <svg class="platform-brand platform-brand-github" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#mark-github"/></svg>
+    <span>Download Receiver<small>Version 0.1.30 · APK</small></span><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#download"/></svg>
+  </a>
+</article>
+<article class="platform">
+  <header class="platform-header">
+    <span aria-hidden="true" class="platform-icon"><svg class="icon" viewBox="0 0 17 20" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#mark-apple"/></svg></span>
+    <div><h3>iPhone Receiver</h3><p>iOS 17 or later</p></div>
+  </header>
+  <a class="platform-action" href="https://testflight.apple.com/join/gRnJCZ5E">
+    <img class="platform-brand platform-brand-testflight" src="assets/testflight-icon.jpg" width="100" height="100" alt="">
+    <span>Get it on TestFlight<small>EasyCall Relay</small></span><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-up-right"/></svg>
+  </a>
+  <a class="platform-release" href="https://github.com/ehsatn/EZcall/blob/main/ios/README.md" id="ios-download">Build with Xcode<svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-up-right"/></svg></a>
 </article>
 </div>
 </div>
 </section>
 <section class="project wrap" aria-label="Support and source code">
   <div class="project-panel">
-    <article class="project-section project-support" id="support">
-      <header class="project-heading">
-        <span class="project-icon"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#heart"/></svg></span>
-        <div><h2>Support ezcall</h2><p>Contributions are optional. All features stay free.</p></div>
-      </header>
-      <h3 class="support-kind">Financial support</h3>
-      <ul class="wallets" role="list">
-        <li class="wallet">
-          <div class="wallet-heading">
-            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#wallet"/></svg>
-            <h4 id="wallet-tron-title" lang="en" dir="ltr">TRON</h4>
-            <span class="wallet-assets" lang="en" dir="ltr">USDT · TRC20</span>
-          </div>
-          <div class="wallet-address">
-            <code id="wallet-tron" dir="ltr">TU9wqZRsxcMUsMiButMX9awBg8zxZWA7Mq</code>
-            <button type="button" class="support-action" hidden data-copy="#wallet-tron" data-copied="Address copied" data-copy-failed="Could not copy" aria-describedby="wallet-tron-title"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#copy"/></svg><span aria-live="polite">Copy address</span></button>
-          </div>
-        </li>
-        <li class="wallet">
-          <div class="wallet-heading">
-            <svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#wallet"/></svg>
-            <h4 id="wallet-ethereum-title" lang="en" dir="ltr">Ethereum Mainnet</h4>
-            <span class="wallet-assets" lang="en" dir="ltr">USDT (ERC20) · ETH</span>
-          </div>
-          <div class="wallet-address">
-            <code id="wallet-ethereum" dir="ltr">0xFe8aa49dC021c8ceF13f19006aC1f526CA413b1e</code>
-            <button type="button" class="support-action" hidden data-copy="#wallet-ethereum" data-copied="Address copied" data-copy-failed="Could not copy" aria-describedby="wallet-ethereum-title"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#copy"/></svg><span aria-live="polite">Copy address</span></button>
-          </div>
-        </li>
-      </ul>
-      <p class="project-note">When sending a contribution, select the network shown for that wallet.</p>
-      <div class="project-star">
-        <h3 class="support-kind">Non-financial support</h3>
-        <a class="support-action" href="https://github.com/ehsatn/EZcall"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#star"/></svg><span>Star ezcall on GitHub</span></a>
-      </div>
-    </article>
     <article class="project-section project-community" id="opensource">
       <header class="project-heading">
         <span class="project-icon"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#code"/></svg></span>
-        <div><h2>Open source and community</h2><p>The Sender and both receivers are MIT-licensed. Find the build instructions and Bluetooth protocol in the repository.</p></div>
+        <div><h2>Open source and community</h2><p>Find the MIT-licensed source, build instructions and protocol docs on GitHub.</p></div>
       </header>
       <div class="project-actions">
-        <a class="support-action" id="source-link" href="https://github.com/ehsatn/EZcall"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#code"/></svg><span>View the source on GitHub</span></a>
-        <a class="support-action" href="https://github.com/ehsatn/EZcall/issues"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#message-text"/></svg><span>Send feedback or report an issue</span></a>
-        <button type="button" class="support-action" hidden data-copy="link[rel=canonical]" data-copied="Link copied" data-copy-failed="Could not copy"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#share"/></svg><span aria-live="polite">Copy the ezcall link</span></button>
-        <a class="support-action" href="https://testflight.apple.com/join/gRnJCZ5E"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#notch-display-phone"/></svg><span>Try the iPhone beta</span></a>
+        <a class="support-action" id="source-link" href="https://github.com/ehsatn/EZcall"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#code"/></svg><span>Code on GitHub</span></a>
+        <a class="support-action" href="https://github.com/ehsatn/EZcall/issues"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#message-text"/></svg><span>Report an issue</span></a>
+        <button type="button" class="support-action" hidden data-copy="link[rel=canonical]" data-copied="Link copied" data-copy-failed="Could not copy"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#share"/></svg><span aria-live="polite">Copy link</span></button>
+        <a class="support-action" href="https://testflight.apple.com/join/gRnJCZ5E"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#notch-display-phone"/></svg><span>iPhone beta</span></a>
       </div>
-      <p class="project-note">When reporting a problem, include both phone models and app versions. Leave out phone numbers, messages and pairing codes.</p>
+      <p class="project-note">Include phone models and app versions in reports. Leave out phone numbers, messages and pairing codes.</p>
     </article>
   </div>
 </section>
@@ -328,7 +275,7 @@
       </details>
       <details>
       <summary>Do I need internet or Wi-Fi?<span class="faq-toggle"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#chevron-down"/></svg></span></summary>
-      <p>Pairing and everyday relay use Bluetooth and require no internet connection or account. The Wireless debugging method for optional call audio uses Wi-Fi. See all <a href="#audio-guides">call-audio setup methods</a>.</p>
+      <p>Pairing and data relay use Bluetooth and require no internet connection or account. Call audio can also travel over the same Wi-Fi network or the Sender’s hotspot without using internet data. See all <a href="#audio-guides">call-audio setup methods</a>.</p>
       </details>
       <details>
       <summary>What happens outside Bluetooth range?<span class="faq-toggle"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#chevron-down"/></svg></span></summary>
@@ -357,16 +304,52 @@
     </div>
   </div>
 </section>
+<section class="project-support" id="support" aria-labelledby="support-title">
+  <div class="wrap">
+  <header class="project-heading">
+    <span class="project-icon" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#heart"/></svg></span>
+    <h2 id="support-title">Support ezcall</h2>
+  </header>
+  <div class="support-options">
+    <ul class="wallets" role="list">
+      <li class="wallet">
+        <div class="wallet-heading">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#wallet"/></svg>
+          <h3 id="wallet-tron-title" lang="en" dir="ltr">TRON</h3>
+          <span class="wallet-assets" lang="en" dir="ltr">USDT · TRC20</span>
+        </div>
+        <div class="wallet-address">
+          <code id="wallet-tron" dir="ltr">TU9wqZRsxcMUsMiButMX9awBg8zxZWA7Mq</code>
+          <button type="button" class="support-action" hidden data-copy="#wallet-tron" data-copied="Address copied" data-copy-failed="Could not copy" aria-describedby="wallet-tron-title"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#copy"/></svg><span aria-live="polite">Copy address</span></button>
+        </div>
+      </li>
+      <li class="wallet">
+        <div class="wallet-heading">
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#wallet"/></svg>
+          <h3 id="wallet-ethereum-title" lang="en" dir="ltr">Ethereum Mainnet</h3>
+          <span class="wallet-assets" lang="en" dir="ltr">USDT (ERC20) · ETH</span>
+        </div>
+        <div class="wallet-address">
+          <code id="wallet-ethereum" dir="ltr">0xFe8aa49dC021c8ceF13f19006aC1f526CA413b1e</code>
+          <button type="button" class="support-action" hidden data-copy="#wallet-ethereum" data-copied="Address copied" data-copy-failed="Could not copy" aria-describedby="wallet-ethereum-title"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#copy"/></svg><span aria-live="polite">Copy address</span></button>
+        </div>
+      </li>
+    </ul>
+    <a class="support-action" href="https://github.com/ehsatn/EZcall"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#star"/></svg><span>Star ezcall on GitHub</span></a>
+  </div>
+  </div>
+</section>
 </main>
-<footer class="footer">
+<footer class="footer landing-footer">
 <div class="footer-inner wrap">
 <div class="footer-brand">
 <a aria-label="ezcall home" class="brand" href="#top">
 <img alt="" height="44" src="assets/ezcall-app-icon.svg" width="44"/><span>ezcall</span>
 </a>
-<p>Calls and texts from your Android SIM on a second phone</p>
+<p>EZcall lets you use your Android phone’s calls, texts and contacts on a second iPhone or Android phone.</p>
 </div>
 <nav aria-label="Footer navigation" class="footer-nav">
+<p class="footer-label">Quick links</p>
 <a href="#features">Features</a>
 <a href="#how">Setup</a>
 <a href="#download">Download</a>
@@ -374,9 +357,21 @@
 <a href="#support">Support</a>
 <a href="#faq">FAQ</a>
 </nav>
-<a class="footer-top" href="#top">Back to top</a>
+<div class="footer-socials">
+  <a class="footer-channel" href="https://t.me/ezcallapp">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M22.1 3.2 18.9 21c-.2 1.1-.9 1.4-1.8.8l-5-3.7-2.4 2.3c-.3.3-.5.5-1 .5l.4-5.2 9.4-8.5c.4-.4-.1-.6-.6-.3L6.3 14.2l-5-1.6c-1.1-.3-1.1-1.1.2-1.6L20.9 3c.9-.3 1.6.2 1.2 1.7Z"/></svg>
+    <span>Telegram channel<bdi dir="ltr">@ezcallapp</bdi></span>
+  </a>
+  <a class="footer-channel" href="https://www.instagram.com/ezcall.app/">
+    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="17.5" cy="6.5" r="1.2" fill="currentColor"/></svg>
+    <span>Instagram page<bdi dir="ltr">@ezcall.app</bdi></span>
+  </a>
 </div>
-  <p class="footer-credit wrap">Android robot artwork by Google, used under the <a href="https://creativecommons.org/licenses/by/3.0/">Creative Commons 3.0 Attribution License</a>. Android is a trademark of Google LLC.</p>
+</div>
+  <div class="footer-bottom wrap">
+    <p class="footer-credit">Android robot artwork by Google, used under the <a href="https://creativecommons.org/licenses/by/3.0/">Creative Commons 3.0 Attribution License</a>. Android is a trademark of Google LLC.</p>
+    <a class="footer-top" href="#top">Back to top</a>
+  </div>
 </footer>
 </body>
 </html>
