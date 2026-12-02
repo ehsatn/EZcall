@@ -196,4 +196,6 @@
     <string name="s_audio_mode_help">Automatic starts every call in Normal. If Android loses that audio route, it can try Redirect once. Normal keeps this phone’s microphone on and mutes or lowers its call volume during the relay. Changes apply from the next call.</string>
     <string name="s_audio_mode_help_label">About call audio modes</string>
     <string name="s_audio_requires_android_13">Two-way call audio requires Android 13 or later and a compatible sending phone. On this phone you can still control calls from the receiver while the sound stays here.</string>
+    <string name="s_relay_open_call_audio">Call audio controls</string>
+    <string name="s_android_setting_unchanged">The Android setting is unchanged.</string>
 </resources>

@@ -194,4 +194,6 @@
     <string name="s_audio_mode_help">يبدأ الوضع التلقائي كل مكالمة بالوضع العادي. إذا فقد Android مسار الصوت، يمكنه تجربة تحويل الصوت مرة واحدة. في الوضع العادي يبقى ميكروفون هذا الهاتف نشطًا ويُكتم صوت المكالمة عليه أو يُخفّض. يسري التغيير من المكالمة التالية.</string>
     <string name="s_audio_mode_help_label">حول أوضاع صوت المكالمات</string>
     <string name="s_audio_requires_android_13">يتطلب نقل صوت المكالمة في الاتجاهين Android 13 أو أحدث وهاتفًا مُرسِلًا متوافقًا. يمكنك التحكم بالمكالمات من الهاتف المُستقبِل وسيبقى الصوت على هذا الهاتف.</string>
+    <string name="s_relay_open_call_audio">التحكم في صوت المكالمة</string>
+    <string name="s_android_setting_unchanged">لم يتغيّر إعداد Android.</string>
 </resources>

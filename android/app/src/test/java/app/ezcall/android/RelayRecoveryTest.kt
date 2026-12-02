@@ -7,6 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RelayRecoveryTest {
+    @Test fun handsetControlFollowsTheOwnedCallEvenBetweenAudioAttempts() {
+        val active = RelayService.Call("call", "", 0, "active")
+        assertTrue(active.canShowHandsetAudio("call", legacyRinging = false))
+        assertFalse(active.canShowHandsetAudio("other", legacyRinging = false))
+        assertFalse(active.canShowHandsetAudio(null, legacyRinging = true))
+        assertFalse(active.copy(state = "ended").canShowHandsetAudio("call", legacyRinging = true))
+        assertTrue(active.copy(state = "ringing").canShowHandsetAudio(null, legacyRinging = true))
+    }
+
     @Test fun bluetoothPeerLabelKeepsNamesAndRemovesLayoutControls() {
         assertEquals("iPhone 15", bluetoothPeerLabel(" iPhone 15 "))
         assertEquals("گوشی‌ من", bluetoothPeerLabel("گوشی‌ من"))

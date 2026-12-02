@@ -191,4 +191,6 @@
     <string name="s_audio_mode_help">La modalità automatica avvia ogni chiamata in modalità normale. Se Android perde il percorso audio, può provare il reindirizzamento una volta. La modalità normale lascia attivo il microfono di questo telefono e silenzia o abbassa il volume della chiamata. La modifica vale dalla prossima chiamata.</string>
     <string name="s_audio_mode_help_label">Informazioni sulle modalità audio delle chiamate</string>
     <string name="s_audio_requires_android_13">Il trasferimento audio bidirezionale richiede Android 13 o versioni successive e un telefono trasmittente compatibile. Puoi controllare le chiamate dal ricevitore mentre l’audio resta su questo telefono.</string>
+    <string name="s_relay_open_call_audio">Controlli audio della chiamata</string>
+    <string name="s_android_setting_unchanged">L’impostazione di Android non è cambiata.</string>
 </resources>

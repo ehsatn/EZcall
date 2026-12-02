@@ -191,4 +191,6 @@
     <string name="s_audio_mode_help">El modo automático empieza cada llamada en el modo normal. Si Android pierde esa ruta de audio, puede probar el desvío una vez. El modo normal mantiene activo el micrófono de este teléfono y silencia o reduce el volumen de la llamada. El cambio se aplica desde la próxima llamada.</string>
     <string name="s_audio_mode_help_label">Información sobre los modos de audio de llamada</string>
     <string name="s_audio_requires_android_13">El audio bidireccional requiere Android 13 o posterior y un teléfono emisor compatible. En este teléfono puedes controlar las llamadas desde el receptor mientras el audio permanece aquí.</string>
+    <string name="s_relay_open_call_audio">Controles de audio de la llamada</string>
+    <string name="s_android_setting_unchanged">El ajuste de Android no ha cambiado.</string>
 </resources>

@@ -525,6 +525,7 @@ internal class RelayService : Service() {
         val main = PendingIntent.getActivity(this, 0, target, PendingIntent.FLAG_IMMUTABLE)
         val bluetoothOff = hasBluetoothPermissions(this) && getSystemService(BluetoothManager::class.java).adapter?.isEnabled == false
         val status = when {
+            control != null -> R.string.s_relay_open_call_audio
             connected -> R.string.s_relay_notice_connected
             bluetoothOff -> R.string.s_relay_wait_bt
             else -> R.string.s_relay_notice_wait
@@ -551,8 +552,8 @@ internal class RelayService : Service() {
 
     private fun callAudioControl(connected: Boolean) = call?.takeIf {
         connected && handsetAudioCall != it.id && Feature.CONTROL.active(this) &&
-            (it.state == "active" && (audioCall == it.id || audioRetry?.first == it.id) ||
-                !usingNativeCalls && it.state == "ringing" && supportsPstnCallAudio() && CallAudio.Setup.enabled(this))
+            supportsPstnCallAudio() && CallAudio.Setup.enabled(this) &&
+            it.canShowHandsetAudio(relayedCall?.takeIf { id -> owner.claim?.call == id }, legacyRinging = !usingNativeCalls)
     }
 
     private fun useHandsetAudio(id: String) {
@@ -2386,6 +2387,9 @@ internal class RelayService : Service() {
         internal fun nextRetryDelay(current: Long) = (current * 2).coerceAtMost(30_000L)
     }
 }
+
+internal fun RelayService.Call.canShowHandsetAudio(routedCall: String?, legacyRinging: Boolean) =
+    state == "active" && id == routedCall || state == "ringing" && legacyRinging
 
 internal class RelayBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

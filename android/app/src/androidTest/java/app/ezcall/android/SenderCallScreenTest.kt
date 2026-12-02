@@ -2,7 +2,6 @@ package app.ezcall.android
 
 import android.Manifest.permission
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -10,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -50,16 +50,31 @@ class SenderCallScreenTest {
         val device = UiDevice.getInstance(instrumentation)
         val context = ApplicationProvider.getApplicationContext<Context>()
         val button = By.desc(context.getString(R.string.s_use_handset_audio))
-        val launch = Intent(context, SenderDialerActivity::class.java).setAction(SenderDialerActivity.SHOW_RELAY_CALL)
-        instrumentation.runOnMainSync { RelayState.handsetAudioCallId = "test-call" }
-        try {
-            ActivityScenario.launch<SenderDialerActivity>(launch).use {
-                assertTrue(device.wait(Until.hasObject(button), 5_000))
+        val controls = By.text(context.getString(R.string.s_relay_open_call_audio))
+        val handoff = AtomicReference<String>()
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            device.wait(Until.findObject(By.text(context.getString(R.string.s_ui_skip_setup))), 3_000)?.click()
+            val previous = RelayState.current
+            try {
+                scenario.onActivity {
+                    RelayState.set(RelayState(running = true, connected = true))
+                    RelayState.useHandsetAudio = { handoff.set(it) }
+                    RelayState.handsetAudioCallId = "test-call"
+                }
+                assertFalse(device.hasObject(button))
+                requireNotNull(device.wait(Until.findObject(controls), 5_000)).click()
+                requireNotNull(device.wait(Until.findObject(button), 5_000)).click()
+                instrumentation.waitForIdleSync()
+                assertEquals("test-call", handoff.get())
                 device.pressHome()
                 assertTrue(device.wait(Until.gone(button), 5_000))
+            } finally {
+                instrumentation.runOnMainSync {
+                    RelayState.handsetAudioCallId = null
+                    RelayState.useHandsetAudio = null
+                    RelayState.set(previous)
+                }
             }
-        } finally {
-            instrumentation.runOnMainSync { RelayState.handsetAudioCallId = null }
         }
     }
 }

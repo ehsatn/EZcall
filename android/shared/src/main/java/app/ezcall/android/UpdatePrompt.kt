@@ -43,6 +43,10 @@ internal class UpdatePrompt(
     private var worker: Thread? = null
     private var stagedApk: File? = null
     private var waitingForInstallPermission: ReleaseUpdate? = null
+    private var selectedRelease: ReleaseUpdate? = null
+    private var checking = false
+    private var rotationState: Bundle? = null
+    private var afterRestore: (() -> Unit)? = null
 
     init {
         activity.lifecycle.addObserver(this)
@@ -50,6 +54,8 @@ internal class UpdatePrompt(
 
     fun check() {
         if (dialog?.isShowing == true) return
+        selectedRelease = null
+        checking = true
         run(UpdateMessage.CHECKING, UpdateMessage.NETWORK, operation = {
             latest(role, installed().versionName.orEmpty())
         }) { release ->
@@ -61,8 +67,15 @@ internal class UpdatePrompt(
         }
     }
 
-    fun savePending() = waitingForInstallPermission?.let { release ->
-        Bundle().apply {
+    fun savePending(): Bundle? {
+        rotationState?.let { return it }
+        val waiting = waitingForInstallPermission
+        val visible = dialog?.isShowing == true
+        val release = waiting ?: selectedRelease?.takeIf { visible }
+        if (release == null) return Bundle().takeIf { visible && checking && worker != null }
+            ?.apply { putBoolean("checking", true) }
+        return Bundle().apply {
+            putBoolean("waitingForPermission", waiting != null)
             putString("version", release.version)
             putString("url", release.url.toString())
             putLong("size", release.size)
@@ -71,35 +84,48 @@ internal class UpdatePrompt(
     }
 
     fun restorePending(state: Bundle) {
+        if (state.getBoolean("checking")) {
+            afterRestore = ::check
+            return
+        }
         val version = state.getString("version") ?: return
         val url = state.getString("url")?.let { runCatching { URI(it) }.getOrNull() } ?: return
         val size = state.getLong("size").takeIf { it > 0 } ?: return
         val hash = state.getByteArray("sha256")?.takeIf { it.size == 32 } ?: return
-        waitingForInstallPermission = ReleaseUpdate(version, url, size, hash)
+        val release = ReleaseUpdate(version, url, size, hash)
+        if (state.getBoolean("waitingForPermission", true)) waitingForInstallPermission = release
+        else afterRestore = { offerDownload(release) }
     }
 
     override fun onResume(owner: LifecycleOwner) {
+        afterRestore?.let { resume ->
+            afterRestore = null
+            resume()
+        }
         val release = waitingForInstallPermission ?: return
         waitingForInstallPermission = null
         if (packages.canRequestPackageInstalls()) download(release) else offerDownload(release)
     }
 
     override fun onStop(owner: LifecycleOwner) {
+        if (activity.isChangingConfigurations) rotationState = savePending()
         worker?.interrupt()
         worker = null
+        checking = false
+        selectedRelease = null
         dialog?.dismiss()
         dialog = null
         discardStagedApk()
     }
 
     private fun offerDownload(release: ReleaseUpdate) {
-        show(UpdateMessage.AVAILABLE, formatVersion(release), action = UpdateMessage.DOWNLOAD) {
+        show(UpdateMessage.AVAILABLE, formatVersion(release), action = UpdateMessage.DOWNLOAD, release = release) {
             if (packages.canRequestPackageInstalls()) download(release) else askInstallPermission(release)
         }
     }
 
     private fun askInstallPermission(release: ReleaseUpdate) {
-        show(UpdateMessage.PERMISSION, action = UpdateMessage.SETTINGS) {
+        show(UpdateMessage.PERMISSION, action = UpdateMessage.SETTINGS, release = release) {
             try {
                 waitingForInstallPermission = release
                 activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${activity.packageName}".toUri()))
@@ -111,6 +137,7 @@ internal class UpdatePrompt(
     }
 
     private fun download(release: ReleaseUpdate) {
+        selectedRelease = release
         run(UpdateMessage.DOWNLOADING, UpdateMessage.NETWORK, discard = { it.parentFile?.deleteRecursively() },
             operation = {
                 val root = File(activity.cacheDir, "updates").apply { mkdirs() }
@@ -129,7 +156,7 @@ internal class UpdatePrompt(
             }
         ) { file ->
             stagedApk = file
-            show(UpdateMessage.READY, formatVersion(release), action = UpdateMessage.INSTALL) {
+            show(UpdateMessage.READY, formatVersion(release), action = UpdateMessage.INSTALL, release = release) {
                 if (packages.canRequestPackageInstalls()) install(file) else askInstallPermission(release)
             }
                 .setOnDismissListener { discardStagedApk() }
@@ -180,8 +207,9 @@ internal class UpdatePrompt(
         stagedApk = null
     }
 
-    private fun show(message: UpdateMessage, vararg args: Any, action: UpdateMessage? = null,
+    private fun show(message: UpdateMessage, vararg args: Any, action: UpdateMessage? = null, release: ReleaseUpdate? = null,
                      onAction: () -> Unit = {}): AlertDialog {
+        selectedRelease = release
         val builder = MaterialAlertDialogBuilder(activity).setTitle(UpdateMessage.TITLE.text(activity))
             .setMessage(message.text(activity, *args))
         if (action == null) {
@@ -206,8 +234,9 @@ internal class UpdatePrompt(
                     return@runOnUiThread
                 }
                 worker = null
+                checking = false
                 progress.dismiss()
-                if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                if (activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                     result.fold(finished) { show((it as? UpdateProblem)?.reason ?: failure) }
                 } else {
                     result.onSuccess(discard)

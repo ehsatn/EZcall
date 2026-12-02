@@ -4,6 +4,7 @@ import android.content.pm.PackageManager
 import android.os.Bundle
 import android.widget.ScrollView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -69,6 +70,32 @@ class UpdateUiTest {
             assertTrue(device.wait(Until.hasObject(By.textStartsWith("Could not reach GitHub")), 8_000))
             requireNotNull(device.findObject(By.res("android:id/button1"))).click()
             assertTrue(device.wait(Until.gone(By.text("App updates")), 5_000))
+        }
+    }
+
+    @Test fun aSelectedVersionCanBeRestoredWithoutCheckingAgain() {
+        val checks = AtomicInteger()
+        val version = "99.0.0"
+        val available = By.textStartsWith("Version $version is available")
+        val latest: (UpdateRole, String) -> ReleaseUpdate = { _, _ ->
+            checks.incrementAndGet()
+            ReleaseUpdate(version, URI("https://example.invalid"), 1, ByteArray(32))
+        }
+        launch().use { scenario ->
+            lateinit var prompt: UpdatePrompt
+            scenario.onActivity { activity ->
+                prompt = UpdatePrompt(activity, role, latest)
+                prompt.check()
+            }
+            assertTrue(device.wait(Until.hasObject(available), 8_000))
+            var saved: Bundle? = null
+            scenario.onActivity { saved = prompt.savePending() }
+            scenario.recreate()
+            scenario.moveToState(Lifecycle.State.STARTED)
+            scenario.onActivity { UpdatePrompt(it, role, latest).restorePending(requireNotNull(saved)) }
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            assertTrue(device.wait(Until.hasObject(available), 8_000))
+            assertEquals(1, checks.get())
         }
     }
 
