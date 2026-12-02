@@ -447,7 +447,10 @@ internal class RelayService : Service() {
         try {
             val peripheral = Peripheral(this, handler, ::selectCredential,
                 onReady = ::authenticated,
-                onAudioSubscriptionChanged = { sendCapabilities(it.id) },
+                onAudioAvailabilityChanged = {
+                    sendCapabilities(it.id)
+                    if (usingNativeCalls) refreshNativeCalls(force = true, recipient = it.id)
+                },
                 onRequest = ::handleRequest,
                 onAudio = ::receiveAudio,
                 onDisconnect = ::disconnected,

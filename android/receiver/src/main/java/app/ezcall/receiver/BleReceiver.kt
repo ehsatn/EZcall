@@ -25,6 +25,25 @@ import app.ezcall.android.AudioTestMetric
 import app.ezcall.android.Wire
 import org.json.JSONObject
 
+internal class BleAudioSubscription<T : Any>(private var pending: T?) {
+    var inFlight = false
+        private set
+
+    fun start(attPayload: Int, subscribe: (T) -> Boolean): Boolean {
+        val target = pending ?: return false
+        if (attPayload < 100) return false
+        pending = null
+        inFlight = subscribe(target)
+        return inFlight
+    }
+
+    fun complete(): Boolean {
+        if (!inFlight) return false
+        inFlight = false
+        return true
+    }
+}
+
 @SuppressLint("MissingPermission") // The service checks Nearby devices permission before starting.
 internal class BleReceiver(
     private val context: Context,
@@ -48,6 +67,8 @@ internal class BleReceiver(
     private var peer: BluetoothGatt? = null
     private var rx: BluetoothGattCharacteristic? = null
     private var audioRx: BluetoothGattCharacteristic? = null
+    private var audioSubscription: BleAudioSubscription<BluetoothGattCharacteristic>? = null
+    private var skipAudioOnce: BluetoothDevice? = null
     private var reader = Wire.Reader()
     private var hello: Wire.CentralHello? = null
     private var usesReceiverKeys = false
@@ -70,8 +91,15 @@ internal class BleReceiver(
         stopScan()
         startScan()
     }
-    private val setupTimeout = Runnable { retry("The relay did not respond.") }
+    private val setupTimeout = Runnable {
+        if (audioSubscription?.inFlight == true) retryAfterAudioSubscriptionTimeout()
+        else retry("The relay did not respond.")
+    }
     private val writeTimeout = Runnable {
+        if (audioSubscription?.inFlight == true) {
+            retryAfterAudioSubscriptionTimeout()
+            return@Runnable
+        }
         val channel = if (writing?.uuid == Wire.audioIn) "audio" else "control"
         val detail = "GATT $channel write timed out; frame=${frames.firstOrNull()?.diagnostic ?: "other"}, queuedControl=${frames.size}"
         Log.w("EzcallReceiver", detail)
@@ -89,6 +117,7 @@ internal class BleReceiver(
         handler.removeCallbacks(search)
         stopScan()
         closePeer()
+        skipAudioOnce = null
     }
 
     fun send(body: JSONObject): Boolean {
@@ -112,7 +141,7 @@ internal class BleReceiver(
             (testLog() ?: realCallLog())?.count(AudioTestMetric.UPLINK_QUEUE_DROPPED)
         }
         microphonePackets.addLast(MicrophonePacket(packet, expiresAt, readyAt))
-        if (writing == null && frames.isEmpty()) writeNextMicrophonePacket()
+        if (frames.isEmpty()) pump()
         return ready
     }
 
@@ -144,7 +173,7 @@ internal class BleReceiver(
         }
     }
 
-    fun audioPayloadLimit() = (maxAudioWrite - Wire.AudioSeal.OVERHEAD).coerceAtLeast(0)
+    fun audioPayloadLimit() = if (audioRx != null) (maxAudioWrite - Wire.AudioSeal.OVERHEAD).coerceAtLeast(0) else 0
 
     private fun writeNextMicrophonePacket() {
         val now = SystemClock.elapsedRealtime()
@@ -260,6 +289,7 @@ internal class BleReceiver(
                 maxWrite = minOf(maxAudioWrite, 180)
             }
             discover(gatt)
+            if (ready) pump()
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) = dispatch(gatt) {
@@ -267,20 +297,18 @@ internal class BleReceiver(
             val service = checkNotNull(gatt.getService(Wire.service))
             rx = checkNotNull(service.getCharacteristic(Wire.receive))
             usesReceiverKeys = service.getCharacteristic(Wire.receiverKeys) != null
-            val audioOut = service.getCharacteristic(Wire.audioOut)
-            if (maxWrite >= 100 && audioOut != null &&
-                subscribe(gatt, audioOut, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-            ) {
-                audioRx = service.getCharacteristic(Wire.audioIn)
-            } else {
-                subscribeControl(gatt)
-            }
+            val skipAudio = gatt.device == skipAudioOnce
+            if (skipAudio) skipAudioOnce = null
+            audioSubscription = BleAudioSubscription(service.getCharacteristic(Wire.audioOut).takeUnless { skipAudio })
+            if (!subscribeAudio(gatt)) subscribeControl(gatt)
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) = dispatch(gatt) {
             if (descriptor.characteristic.uuid == Wire.audioOut) {
+                if (audioSubscription?.complete() != true) return@dispatch
+                handler.removeCallbacks(writeTimeout)
                 if (status != BluetoothGatt.GATT_SUCCESS) audioRx = null
-                subscribeControl(gatt)
+                if (ready) pump() else subscribeControl(gatt)
             } else {
                 check(status == BluetoothGatt.GATT_SUCCESS && descriptor.characteristic.uuid == Wire.transmit)
                 this@BleReceiver.status("Securing the Bluetooth link…")
@@ -369,6 +397,17 @@ internal class BleReceiver(
         check(subscribe(gatt, tx, BluetoothGattDescriptor.ENABLE_INDICATION_VALUE))
     }
 
+    private fun subscribeAudio(gatt: BluetoothGatt): Boolean {
+        val started = audioSubscription?.start(maxAudioWrite) { output ->
+            subscribe(gatt, output, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+        } == true
+        if (started) {
+            audioRx = gatt.getService(Wire.service)?.getCharacteristic(Wire.audioIn)
+            handler.postDelayed(writeTimeout, 5_000)
+        }
+        return started
+    }
+
     @Suppress("DEPRECATION")
     private fun subscribe(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray): Boolean {
         val descriptor = characteristic.getDescriptor(Wire.cccd) ?: return false
@@ -397,13 +436,15 @@ internal class BleReceiver(
     }
 
     private fun pump() {
-        if (writing != null) return
+        if (writing != null || audioSubscription?.inFlight == true) return
+        val gatt = peer ?: return
+        if (ready && subscribeAudio(gatt)) return
         if (frames.isEmpty()) return writeNextMicrophonePacket()
         val frame = frames.first()
         val target = checkNotNull(rx)
         val end = minOf(frame.bytes.size, frameOffset + maxWrite)
         writeStarted = SystemClock.elapsedRealtime()
-        val status = write(checkNotNull(peer), target, frame.bytes.copyOfRange(frameOffset, end), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+        val status = write(gatt, target, frame.bytes.copyOfRange(frameOffset, end), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
         frame.diagnostic?.let {
             testLog()?.add("BLE TX $it write submit: offset=$frameOffset..$end/${frame.bytes.size} status=$status queued=${writeStarted - frame.queuedAt}ms")
         }
@@ -445,6 +486,7 @@ internal class BleReceiver(
             // A verified sender can reconnect immediately inside the call recovery window.
             tried.remove(peer?.device?.address)
             ready = true
+            pump()
         }
         val log = testLog()
         val label = log?.controlLabel(envelope)
@@ -469,6 +511,13 @@ internal class BleReceiver(
         }
     }
 
+    private fun retryAfterAudioSubscriptionTimeout() {
+        // A missing descriptor completion can keep Android's GATT writer busy.
+        skipAudioOnce = peer?.device
+        tried.remove(skipAudioOnce?.address)
+        retry("Bluetooth audio setup timed out. Reconnecting…", "GATT audio subscription timed out")
+    }
+
     private fun closePeer() {
         handler.removeCallbacks(setupTimeout)
         handler.removeCallbacks(writeTimeout)
@@ -478,6 +527,7 @@ internal class BleReceiver(
         runCatching { old?.close() }
         rx = null
         audioRx = null
+        audioSubscription = null
         reader = Wire.Reader()
         hello = null
         usesReceiverKeys = false

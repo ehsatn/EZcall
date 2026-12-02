@@ -30,6 +30,9 @@ internal fun audioBeforeControl(controlIsSms: Boolean?, afterAudio: Boolean, que
 internal fun initialLinkMtu(negotiated: Int?, saved: Int?, carried: Boolean) =
     negotiated ?: saved?.takeIf { carried } ?: 23
 
+internal fun bleAudioAvailable(subscribed: Boolean, mtu: Int) =
+    subscribed && Wire.AudioSeal.gattPayload(mtu) > Wire.AudioSeal.OVERHEAD
+
 internal fun cccdSubscription(value: ByteArray, audio: Boolean, canEnable: Boolean): Boolean? = when {
     value.contentEquals(byteArrayOf(0, 0)) -> false
     canEnable && value.contentEquals(if (audio) byteArrayOf(1, 0) else byteArrayOf(2, 0)) -> true
@@ -53,7 +56,7 @@ internal class Peripheral(
     private val handler: Handler,
     private val selectKey: (ByteArray) -> ReceiverCredential?,
     private val onReady: (ReceiverCredential, ReceiverLink, ByteArray?, String?) -> Boolean,
-    private val onAudioSubscriptionChanged: (ReceiverLink) -> Unit,
+    private val onAudioAvailabilityChanged: (ReceiverLink) -> Unit,
     private val onRequest: (ReceiverLink, JSONObject) -> Unit,
     private val onAudio: (ByteArray) -> Unit,
     private val onDisconnect: (ReceiverLink) -> Unit,
@@ -150,6 +153,7 @@ internal class Peripheral(
         var controlStarted = false
         var subscribed = false
         var audioSubscribed = false
+        val audioAvailable get() = bleAudioAvailable(audioSubscribed, mtu)
         val gattPayload get() = Wire.AudioSeal.gattPayload(mtu)
         val capacity get() = minOf(gattPayload, 180)
         var session: Wire.Session? = null
@@ -231,9 +235,11 @@ internal class Peripheral(
                 if (server == null || mtu !in 23..517) return@post
                 linkMtu[device] = mtu
                 peers[device]?.let {
+                    val wasAvailable = it.audioAvailable
                     it.mtu = mtu
                     if (it.ready) rememberMtu(it)
                     testLog()?.add("BLE MTU changed: mtu=${it.mtu} controlChunk=${it.capacity}")
+                    publishAudioAvailability(it, wasAvailable)
                 }
             }
         }
@@ -286,14 +292,12 @@ internal class Peripheral(
                         return@post
                     }
                     if (audio) {
-                        val changed = connection.audioSubscribed != enabled
+                        val wasAvailable = connection.audioAvailable
                         connection.audioSubscribed = enabled
                         if (!enabled) clearAudio(connection)
                         trace("Gatt audio subscription enabled=$enabled")
                         testLog()?.add("BLE audio subscription: enabled=$enabled")
-                        if (changed && connection.ready && !connection.closing) {
-                            connection.link?.let(onAudioSubscriptionChanged)
-                        }
+                        publishAudioAvailability(connection, wasAvailable)
                         return@post
                     }
                     connection.subscribed = enabled
@@ -481,8 +485,14 @@ internal class Peripheral(
         audioPeer = readyPeer(id)
     }
 
-    fun audioReady() = audioPeer?.audioSubscribed == true
-    fun audioReady(id: String) = readyPeer(id)?.audioSubscribed == true
+    fun audioReady() = audioPeer?.let { it.ready && !it.closing && it.audioAvailable } == true
+    fun audioReady(id: String) = readyPeer(id)?.audioAvailable == true
+
+    private fun publishAudioAvailability(connection: Peer, wasAvailable: Boolean) {
+        if (connection.ready && !connection.closing && connection.audioAvailable != wasAvailable) {
+            connection.link?.let(onAudioAvailabilityChanged)
+        }
+    }
     fun supportsAudioPairs() = audioPeer?.audioPairs == true
     fun supportsAudioRouteV2() = audioPeer?.audioRouteV2 == true
     fun supportsLanAudio() = audioPeer?.lanAudio == true
