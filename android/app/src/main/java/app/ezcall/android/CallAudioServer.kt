@@ -111,6 +111,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                     AudioBridge.SHUTDOWN -> {
                         log("Shutdown requested")
                         synchronized(this) { media?.close() }
+                        SenderRadioTools.restorePendingAirplane()
                         exitProcess(0)
                     }
                 }
@@ -129,8 +130,10 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         synchronized(this) {
             media?.close()
             media = null
-            next.open()
-            if (next.record == null || (!redirect && next.track == null)) {
+            val opened = runCatching { next.open() }.onFailure {
+                log("Couldn't open call audio: ${it.javaClass.simpleName}")
+            }
+            if (opened.isFailure || next.record == null || (!redirect && next.track == null)) {
                 next.close()
                 next.send(AudioBridge.ERROR, "Call audio is on the sending phone.".toByteArray())
                 log("Two-way call audio route unavailable")

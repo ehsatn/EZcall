@@ -10,11 +10,29 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SenderCallScreenTest {
+    @Test
+    fun managedCallsRetryRejectedPacketsAndEndAnAlreadyDeliveredCall() {
+        val controls = SenderCallControls(ApplicationProvider.getApplicationContext())
+        val active = SenderCallControls.Snapshot(RelayService.Call("first", "", 0, "active"),
+            owner = "receiver", hold = true, incoming = false, sim = null)
+        val waiting = active.copy(call = active.call.copy(id = "waiting"))
+        val delivered = mutableListOf<Pair<String, String>>()
+        controls.publish(listOf(active, waiting), false, "receiver", false) { packet ->
+            if (packet.getString("id") == "waiting") false
+            else delivered.add(packet.getString("id") to packet.getString("state"))
+        }
+        controls.publish(listOf(waiting), false, "receiver", false) { packet ->
+            delivered.add(packet.getString("id") to packet.getString("state"))
+        }
+        assertEquals(listOf("first" to "active", "first" to "ended", "waiting" to "active"), delivered)
+    }
+
     @Test
     @Suppress("DEPRECATION")
     fun senderRequestsNeitherMicrophoneNorGlobalOverlayPermission() {

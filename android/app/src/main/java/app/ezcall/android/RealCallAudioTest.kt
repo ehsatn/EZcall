@@ -43,6 +43,9 @@ internal class RealCallAudioTest {
         return true
     }
 
+    fun endMissing(presentCallIds: Collection<String>): Boolean =
+        trial?.callId?.takeUnless { it in presentCallIds }?.let(::end) == true
+
     fun record(id: Int, result: Result): Mode? {
         val current = trial?.takeIf { it.id == id && it.ended } ?: return null
         val canSave = if (current.matched) result != Result.UNAVAILABLE else result == Result.UNAVAILABLE

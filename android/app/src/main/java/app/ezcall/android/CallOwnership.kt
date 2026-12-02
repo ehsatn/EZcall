@@ -12,6 +12,10 @@ internal class CallOwnership {
     }
 
     fun release(callId: String, receiver: String): Boolean = receivers.remove(callId, receiver)
+
+    fun releaseReceiver(receiver: String, except: String? = null): Boolean =
+        receivers.entries.removeAll { (id, owner) -> owner == receiver && id != except }
+
     fun end(callId: String) { receivers.remove(callId) }
     fun clear() { receivers.clear() }
 }

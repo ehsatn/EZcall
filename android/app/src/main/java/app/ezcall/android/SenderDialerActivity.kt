@@ -9,6 +9,8 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.CallLog
 import android.telecom.Call
+import android.telecom.PhoneAccountHandle
+import android.telecom.PhoneAccountSuggestion
 import android.telecom.TelecomManager
 import android.text.InputType
 import android.view.Gravity
@@ -19,6 +21,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.os.BundleCompat
 import androidx.core.view.ViewCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -88,6 +91,10 @@ internal class SenderDialerActivity : AppCompatActivity() {
         screen.removeAllViews()
         val calls = SenderInCallService.calls().keys.filter { it.stateCompat != Call.STATE_DISCONNECTED }
         if (calls.isEmpty()) {
+            if (intent.action == SenderInCallService.SHOW_CALL) {
+                finish()
+                return
+            }
             if (intent.action == SHOW_RELAY_CALL) {
                 val id = RelayState.handsetAudioCallId
                 if (id == null) {
@@ -104,6 +111,11 @@ internal class SenderDialerActivity : AppCompatActivity() {
         if (calls.isNotEmpty()) {
             RelayState.handsetAudioCallId?.let(::handsetAudioButton)
             calls.sortedBy { it.stateCompat != Call.STATE_RINGING }.forEach(::showCall)
+            if (intent.action == SenderInCallService.SHOW_CALL &&
+                intent.getBooleanExtra(SenderInCallService.SHOW_DIALPAD, false)) {
+                intent.removeExtra(SenderInCallService.SHOW_DIALPAD)
+                calls.firstOrNull { it.stateCompat == Call.STATE_ACTIVE }?.let(::openKeypad)
+            }
             SenderInCallService.current?.let { service ->
                 val muted = service.callAudioState?.isMuted == true
                 button(if (muted) R.string.s_native_unmute else R.string.s_native_mute) {
@@ -164,6 +176,7 @@ internal class SenderDialerActivity : AppCompatActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun showCall(call: Call) {
         val address = call.details.handle?.schemeSpecificPart.orEmpty()
         val display = call.details.callerDisplayName?.takeIf(String::isNotBlank) ?: address.ifBlank {
@@ -182,15 +195,28 @@ internal class SenderDialerActivity : AppCompatActivity() {
                 button(R.string.s_native_decline) { call.reject(false, null) }
             }
             Call.STATE_SELECT_PHONE_ACCOUNT -> {
-                val accounts = getSystemService(TelecomManager::class.java).callCapablePhoneAccounts
+                val telecom = getSystemService(TelecomManager::class.java)
+                val accounts = call.details.extras?.let { extras ->
+                    val suggested = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        BundleCompat.getParcelableArrayList(extras, Call.EXTRA_SUGGESTED_PHONE_ACCOUNTS,
+                            PhoneAccountSuggestion::class.java)?.map { it.phoneAccountHandle }
+                    } else null
+                    suggested ?: BundleCompat.getParcelableArrayList(extras, Call.AVAILABLE_PHONE_ACCOUNTS,
+                        PhoneAccountHandle::class.java)
+                } ?: runCatching { telecom.callCapablePhoneAccounts }.getOrDefault(emptyList())
                 if (accounts.isNotEmpty()) button(R.string.s_native_sim) {
                     val sim = SenderSim(this)
                     val names = accounts.mapIndexed { index, account ->
                         sim.routes.lines.firstOrNull { sim.callAccount(it.id) == account }?.label
+                            ?: runCatching { telecom.getPhoneAccount(account)?.label }.getOrNull()
                             ?: getString(R.string.ez_sim_slot, index + 1)
                     }
                     MaterialAlertDialogBuilder(this).setTitle(R.string.s_native_sim)
-                        .setItems(names.toTypedArray()) { _, index -> call.phoneAccountSelected(accounts[index], false) }.show()
+                        .setItems(names.toTypedArray()) { _, index ->
+                            if (call.stateCompat == Call.STATE_SELECT_PHONE_ACCOUNT) {
+                                call.phoneAccountSelected(accounts[index], false)
+                            }
+                        }.show()
                 }
                 button(R.string.s_native_end) { call.disconnect() }
             }
@@ -202,14 +228,14 @@ internal class SenderDialerActivity : AppCompatActivity() {
                     }
                     if (call.stateCompat == Call.STATE_ACTIVE) button(R.string.s_native_hold) { call.hold() }
                 }
-                if (call.stateCompat == Call.STATE_ACTIVE) button(R.string.s_native_keypad) {
-                    showCallKeypad(R.string.s_native_keypad) { digit ->
-                        if (call.stateCompat == Call.STATE_ACTIVE) SenderInCallService.current?.tone(call, digit)
-                    }
-                }
+                if (call.stateCompat == Call.STATE_ACTIVE) button(R.string.s_native_keypad) { openKeypad(call) }
                 button(R.string.s_native_end) { call.disconnect() }
             }
         }
+    }
+
+    private fun openKeypad(call: Call) = showCallKeypad(R.string.s_native_keypad) { digit ->
+        if (call.stateCompat == Call.STATE_ACTIVE) SenderInCallService.current?.tone(call, digit)
     }
 
     private fun text(value: String, heading: Boolean = false) {

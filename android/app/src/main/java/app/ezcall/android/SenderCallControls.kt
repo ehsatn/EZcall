@@ -14,8 +14,8 @@ internal class SenderCallControls(private val context: Context) {
     private val ownership = CallOwnership()
     private data class Swap(val active: String, val target: String, val receiver: String, val resuming: Boolean = false)
     private var swap: Swap? = null
-    private data class Published(val calls: Map<String, Snapshot>, val takeover: Boolean)
-    private val announced = mutableMapOf<String, Published>()
+    private data class Published(val snapshot: Snapshot, val takeover: Boolean)
+    private val announced = mutableMapOf<String, MutableMap<String, Published>>()
 
     data class Snapshot(val call: RelayService.Call, val owner: String?, val hold: Boolean,
                         val incoming: Boolean, val sim: Int?) {
@@ -26,7 +26,7 @@ internal class SenderCallControls(private val context: Context) {
     }
 
     fun enabled() = SenderInCallService.roleHeld(context) && Feature.CALLS.active(context)
-    fun busy() = entries.isNotEmpty()
+    fun busy() = SenderInCallService.calls().keys.any { it.stateCompat != Call.STATE_DISCONNECTED }
     fun stateOf(id: String) = call(id)?.let(::state)
     fun receiverOwns(id: String, receiver: String) = ownership.receiver(id) == receiver
     fun release(id: String, receiver: String) = ownership.release(id, receiver)
@@ -36,9 +36,9 @@ internal class SenderCallControls(private val context: Context) {
         swap = null
         announced.clear()
     }
-    fun clearReceiver(receiver: String) {
-        entries.values.forEach { ownership.release(it.id, receiver) }
-        swap = null
+    fun clearReceiver(receiver: String, except: String? = null): Boolean {
+        swap?.takeIf { it.receiver == receiver }?.let { expireSwap(it.target) }
+        return ownership.releaseReceiver(receiver, except)
     }
 
     fun clearReceivers() {
@@ -79,16 +79,21 @@ internal class SenderCallControls(private val context: Context) {
     }
 
     fun publish(snapshots: List<Snapshot>, takeover: Boolean, receiver: String, force: Boolean,
-                send: (JSONObject) -> Unit) {
-        val next = snapshots.associateBy { it.call.id }
-        val previous = announced[receiver]
-        previous?.calls.orEmpty().values.filter { it.call.id !in next }.forEach {
-            send(it.copy(call = it.call.copy(state = "ended"), hold = false).packet(receiver, false))
+                send: (JSONObject) -> Boolean) {
+        val nextIds = snapshots.map { it.call.id }.toSet()
+        val previous = announced.getOrPut(receiver) { mutableMapOf() }
+        for (ended in previous.values.map { it.snapshot }.filter { it.call.id !in nextIds }) {
+            if (!send(ended.copy(call = ended.call.copy(state = "ended"), hold = false).packet(receiver, false))) return
+            previous.remove(ended.call.id)
         }
-        snapshots.sortedBy { when (it.call.state) { "held" -> 0; "active" -> 2; else -> 1 } }
-            .filter { force || previous?.calls?.get(it.call.id) != it || previous?.takeover != takeover && it.owner == null }
-            .forEach { send(it.packet(receiver, takeover)) }
-        announced[receiver] = Published(next, takeover)
+        for (snapshot in snapshots.sortedBy { when (it.call.state) { "held" -> 0; "active" -> 2; else -> 1 } }) {
+            val id = snapshot.call.id
+            val presented = Published(snapshot, takeover && snapshot.owner == null && snapshot.call.state == "active")
+            if (force || previous[id] != presented) {
+                if (!send(snapshot.packet(receiver, presented.takeover))) return
+                previous[id] = presented
+            }
+        }
     }
 
     fun answerPending(id: String, receiver: String) = receiverOwns(id, receiver) && call(id)?.let(::state) == "ringing"

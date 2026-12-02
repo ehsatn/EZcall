@@ -107,10 +107,10 @@ internal class CallAudio(private val context: Context, private val events: Event
         }
     }
 
-    fun receive(packet: ByteArray) {
-        val receivedAt = SystemClock.elapsedRealtime()
+    fun receive(packet: ByteArray, receivedAt: Long = SystemClock.elapsedRealtime()) {
         val current = stream ?: return
         val readiness = current.activeReadiness.takeIf { it > 0 && current.decoder != null } ?: return
+        if (current.uplinkExpired(receivedAt)) return
         synchronized(current.seal) {
             val payload = current.seal.open(packet) ?: return
             current.uplink.record(Wire.AudioSeal.sequence(packet))
@@ -354,10 +354,9 @@ internal class CallAudio(private val context: Context, private val events: Event
         /** Starts the component using the selected method and waits for its authenticated response. */
         @Synchronized
         fun launch(context: Context): Link {
-            val selected = method(context)
-            if (selected == Method.USB) open(context)?.let { return it }
-            val restartMethod = selected?.takeUnless { it == Method.USB } ?: Method.WIRELESS
-            return launch(context, null, restartMethod)
+            val selected = method(context) ?: Method.WIRELESS
+            if (selected == Method.USB) return open(context) ?: throw ComponentNotReady()
+            return launch(context, null, selected)
         }
 
         private fun launch(context: Context, connectPort: Int?, method: Method, interactive: Boolean = false,

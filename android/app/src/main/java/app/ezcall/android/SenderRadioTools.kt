@@ -17,7 +17,15 @@ import java.util.concurrent.TimeUnit
 internal object SenderRadioTools {
     private val timer = Executors.newSingleThreadScheduledExecutor()
     private val lock = Any()
-    private var airplaneLease: String? = null
+    private class AirplaneLease(val id: String)
+    private var airplaneLease: AirplaneLease? = null
+
+    fun restorePendingAirplane(): Unit = synchronized(lock) {
+        if (airplaneLease != null) {
+            airplaneLease = null
+            setAirplane(false)
+        }
+    }
 
     fun request(context: Context, packet: JSONObject, authorized: () -> Boolean): JSONObject? = runCatching {
         val link = CallAudio.Setup.open(context) ?: return null
@@ -57,13 +65,11 @@ internal object SenderRadioTools {
         if (before == enabled) return if (airplaneLease == null) "ok" else "busy"
         if (enabled) {
             // Hold the change only if the receiver can acknowledge it on the sending link.
-            airplaneLease = id
+            val lease = AirplaneLease(id)
+            airplaneLease = lease
             timer.schedule({
                 synchronized(lock) {
-                    if (airplaneLease == id) {
-                        airplaneLease = null
-                        setAirplane(false)
-                    }
+                    if (airplaneLease === lease) restorePendingAirplane()
                 }
             }, 45, TimeUnit.SECONDS)
         }
@@ -149,7 +155,7 @@ internal object SenderRadioTools {
         val tetherPermission = Process.myUid() == 0 || context.hasPermission("android.permission.TETHER_PRIVILEGED")
         if (action == "airplane_ack") {
             val ok = synchronized(lock) {
-                if (airplaneLease != id || airplaneCommandState() != true) false
+                if (airplaneLease?.id != id || airplaneCommandState() != true) false
                 else { airplaneLease = null; true }
             }
             return settings.put("outcome", if (ok) "ok" else "unknown")

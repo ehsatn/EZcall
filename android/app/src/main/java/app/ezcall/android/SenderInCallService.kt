@@ -18,6 +18,7 @@ import android.os.Looper
 import android.telecom.Call
 import android.telecom.InCallService
 import android.telecom.VideoProfile
+import android.telephony.PhoneNumberUtils
 import android.telephony.TelephonyManager
 import java.util.UUID
 
@@ -48,6 +49,10 @@ internal class SenderInCallService : InCallService() {
         live.remove(call)
         changed()
         super.onCallRemoved(call)
+    }
+
+    override fun onBringToForeground(showDialpad: Boolean) {
+        startActivity(callScreen().putExtra(SHOW_DIALPAD, showDialpad))
     }
 
     override fun onDestroy() {
@@ -89,9 +94,7 @@ internal class SenderInCallService : InCallService() {
             // Telecom plays the system ringtone for this InCallService.
             setSound(null, null)
         })
-        val target = Intent(this, SenderDialerActivity::class.java).setAction(SHOW_CALL)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val open = PendingIntent.getActivity(this, 0, target, PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(this, 0, callScreen(), PendingIntent.FLAG_IMMUTABLE)
         val notice = Notification.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_call)
             .setContentTitle(getString(R.string.s_native_calls))
@@ -115,8 +118,12 @@ internal class SenderInCallService : InCallService() {
         runCatching { notifications.notify(activeId, notice.build()) }
     }
 
+    private fun callScreen() = Intent(this, SenderDialerActivity::class.java).setAction(SHOW_CALL)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
     companion object {
         const val SHOW_CALL = "app.ezcall.android.SHOW_NATIVE_CALL"
+        const val SHOW_DIALPAD = "app.ezcall.android.SHOW_DIALPAD"
         private const val INCOMING_NOTICE = 91
         private const val ONGOING_NOTICE = 92
         var current: SenderInCallService? = null
@@ -129,8 +136,16 @@ internal class SenderInCallService : InCallService() {
         fun roleHeld(context: Context) = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             context.getSystemService(RoleManager::class.java)?.isRoleHeld(RoleManager.ROLE_DIALER) == true
 
-        fun emergency(context: Context, number: String): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && number.isNotEmpty() &&
-            runCatching { context.getSystemService(TelephonyManager::class.java).isEmergencyNumber(number) }.getOrDefault(false)
+        @Suppress("DEPRECATION")
+        fun emergency(context: Context, number: String): Boolean {
+            val networkNumber = PhoneNumberUtils.extractNetworkPortion(number)
+            if (networkNumber.isNullOrEmpty()) return false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                runCatching { context.getSystemService(TelephonyManager::class.java).isEmergencyNumber(networkNumber) }
+                    .getOrNull()?.let { return it }
+            }
+            return runCatching { PhoneNumberUtils.isLocalEmergencyNumber(context, networkNumber) }.getOrDefault(false)
+        }
     }
 }
 

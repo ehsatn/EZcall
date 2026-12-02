@@ -91,6 +91,19 @@ class CallAudioTest {
         assertNull(AudioBridge.readTrial(byteArrayOf(AudioBridge.MODE_IN_CALL.toByte())))
     }
 
+    @Test fun nativeTrialEndsWhenItsCallDisappearsEvenWithASecondCallPresent() {
+        val test = RealCallAudioTest()
+        val mode = RealCallAudioTest.Mode.NORMAL
+        test.arm(mode)
+        assertFalse(test.endMissing(emptyList()))
+        val trial = checkNotNull(test.bind("call"))
+        assertTrue(test.observe(trial.id, mode.wire))
+        assertFalse(test.endMissing(listOf("call", "other")))
+        assertTrue(test.endMissing(listOf("other")))
+        assertFalse(test.endMissing(listOf("other")))
+        assertEquals(mode, test.record(trial.id, RealCallAudioTest.Result.BOTH))
+    }
+
     @Test fun onlyCarriedLinksCanReuseSavedMtu() {
         assertEquals(23, initialLinkMtu(negotiated = null, saved = 517, carried = false))
         assertEquals(517, initialLinkMtu(negotiated = null, saved = 517, carried = true))
