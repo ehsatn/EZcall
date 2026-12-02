@@ -13,7 +13,7 @@
     <string name="ez_update_invalid">اعتبار فایل دانلودشده تأیید نشد و به‌روزرسانی نصب نشد.</string>
     <string name="ez_update_signature">کلید امضای فایل APK با کلید برنامهٔ نصب‌شده فرق دارد.</string>
     <string name="ez_update_incompatible">این به‌روزرسانی با نسخهٔ اندروید یا دستگاه شما سازگار نیست.</string>
-    <string name="ez_update_permission">در تنظیمات اندروید، به این برنامه اجازهٔ نصب بدهید. سپس اینجا برگردید و دوباره بررسی کنید.</string>
+    <string name="ez_update_permission">در تنظیمات اندروید، به این برنامه اجازهٔ نصب بدهید. سپس برای ادامهٔ به‌روزرسانی به اینجا برگردید.</string>
     <string name="ez_update_settings">باز کردن تنظیمات اندروید</string>
     <string name="ez_update_install">باز کردن نصب‌کننده</string>
     <string name="ez_update_ready">نسخهٔ %1$s تأیید شد. برای بررسی و تأیید نصب، نصب‌کنندهٔ اندروید را باز کنید.</string>

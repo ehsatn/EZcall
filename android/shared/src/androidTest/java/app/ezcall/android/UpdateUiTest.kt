@@ -1,6 +1,7 @@
 package app.ezcall.android
 
 import android.content.pm.PackageManager
+import android.os.Bundle
 import android.widget.ScrollView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.test.core.app.ActivityScenario
@@ -12,9 +13,11 @@ import androidx.test.uiautomator.UiSelector
 import androidx.test.uiautomator.Until
 import java.io.IOException
 import java.net.URI
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
 import org.junit.Test
 
 class UpdateUiTest {
@@ -66,6 +69,35 @@ class UpdateUiTest {
             assertTrue(device.wait(Until.hasObject(By.textStartsWith("Could not reach GitHub")), 8_000))
             requireNotNull(device.findObject(By.res("android:id/button1"))).click()
             assertTrue(device.wait(Until.gone(By.text("App updates")), 5_000))
+        }
+    }
+
+    @Test fun returningFromInstallSettingsKeepsTheSelectedRelease() {
+        assumeFalse(context.packageManager.canRequestPackageInstalls())
+        val checks = AtomicInteger()
+        val version = "99.0.0"
+        val available = By.textStartsWith("Version $version is available")
+        val confirm = By.res("android:id/button1")
+        launch().use { scenario ->
+            lateinit var prompt: UpdatePrompt
+            scenario.onActivity { activity ->
+                prompt = UpdatePrompt(activity, role) { _, _ ->
+                    checks.incrementAndGet()
+                    ReleaseUpdate(version, URI("https://example.invalid"), 1, ByteArray(32))
+                }
+                prompt.check()
+            }
+            assertTrue(device.wait(Until.hasObject(available), 8_000))
+            requireNotNull(device.findObject(confirm)).click()
+            assertTrue(device.wait(Until.hasObject(By.textStartsWith("Allow installs from this app")), 5_000))
+            requireNotNull(device.findObject(confirm)).click()
+            assertTrue(device.wait(Until.hasObject(By.pkg("com.android.settings").depth(0)), 8_000))
+            var pending: Bundle? = null
+            scenario.onActivity { pending = prompt.savePending() }
+            assertEquals(version, pending?.getString("version"))
+            device.pressBack()
+            assertTrue(device.wait(Until.hasObject(available), 8_000))
+            assertEquals(1, checks.get())
         }
     }
 

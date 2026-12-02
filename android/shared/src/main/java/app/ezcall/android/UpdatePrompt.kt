@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -18,6 +19,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import java.io.File
+import java.net.URI
 import java.nio.file.Files
 import java.util.Locale
 import java.util.zip.ZipFile
@@ -40,6 +42,7 @@ internal class UpdatePrompt(
     private var dialog: AlertDialog? = null
     private var worker: Thread? = null
     private var stagedApk: File? = null
+    private var waitingForInstallPermission: ReleaseUpdate? = null
 
     init {
         activity.lifecycle.addObserver(this)
@@ -53,11 +56,32 @@ internal class UpdatePrompt(
             if (release == null) {
                 show(UpdateMessage.CURRENT)
             } else {
-                show(UpdateMessage.AVAILABLE, formatVersion(release), action = UpdateMessage.DOWNLOAD) {
-                    if (packages.canRequestPackageInstalls()) download(release) else askInstallPermission()
-                }
+                offerDownload(release)
             }
         }
+    }
+
+    fun savePending() = waitingForInstallPermission?.let { release ->
+        Bundle().apply {
+            putString("version", release.version)
+            putString("url", release.url.toString())
+            putLong("size", release.size)
+            putByteArray("sha256", release.sha256)
+        }
+    }
+
+    fun restorePending(state: Bundle) {
+        val version = state.getString("version") ?: return
+        val url = state.getString("url")?.let { runCatching { URI(it) }.getOrNull() } ?: return
+        val size = state.getLong("size").takeIf { it > 0 } ?: return
+        val hash = state.getByteArray("sha256")?.takeIf { it.size == 32 } ?: return
+        waitingForInstallPermission = ReleaseUpdate(version, url, size, hash)
+    }
+
+    override fun onResume(owner: LifecycleOwner) {
+        val release = waitingForInstallPermission ?: return
+        waitingForInstallPermission = null
+        if (packages.canRequestPackageInstalls()) download(release) else offerDownload(release)
     }
 
     override fun onStop(owner: LifecycleOwner) {
@@ -68,11 +92,19 @@ internal class UpdatePrompt(
         discardStagedApk()
     }
 
-    private fun askInstallPermission() {
+    private fun offerDownload(release: ReleaseUpdate) {
+        show(UpdateMessage.AVAILABLE, formatVersion(release), action = UpdateMessage.DOWNLOAD) {
+            if (packages.canRequestPackageInstalls()) download(release) else askInstallPermission(release)
+        }
+    }
+
+    private fun askInstallPermission(release: ReleaseUpdate) {
         show(UpdateMessage.PERMISSION, action = UpdateMessage.SETTINGS) {
             try {
+                waitingForInstallPermission = release
                 activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:${activity.packageName}".toUri()))
             } catch (_: RuntimeException) {
+                waitingForInstallPermission = null
                 show(UpdateMessage.INSTALL_FAILED)
             }
         }
@@ -97,7 +129,9 @@ internal class UpdatePrompt(
             }
         ) { file ->
             stagedApk = file
-            show(UpdateMessage.READY, formatVersion(release), action = UpdateMessage.INSTALL) { install(file) }
+            show(UpdateMessage.READY, formatVersion(release), action = UpdateMessage.INSTALL) {
+                if (packages.canRequestPackageInstalls()) install(file) else askInstallPermission(release)
+            }
                 .setOnDismissListener { discardStagedApk() }
         }
     }

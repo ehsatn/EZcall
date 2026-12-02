@@ -48,6 +48,7 @@ import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.doOnNextLayout
 import androidx.core.view.isNotEmpty
 import com.google.android.material.R as MaterialR
 import com.google.android.material.appbar.MaterialToolbar
@@ -68,7 +69,7 @@ import rikka.shizuku.Shizuku
 
 @SuppressLint("MissingPermission")
 class MainActivity : AppCompatActivity() {
-    private val appUpdates by lazy { UpdatePrompt(this, UpdateRole.SENDER) }
+    private lateinit var appUpdates: UpdatePrompt
     private lateinit var support: Support
     private lateinit var screen: LinearLayout
     private lateinit var toolbar: MaterialToolbar
@@ -113,7 +114,7 @@ class MainActivity : AppCompatActivity() {
         if (relayStarting) {
             relayStarting = false
             relayBeforeStart = null
-            connectionIssue = R.string.s_relay_open_app
+            connectionIssue = R.string.s_relay_start_again
             renderLink(RelayState.current)
             renderGuideAudio()
         }
@@ -174,6 +175,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        appUpdates = UpdatePrompt(this, UpdateRole.SENDER)
+        savedInstanceState?.getBundle("pendingUpdate")?.let { appUpdates.restorePending(it) }
         Shizuku.addRequestPermissionResultListener(shizukuPermission)
         support = Support(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -311,6 +314,10 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, back)
         setContentView(screen)
         renderPage()
+        savedInstanceState?.getInt("scrollY")?.takeIf { it > 0 }?.let { position ->
+            val restoredStep = step
+            scroll.doOnNextLayout { if (step == restoredStep) scroll.scrollTo(0, position) }
+        }
     }
 
     private fun navigateBack() {
@@ -453,9 +460,7 @@ class MainActivity : AppCompatActivity() {
                 sharingPanel = stack().also { content.addView(it, space(top = 12)) }
             }
             Detail.NOTIFICATIONS -> renderPermissionPage(R.drawable.ic_notifications, R.string.s_relay_notifications,
-                R.string.s_notifications_in_status) {
-                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
-            }
+                R.string.s_notifications_in_status, ::openRelayNotifications)
             Detail.BATTERY -> renderBatteryPage()
             Detail.REPORT -> {
                 screenHeading(R.string.s_test_report)
@@ -496,6 +501,8 @@ class MainActivity : AppCompatActivity() {
         setupAudioError?.let { outState.putInt("setupAudioError", it) }
         connectionIssue?.let { outState.putInt("connectionIssue", it) }
         outState.putBoolean("addingReceiver", addingReceiver)
+        outState.putInt("scrollY", scroll.scrollY)
+        appUpdates.savePending()?.let { outState.putBundle("pendingUpdate", it) }
         outState.putBoolean("showTestRun", showTestRun)
         outState.putInt("page", page.ordinal)
         detail?.let { outState.putString("detail", it.name) }
@@ -511,8 +518,8 @@ class MainActivity : AppCompatActivity() {
         RelayState.listener = ::render
         val state = RelayState.current
         render(state)
-        if (!state.running && state.detail == null && PairedReceivers.exists(this) &&
-            RelayService.hasBluetoothPermissions(this)) startRelay()
+        if (!addingReceiver && !state.running && state.detail == null && PairedReceivers.exists(this) &&
+            RelayService.hasBluetoothPermissions(this)) startRelay(restore = true)
     }
 
     private val requestPhoneRole = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) {
@@ -567,6 +574,8 @@ class MainActivity : AppCompatActivity() {
         if (changed) renderLink(state)
     }
 
+    private val RelayState.waitingForBluetooth get() = detail == "Waiting for Bluetooth to turn on."
+
     private fun renderLink(state: RelayState) {
         val panel = connectionPanel ?: return
         val inGuide = detail == Detail.GUIDE
@@ -598,12 +607,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         val expired = state.detail == "Pairing code expired. Start pairing again."
+        val bluetoothOff = state.waitingForBluetooth
         val issue = connectionIssue?.let(::getString) ?: state.detail?.let(::senderNotice)
+            ?: getString(R.string.s_relay_nearby).takeIf { paired && !RelayService.hasBluetoothPermissions(this) }
         val starting = relayStarting || state.detail == "Starting Bluetooth"
         val title = when {
             starting -> R.string.s_relay_start_bt
             state.connected -> R.string.s_redesign_connected
             expired -> R.string.s_ui_qr_expired
+            bluetoothOff -> R.string.s_relay_wait_bt
             state.running -> R.string.s_waiting_receiver
             paired -> R.string.s_receiver_disconnected
             else -> R.string.s_no_receiver
@@ -614,6 +626,7 @@ class MainActivity : AppCompatActivity() {
             val heading = getString(title)
             val description = when {
                 starting -> getString(R.string.s_redesign_pairing_nearby)
+                bluetoothOff -> getString(R.string.s_ui_bluetooth_off)
                 issue != null && issue != heading -> issue
                 state.running -> getString(R.string.s_redesign_pairing_nearby)
                 paired -> getString(R.string.s_reconnect_detail)
@@ -655,8 +668,9 @@ class MainActivity : AppCompatActivity() {
                     addView(status, if (stacked) space(top = 8) else
                         LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(12) })
                 }, space())
-                if (!inGuide && !paired && !state.running && !starting) {
-                    addView(actionButton(getString(linkAction(paired, expired)), ::ensureBluetooth), space(top = 12))
+                if (!inGuide && (bluetoothOff || !paired && !state.running && !starting)) {
+                    val action = if (bluetoothOff) R.string.s_turn_on_bluetooth else linkAction(paired, expired)
+                    addView(actionButton(getString(action), ::ensureBluetooth), space(top = 12))
                 }
             }
             panel.addView(surfaceCard(card, accent = accent).apply {
@@ -672,13 +686,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (inGuide) {
-            if (state.running && !state.connected) {
+            if (state.running && !state.connected && !bluetoothOff) {
                 guideAction.removeAllViews()
                 guideAction.visibility = View.GONE
             } else {
                 val action = when {
                     state.connected -> R.string.ez_continue
                     relayStarting -> R.string.s_relay_start_bt
+                    bluetoothOff -> R.string.s_turn_on_bluetooth
                     else -> linkAction(paired, expired)
                 }
                 setGuideAction(action, canContinue = !relayStarting) {
@@ -750,6 +765,7 @@ class MainActivity : AppCompatActivity() {
         BidiFormatter.getInstance(resources.configuration.locales[0]).unicodeWrap(name)
 
     private fun renderReceivers(panel: LinearLayout, state: RelayState, showAdd: Boolean = true) {
+        val bluetoothOff = state.waitingForBluetooth
         val receivers = if (state.running) state.receivers else runCatching {
             PairedReceivers(this).records().map { ReceiverDevice(it.id, it.name, connected = false, paused = it.paused) }
         }.getOrDefault(emptyList())
@@ -786,7 +802,7 @@ class MainActivity : AppCompatActivity() {
                         gravity = Gravity.END
                     }
                     addView(device.view, if (largeText) space() else LinearLayout.LayoutParams(0, -2, 1f))
-                    if (!receiver.connected) {
+                    if (!receiver.connected && !bluetoothOff) {
                         addView(textButton(getString(R.string.s_reconnect)) {
                             when {
                                 receiver.paused -> setReceiverPaused(receiver.id, false)
@@ -803,13 +819,15 @@ class MainActivity : AppCompatActivity() {
             panel.addView(surfaceCard(group), space(top = 8))
         }
         if (showAdd && receivers.size < PairedReceivers.LIMIT) {
-            panel.addView(actionButton(getString(R.string.s_add_receiver)) {
+            val addDevice = actionButton(getString(R.string.s_add_receiver)) {
                 val add = RelayState.addReceiver
-                if (add != null) add() else {
+                if (add != null && !bluetoothOff) add() else {
                     addingReceiver = true
                     ensureBluetooth()
                 }
-            }, space(top = 8))
+            }
+            addDevice.isEnabled = !relayStarting
+            panel.addView(addDevice, space(top = 8))
         }
     }
 
@@ -1451,12 +1469,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openXiaomiSetting(intent: Intent) {
-        if (runCatching { startActivity(intent) }.isFailure) appSettings(getString(R.string.s_xiaomi_background_help))
+        if (runCatching { startActivity(intent) }.isSuccess) return
+        MaterialAlertDialogBuilder(this).setMessage(R.string.s_xiaomi_open_manually)
+            .setNegativeButton(R.string.ez_close, null)
+            .setPositiveButton(R.string.ez_settings) { _, _ ->
+                runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+            }.show()
     }
 
     private fun renderSettingsStatus() {
         if (settingsNotifications == null && settingsBattery == null && permissionStatus == null) return
-        val notifications = getString(if (notificationsEnabled()) R.string.s_allowed else R.string.s_android_off)
+        val notifications = getString(if (relayNotificationsEnabled()) R.string.s_allowed else R.string.s_android_off)
         val battery = getString(if (batteryExempt()) R.string.s_battery_off else R.string.s_battery_may_pause)
         settingsNotifications?.detail?.text = notifications
         settingsBattery?.detail?.text = battery
@@ -1468,6 +1491,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun notificationsEnabled() = getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+
+    private fun relayNotificationsEnabled() = notificationsEnabled() &&
+        getSystemService(NotificationManager::class.java).getNotificationChannel(RelayService.NOTIFICATION_CHANNEL)
+            ?.importance != NotificationManager.IMPORTANCE_NONE
+
+    private fun relayNotificationSettings(enable: Boolean) =
+        (if (enable && notificationsEnabled() && !relayNotificationsEnabled()) {
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, RelayService.NOTIFICATION_CHANNEL)
+        } else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)).putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+
+    private fun openRelayNotifications() {
+        if (runCatching { startActivity(relayNotificationSettings(enable = true)) }.isFailure) {
+            appSettings(getString(R.string.s_notifications_in_status))
+        }
+    }
+
     private fun batteryExempt() = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
 
     private fun requestBatteryExemption() {
@@ -1659,6 +1699,8 @@ class MainActivity : AppCompatActivity() {
         val sharingReady: Boolean,
         val connected: Boolean,
         val relayStarting: Boolean,
+        val connectionMessage: String?,
+        val bluetoothOff: Boolean,
         val audio: CallAudio.Status?
     )
 
@@ -1687,8 +1729,10 @@ class MainActivity : AppCompatActivity() {
         val redirect = UplinkHealth.heard(this, RealCallAudioTest.Mode.REDIRECT)
         val normal = UplinkHealth.heard(this, RealCallAudioTest.Mode.NORMAL)
         val recommended = RealCallAudioTest.recommendation(redirect, normal)
-        val display = GuideTestDisplay(trial, redirect, normal, callSharingReady(), RelayState.current.connected,
-            relayStarting, liveAudio())
+        val relay = RelayState.current
+        val connectionMessage = connectionIssue?.let(::getString) ?: relay.detail?.let(::senderNotice)
+        val display = GuideTestDisplay(trial, redirect, normal, callSharingReady(), relay.connected,
+            relayStarting, connectionMessage, relay.waitingForBluetooth, liveAudio())
         if (shownGuideTest == display) return
         shownGuideTest = display
         panel.removeAllViews()
@@ -1733,8 +1777,10 @@ class MainActivity : AppCompatActivity() {
                 setGuideAction(R.string.s_guide_audio_test_sharing) { moveTo(Step.SHARING) }
             }
             !display.connected -> {
-                panel.addView(body(getString(R.string.s_audio_connect_receiver)).apply { gravity = Gravity.CENTER }, space(top = 12))
-                setGuideAction(R.string.s_reconnect, !relayStarting) {
+                val message = display.connectionMessage ?: getString(R.string.s_audio_connect_receiver)
+                panel.addView(body(message).apply { gravity = Gravity.CENTER }, space(top = 12))
+                val action = if (display.bluetoothOff) R.string.s_turn_on_bluetooth else R.string.s_reconnect
+                setGuideAction(action, !display.relayStarting) {
                     if (!PairedReceivers.exists(this)) moveTo(Step.LINK)
                     ensureBluetooth()
                 }
@@ -1958,7 +2004,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupPermissionEnabled(setting: SetupPermission) = when (setting) {
-        SetupPermission.NOTIFICATIONS -> notificationsEnabled()
+        SetupPermission.NOTIFICATIONS -> relayNotificationsEnabled()
         SetupPermission.SCREEN_OFF -> batteryExempt()
     }
 
@@ -2007,8 +2053,7 @@ class MainActivity : AppCompatActivity() {
             val enabled = setupChanges.remove(setting) ?: continue
             if (enabled == setupPermissionEnabled(setting)) continue
             val intent = when (setting) {
-                SetupPermission.NOTIFICATIONS -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                SetupPermission.NOTIFICATIONS -> relayNotificationSettings(enable = enabled)
                 SetupPermission.SCREEN_OFF -> if (enabled) {
                     Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, app)
                 } else Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
@@ -2198,9 +2243,20 @@ class MainActivity : AppCompatActivity() {
         when {
             adapter?.isEnabled == false -> {
                 @Suppress("DEPRECATION")
-                startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), ENABLE_BLUETOOTH)
+                val requested = runCatching {
+                    startActivityForResult(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE), ENABLE_BLUETOOTH)
+                }
+                if (requested.isFailure) {
+                    addingReceiver = false
+                    showLinkIssue(R.string.s_ui_bluetooth_off)
+                    runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                }
             }
-            adapter == null || !adapter.isMultipleAdvertisementSupported -> showLinkIssue(R.string.s_no_advertising)
+            adapter == null || !adapter.isMultipleAdvertisementSupported -> {
+                addingReceiver = false
+                showLinkIssue(R.string.s_no_advertising)
+            }
+            RelayState.current.running && !addingReceiver -> Unit
             else -> if (detail == Detail.GUIDE) startRelay() else requestNotificationsThenStart()
         }
     }
@@ -2228,23 +2284,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun startRelay() {
+    private fun startRelay(restore: Boolean = false) {
         if (relayStarting) return
-        val action = if (addingReceiver) RelayService.ACTION_ADD_RECEIVER else RelayService.ACTION_START
-        addingReceiver = false
+        val action = when {
+            restore -> null
+            addingReceiver -> RelayService.ACTION_ADD_RECEIVER
+            else -> RelayService.ACTION_START
+        }
+        if (!restore) addingReceiver = false
         if (runCatching { startForegroundService(Intent(this, RelayService::class.java).setAction(action)) }.isFailure) {
-            showLinkIssue(R.string.s_relay_open_app)
+            showLinkIssue(R.string.s_relay_start_again)
         } else {
+            if (RelayState.current.running) return
             relayStarting = true
             relayBeforeStart = RelayState.current
             toolbar.postDelayed(startTimeout, 8_000)
             renderLink(RelayState.current)
+            renderGuideAudio()
         }
     }
 
     private fun showLinkIssue(message: Int) {
         connectionIssue = message
         renderLink(RelayState.current)
+        renderGuideAudio()
     }
 
     @Deprecated("Deprecated in Android framework")
@@ -2252,7 +2315,10 @@ class MainActivity : AppCompatActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == ENABLE_BLUETOOTH) {
             if (resultCode == RESULT_OK) ensureBluetooth()
-            else showLinkIssue(R.string.s_ui_bluetooth_off)
+            else {
+                addingReceiver = false
+                showLinkIssue(R.string.s_ui_bluetooth_off)
+            }
         }
         if (requestCode == SHARING_SETTINGS && sharingRequestFromGuide != null) applyNextSetupPermission()
     }
@@ -2281,6 +2347,7 @@ class MainActivity : AppCompatActivity() {
             NEARBY -> {
                 if (permissions.isNotEmpty() && permissions.all { hasPermission(it) }) ensureBluetooth()
                 else {
+                    addingReceiver = false
                     showLinkIssue(R.string.s_nearby_pair)
                     appSettings(getString(R.string.s_nearby_pair))
                 }

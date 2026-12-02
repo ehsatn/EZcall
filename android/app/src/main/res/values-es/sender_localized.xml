@@ -21,6 +21,9 @@
     <string name="s_scan_instruction">Escanea este código en la app receptora de ezcall en Android o en ezcall en el iPhone. Caduca al cabo de dos minutos.</string>
     <string name="s_qr_label">Código QR de vinculación</string>
     <string name="s_reconnect">Volver a conectar</string>
+    <string name="s_relay_start_again">No se inició la retransmisión. Pulsa «Volver a conectar» o intenta vincular los dispositivos de nuevo.</string>
+    <string name="s_turn_on_bluetooth">Activar Bluetooth</string>
+    <string name="s_xiaomi_open_manually">En los ajustes de Android, busca el inicio automático en segundo plano en Aplicaciones o Permisos y actívalo para ezcall. En Batería, selecciona ezcall y elige «Sin restricciones».</string>
     <string name="s_show_qr">Mostrar código QR</string>
     <string name="s_guide">Guía de configuración</string>
     <string name="s_forget_receiver">Desvincular teléfono receptor</string>

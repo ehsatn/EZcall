@@ -117,6 +117,7 @@
     <string name="s_wireless_notice_help">برای وارد کردن کد جفت‌سازی، اعلان‌های اشکال‌زدایی بی‌سیم را مجاز کنید.</string>
     <string name="s_wireless_open_help">گزینه‌های توسعه‌دهنده را باز کنید و اشکال‌زدایی بی‌سیم را انتخاب کنید.</string>
     <string name="s_relay_open_app">برای شروع انتقال، ایزی‌کال را باز کنید.</string>
+    <string name="s_relay_start_again">انتقال شروع نشد. «اتصال دوباره» را بزنید یا جفت‌سازی را تکرار کنید.</string>
     <string name="s_nearby_pair">برای جفت‌سازی، دسترسی دستگاه‌های نزدیک لازم است.</string>
     <string name="s_wireless_allow_notice">برای وارد کردن کد اشکال‌زدایی بی‌سیم، اعلان‌ها را مجاز کنید.</string>
     <string name="s_permission_denied">اندروید این دسترسی را تأیید نکرد.</string>
@@ -131,6 +132,7 @@
     <string name="s_relay_nearby">برای ادامهٔ انتقال، دسترسی دستگاه‌های نزدیک لازم است.</string>
     <string name="s_relay_advertising">فرستندگی بلوتوث کم‌مصرف در دسترس نیست.</string>
     <string name="s_relay_wait_bt">در انتظار روشن شدن بلوتوث.</string>
+    <string name="s_turn_on_bluetooth">روشن کردن بلوتوث</string>
     <string name="s_relay_start_bt">در حال راه‌اندازی بلوتوث</string>
     <string name="s_relay_retry_bt">در حال تلاش دوباره برای پیدا کردن دستگاه.</string>
     <string name="s_relay_channel">انتقال بلوتوث</string>
@@ -186,6 +188,7 @@
     <string name="s_xiaomi_background_help">گوشی‌های شیائومی، ردمی و پوکو خودشان هم برنامه‌ها را در پس‌زمینه متوقف می‌کنند. «شروع خودکار» را برای ezcall روشن کنید و صرفه‌جویی باتری آن را روی «بدون محدودیت» بگذارید تا با خاموش بودن صفحه هم تماس‌ها به گوشی گیرنده برسند.</string>
     <string name="s_xiaomi_autostart">باز کردن شروع خودکار</string>
     <string name="s_xiaomi_battery_saver">باز کردن صرفه‌جویی باتری</string>
+    <string name="s_xiaomi_open_manually">در تنظیمات اندروید، زیر «برنامه‌ها» یا «مجوزها»، «شروع خودکار در پس‌زمینه» را برای ایزی‌کال روشن کنید. در بخش «باتری»، ایزی‌کال را پیدا کنید و «بدون محدودیت» را بزنید.</string>
     <string name="s_audio_mode">حالت صدای تماس</string>
     <string name="s_audio_mode_auto">خودکار</string>
     <string name="s_audio_mode_normal">حالت عادی تماس</string>

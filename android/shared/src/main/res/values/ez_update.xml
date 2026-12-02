@@ -13,7 +13,7 @@
     <string name="ez_update_invalid">The download failed verification. No update was installed.</string>
     <string name="ez_update_signature">The APK was signed with a different key from the installed app.</string>
     <string name="ez_update_incompatible">This update is incompatible with this Android version or device.</string>
-    <string name="ez_update_permission">Allow installs from this app in Android settings. Then return here and check again.</string>
+    <string name="ez_update_permission">Allow installs from this app in Android settings. Return here to continue the update.</string>
     <string name="ez_update_settings">Open Android settings</string>
     <string name="ez_update_install">Open installer</string>
     <string name="ez_update_ready">Version %1$s passed verification. Open the Android installer to review and confirm.</string>

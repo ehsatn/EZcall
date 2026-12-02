@@ -21,6 +21,9 @@
     <string name="s_scan_instruction">امسح هذا الرمز في تطبيق استقبال ezcall على أندرويد أو ezcall على iPhone. تنتهي صلاحيته بعد دقيقتين.</string>
     <string name="s_qr_label">رمز QR للاقتران</string>
     <string name="s_reconnect">إعادة الاتصال</string>
+    <string name="s_relay_start_again">تعذّر بدء النقل. اضغط على «إعادة الاتصال» أو أعد محاولة الإقران.</string>
+    <string name="s_turn_on_bluetooth">تشغيل البلوتوث</string>
+    <string name="s_xiaomi_open_manually">في إعدادات Android، ابحث عن التشغيل التلقائي في الخلفية ضمن التطبيقات أو الأذونات وفعّله لـ ezcall. في قسم البطارية، اختر ezcall ثم «بلا قيود».</string>
     <string name="s_show_qr">عرض رمز QR</string>
     <string name="s_guide">دليل الإعداد</string>
     <string name="s_forget_receiver">إلغاء اقتران هاتف الاستقبال</string>

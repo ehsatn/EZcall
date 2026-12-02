@@ -2,9 +2,9 @@
 
 To receive on a second Android phone, install [ezcall Receiver](receiver/README.md).
 
-Source builds support the basic Sender on Android 8 or later. The phone must support advertising as a Bluetooth LE peripheral. A SIM and telephony support are needed to observe cellular calls and SMS.
+The basic Sender runs on Android 8 or later. The phone must support advertising as a Bluetooth LE peripheral. A SIM and telephony support are needed for cellular calls and SMS. Relayed SIM call audio requires Android 13 or later and compatible hardware.
 
-Open **Settings → Check for app updates** in Sender or Receiver to check the public EZcall GitHub Releases. After you confirm the download, the app verifies GitHub's SHA-256 digest, the package and build version, the installed app's signing certificate, and Android/device compatibility. You confirm the update again in the Android installer. If Android asks for permission, allow installs from this app in Android settings, then return and check again.
+Open **Settings → Check for app updates** in Sender or Receiver to check the public EZcall GitHub Releases. After you confirm the download, the app verifies GitHub's SHA-256 digest, the package and build version, the installed app's signing certificate, and Android/device compatibility. You confirm the update again in the Android installer. If Android asks for permission, allow installs from this app in Android settings, then return to continue the selected update.
 
 Sender 0.1.9 uses the new application ID `app.ezcall.android`. Android installs it separately from Sender 0.1.8. Set up sharing and pair the receiver with the new Sender, then repeat Wireless debugging pairing if using call audio. The receiver’s **Forget sending phone** action clears its local synced history.
 
@@ -21,10 +21,10 @@ On a dedicated test emulator running Android 12 or later, run `./gradlew :app:co
 
 The **Android CI** workflow builds unsigned release APKs on manual runs. Enable the optional `provenance` input on the default branch to attest the exact unsigned files. Use `gh attestation verify <apk> --repo ehsatn/EZcall` with an APK from that run. Signing an APK changes which file the attestation covers.
 
-1. On first launch, choose **Start setup guide** or **Skip setup**. In Sharing, select the features you want and tap **Allow permissions and continue**. Android presents the selected permissions, including nearby-device and relay notification access when needed. The Sender shows the pairing QR when Bluetooth is ready. After pairing and setting up two-way call audio, test both modes with a third phone and apply the mode the guide recommends. You can finish setup and test later. Reopen the guide from **Settings → Setup guide**. A saved pairing skips the QR step.
+1. On first launch, choose **Start setup guide** or **Skip setup**. To pair, grant Nearby devices access if Android asks, turn on Bluetooth and show the QR code. A saved pairing skips this step in the guide. After pairing, choose what to share and grant the requested permissions. You can finish call audio setup and test both modes with a third phone later. Reopen the guide from **Settings → Setup guide**.
 2. Scan the two-minute QR in ezcall on iPhone or ezcall Receiver on Android. On iPhone, open **Settings** with the gear in **Recents** and tap **Test Connection**. On Android Receiver, open **Settings** and tap **Test connection**.
-3. Open **Status** to check the connection, shared features, call audio, notifications and battery settings. The relay reconnects automatically after pairing.
-4. Use **Connection → Forget receiving phone** to replace the current link with a fresh QR. Audio and sharing settings are kept.
+3. Use **Connection**, **Sharing** and **Audio** to check the relay and enabled features. The relay reconnects automatically after pairing.
+4. Open **Connection → Add receiving device** to pair another phone, up to eight saved pairings. Tap a saved device to disconnect it or forget it. Audio and sharing settings are kept.
 5. Open **Settings** from the top bar to change the app language, set up call audio, allow notifications or allow the relay to keep running with the screen off.
 
 | Situation | Expected Android behavior |

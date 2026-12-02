@@ -510,18 +510,27 @@ internal class RelayService : Service() {
 
     private fun startVisible(connected: Boolean = false) {
         val notifications = getSystemService(NotificationManager::class.java)
-        val channel = NotificationChannel("relay", ezcallContext().getString(R.string.s_relay_channel), NotificationManager.IMPORTANCE_LOW)
+        val channel = NotificationChannel(NOTIFICATION_CHANNEL, ezcallContext().getString(R.string.s_relay_channel), NotificationManager.IMPORTANCE_LOW)
         channel.lockscreenVisibility = Notification.VISIBILITY_SECRET
         notifications.createNotificationChannel(channel)
         val control = callAudioControl(connected)
         RelayState.handsetAudioCallId = control?.id
-        val target = if (control == null) Intent(this, MainActivity::class.java)
-            else Intent(this, SenderDialerActivity::class.java).setAction(SenderDialerActivity.SHOW_RELAY_CALL)
+        val target = if (control == null) {
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        } else {
+            Intent(this, SenderDialerActivity::class.java).setAction(SenderDialerActivity.SHOW_RELAY_CALL)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        }
         val main = PendingIntent.getActivity(this, 0, target, PendingIntent.FLAG_IMMUTABLE)
+        val bluetoothOff = hasBluetoothPermissions(this) && getSystemService(BluetoothManager::class.java).adapter?.isEnabled == false
+        val status = when {
+            connected -> R.string.s_relay_notice_connected
+            bluetoothOff -> R.string.s_relay_wait_bt
+            else -> R.string.s_relay_notice_wait
+        }
         val notification = Notification.Builder(this, channel.id).setSmallIcon(R.drawable.ic_ezcall_notification)
             .setContentTitle(ezcallContext().getString(R.string.ez_brand))
-            .setContentText(ezcallContext().getString(if (connected) R.string.s_relay_notice_connected else R.string.s_relay_notice_wait))
+            .setContentText(ezcallContext().getString(status))
             .setContentIntent(main).setVisibility(Notification.VISIBILITY_SECRET)
             .apply {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -2211,6 +2220,7 @@ internal class RelayService : Service() {
     companion object {
         const val ACTION_START = "app.ezcall.android.START_RELAY"
         const val ACTION_ADD_RECEIVER = "app.ezcall.android.ADD_RECEIVER"
+        const val NOTIFICATION_CHANNEL = "relay"
         private var instance: RelayService? = null
 
         fun notifySmsSchedules() {
@@ -2260,6 +2270,10 @@ internal class RelayBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED) ||
             !RelayService.hasBluetoothPermissions(context) || !PairedReceivers.exists(context)) return
-        runCatching { context.startForegroundService(Intent(context, RelayService::class.java)) }
+        try {
+            context.startForegroundService(Intent(context, RelayService::class.java))
+        } catch (error: RuntimeException) {
+            android.util.Log.w("EzcallRelay", "Could not resume after ${intent.action}", error)
+        }
     }
 }

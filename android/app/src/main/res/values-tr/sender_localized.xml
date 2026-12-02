@@ -21,6 +21,9 @@
     <string name="s_scan_instruction">Bu kodu Android’de ezcall Alıcı uygulamasından veya iPhone’da ezcall uygulamasından tarayın. Kod iki dakika sonra geçersiz olur.</string>
     <string name="s_qr_label">Eşleştirme QR kodu</string>
     <string name="s_reconnect">Yeniden bağlan</string>
+    <string name="s_relay_start_again">Aktarım başlamadı. «Yeniden bağlan»a dokunun veya eşleştirmeyi tekrar deneyin.</string>
+    <string name="s_turn_on_bluetooth">Bluetooth’u aç</string>
+    <string name="s_xiaomi_open_manually">Android ayarlarında Uygulamalar veya İzinler bölümünden arka planda otomatik başlatmayı bulun ve ezcall için açın. Pil bölümünde ezcall’u seçip «Kısıtlama yok»a dokunun.</string>
     <string name="s_show_qr">QR kodunu göster</string>
     <string name="s_guide">Kurulum kılavuzu</string>
     <string name="s_forget_receiver">Alıcı telefonun eşleştirmesini kaldır</string>

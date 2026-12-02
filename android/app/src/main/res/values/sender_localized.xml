@@ -117,6 +117,7 @@
     <string name="s_wireless_notice_help">Allow the Wireless debugging notifications to enter the pairing code.</string>
     <string name="s_wireless_open_help">Open Developer options and select Wireless debugging.</string>
     <string name="s_relay_open_app">Open ezcall to start the relay.</string>
+    <string name="s_relay_start_again">The relay did not start. Tap Reconnect or try pairing again.</string>
     <string name="s_nearby_pair">Nearby devices permission is needed to pair.</string>
     <string name="s_wireless_allow_notice">Allow notifications to enter the Wireless debugging pairing code.</string>
     <string name="s_permission_denied">Android did not grant this permission.</string>
@@ -131,6 +132,7 @@
     <string name="s_relay_nearby">Nearby devices permission is needed to resume the relay.</string>
     <string name="s_relay_advertising">Bluetooth LE advertising is unavailable.</string>
     <string name="s_relay_wait_bt">Waiting for Bluetooth to turn on.</string>
+    <string name="s_turn_on_bluetooth">Turn on Bluetooth</string>
     <string name="s_relay_start_bt">Starting Bluetooth</string>
     <string name="s_relay_retry_bt">Retrying Bluetooth discovery.</string>
     <string name="s_relay_channel">Bluetooth relay</string>
@@ -186,6 +188,7 @@
     <string name="s_xiaomi_background_help">Xiaomi, Redmi and POCO phones also stop apps in the background on their own. Turn on Autostart for ezcall, and set its battery saver to No restrictions, so calls still reach the receiving phone with the screen off.</string>
     <string name="s_xiaomi_autostart">Open Autostart</string>
     <string name="s_xiaomi_battery_saver">Open battery saver</string>
+    <string name="s_xiaomi_open_manually">In Android settings, find Background autostart under Apps or Permissions and turn it on for ezcall. Under Battery, find ezcall and choose No restrictions.</string>
     <string name="s_audio_mode">Call audio mode</string>
     <string name="s_audio_mode_auto">Automatic</string>
     <string name="s_audio_mode_normal">Normal call mode</string>

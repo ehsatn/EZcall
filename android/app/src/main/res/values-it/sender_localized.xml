@@ -21,6 +21,9 @@
     <string name="s_scan_instruction">Scansiona questo codice nell’app ezcall per il telefono ricevente su Android o in ezcall su iPhone. Scade dopo due minuti.</string>
     <string name="s_qr_label">Codice QR di abbinamento</string>
     <string name="s_reconnect">Riconnetti</string>
+    <string name="s_relay_start_again">L’inoltro non si è avviato. Tocca «Riconnetti» o riprova ad associare i dispositivi.</string>
+    <string name="s_turn_on_bluetooth">Attiva Bluetooth</string>
+    <string name="s_xiaomi_open_manually">Nelle impostazioni di Android, cerca l’avvio automatico in background in App o Autorizzazioni e attivalo per ezcall. In Batteria, seleziona ezcall e scegli «Nessuna restrizione».</string>
     <string name="s_show_qr">Mostra codice QR</string>
     <string name="s_guide">Guida alla configurazione</string>
     <string name="s_forget_receiver">Dissocia telefono ricevente</string>
