@@ -223,6 +223,10 @@ enum LocalVault {
         query.merging([kSecAttrAccount as String: "archive"]) { _, new in new }
     }
 
+    private static var smsRequestQuery: [String: Any] {
+        query.merging([kSecAttrAccount as String: "pending-sms"]) { _, new in new }
+    }
+
     static func loadPairing(canInitialize: Bool) throws -> PairingRecord? {
         let marker = try directory().appendingPathComponent("installed")
         do {
@@ -271,6 +275,25 @@ enum LocalVault {
 
     static func removePairing() throws {
         try removeItem(query, file: dataFile())
+        clearPendingSMS()
+    }
+
+    static func savePendingSMS(_ id: String, using cacheKey: Data) throws {
+        guard let data = try AES.GCM.seal(Data(id.utf8), using: SymmetricKey(data: cacheKey)).combined
+        else { throw Failure.corrupt }
+        try saveItem(data, query: smsRequestQuery)
+    }
+
+    static func pendingSMS(using cacheKey: Data) -> String? {
+        guard let data = try? loadItem(smsRequestQuery),
+              let box = try? AES.GCM.SealedBox(combined: data),
+              let plain = try? AES.GCM.open(box, using: SymmetricKey(data: cacheKey)),
+              let id = String(data: plain, encoding: .utf8), UUID(uuidString: id) != nil else { return nil }
+        return id
+    }
+
+    static func clearPendingSMS() {
+        _ = SecItemDelete(smsRequestQuery as CFDictionary)
     }
 
     static func removeArchive() throws {

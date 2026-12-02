@@ -500,7 +500,7 @@ internal class Peripheral(
     fun sendForget(id: String, message: JSONObject): Boolean {
         val connection = readyPeer(id)?.takeIf { it.canForget } ?: return false
         connection.closing = true
-        if (connection.output != null) return false
+        // Finish the sealed frame already in progress, then send unpair ahead of any other data.
         connection.urgent.clear()
         connection.normal.clear()
         clearAudio(connection)
@@ -510,6 +510,8 @@ internal class Peripheral(
         pump(connection)
         return peers[connection.device] === connection
     }
+
+    fun snapshotPaused(id: String) = audioActive && readyPeer(id) === audioPeer && audioPeer != null
 
     fun clearBulk() {
         // The encrypted stream cannot skip a frame whose first fragment was already sent.

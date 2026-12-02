@@ -161,6 +161,8 @@ internal class ReceiverService : Service() {
     private var smsWorkflow = false
     private var smsReadRequest: Triple<String, Boolean, Set<String>>? = null
     private var smsScheduleRequest: Pair<String, String>? = null
+    private var watchSmsSchedules = false
+    private var refreshSmsSchedules = false
     private var sharing: Pair<Boolean?, Boolean?>? = null
     private var incrementalSync = false
     private val syncTimeout = Runnable { finishSync("Sync timed out. Try again.") }
@@ -177,8 +179,6 @@ internal class ReceiverService : Service() {
         var begun = false
         var country = ""
         val unreadRows = mutableSetOf<Long>()
-        var smsRevoked = false
-        var contactsRevoked = false
         val messages = linkedMapOf<String, ReceivedSms>()
         val contacts = linkedMapOf<String, ReceivedContact>()
         var live = emptyList<ReceivedSms>()
@@ -193,6 +193,9 @@ internal class ReceiverService : Service() {
         vault = ReceiverVault(this)
         state.paired = key.exists()
         state.data = if (state.paired) vault.load() else ReceiverData()
+        pendingSmsID = if (state.paired) vault.pendingSms() else null
+        pendingSmsRecoverable = pendingSmsID != null
+        state.pendingSms = pendingSmsRecoverable
         if (state.paired) RelayConnectionService.register(this)
         current = this
         updateChannels()
@@ -271,7 +274,7 @@ internal class ReceiverService : Service() {
 
     fun forget() {
         if (leaving) return
-        if (!runCatching { key.forget(); vault.clear() }.isSuccess) {
+        if (!runCatching { vault.clear(); key.forget() }.isSuccess) {
             show("Could not remove the saved link. Try again.")
             return
         }
@@ -290,7 +293,7 @@ internal class ReceiverService : Service() {
     }
 
     fun sync() {
-        if (!state.connected || leaving || closing) return
+        if (!state.connected || sharing == null || leaving || closing) return
         if (snapshot != null || smsReadRequest != null) {
             syncAgain = true
             return
@@ -470,9 +473,16 @@ internal class ReceiverService : Service() {
         }
         if (conversationKey(address, state.data.country) in state.data.smsLocal.blocked) return false
         val request = id()
-        if (!send("sms_send", request, JSONObject().put("address", address).put("body", body).put("sim", sim))) return false
+        if (smsLookupSupported && runCatching { vault.savePendingSms(request) }.isFailure) {
+            show("Could not save this SMS request on this phone.")
+            return false
+        }
         pendingSmsID = request
         pendingSmsRecoverable = smsLookupSupported
+        if (!send("sms_send", request, JSONObject().put("address", address).put("body", body).put("sim", sim))) {
+            if (state.connected) finishSms(SMS_UNCONFIRMED)
+            return false
+        }
         state.pendingSms = true
         val sms = ReceivedSms(request, address, body, System.currentTimeMillis(), "out")
         state.attempts = (state.attempts + SmsAttempt(sms, "Sending SMS…")).takeLast(100)
@@ -518,12 +528,14 @@ internal class ReceiverService : Service() {
         smsReadRequest = null
         val local = state.data.smsLocal
         val acknowledged = batch.filter { local.read[it] == read }.toSet()
-        val applied = result.optJSONArray("applied") ?: return
-        val accepted = (0 until minOf(applied.length(), 50)).mapNotNull { applied.opt(it) as? String }
-            .filter { it in acknowledged }.toSet()
-        val messages = state.data.messages.map { if (it.id in accepted) it.copy(read = read) else it }
-        if (updateData(state.data.copy(messages = messages, smsLocal = local.copy(
-                read = local.read - accepted, pending = local.pending - acknowledged)))) flushSmsRead()
+        val applied = result.optJSONArray("applied")
+        if (applied != null) {
+            val accepted = (0 until minOf(applied.length(), 50)).mapNotNull { applied.opt(it) as? String }
+                .filter { it in acknowledged }.toSet()
+            val messages = state.data.messages.map { if (it.id in accepted) it.copy(read = read) else it }
+            if (updateData(state.data.copy(messages = messages, smsLocal = local.copy(
+                    read = local.read - accepted, pending = local.pending - acknowledged)))) flushSmsRead()
+        }
         if (syncAgain && smsReadRequest == null) { syncAgain = false; sync() }
     }
 
@@ -542,11 +554,20 @@ internal class ReceiverService : Service() {
         return true
     }
 
-    fun requestSmsSchedules(): Boolean = sendSmsSchedule("sms_schedule_list", JSONObject())
+    fun requestSmsSchedules(): Boolean {
+        watchSmsSchedules = true
+        if (smsScheduleRequest != null) {
+            refreshSmsSchedules = true
+            return false
+        }
+        refreshSmsSchedules = false
+        return sendSmsSchedule("sms_schedule_list", JSONObject())
+    }
 
     fun scheduleSms(address: String, body: String, at: Long, sim: Int?): Boolean {
         val number = smsRecipient(address) ?: return false
         if (!Wire.validSmsBody(body)) return false
+        if (conversationKey(number, state.data.country) in state.data.smsLocal.blocked) return false
         return sendSmsSchedule("sms_schedule", JSONObject().put("address", number).put("body", body).put("at", at).put("sim", sim))
     }
 
@@ -565,6 +586,7 @@ internal class ReceiverService : Service() {
                 smsScheduleRequest = null
                 state.scheduleBusy = false
                 show("Schedule was not confirmed. Refresh scheduled messages before trying again.")
+                if (refreshSmsSchedules) requestSmsSchedules()
             }
         }, 15_000)
         return true
@@ -586,6 +608,7 @@ internal class ReceiverService : Service() {
         if (!result.optBoolean("ok")) show("Could not change scheduled messages on the sending phone.")
         else if (type == "sms_schedule") show("SMS scheduled on the sending phone.")
         else state.changed()
+        if (refreshSmsSchedules) requestSmsSchedules()
     }
 
     private fun clearSmsAlert(id: String) = alerts.cancel("sms:$id", SMS_ALERT)
@@ -684,6 +707,7 @@ internal class ReceiverService : Service() {
     private fun rekey(used: ByteArray, next: ByteArray): Boolean {
         check(!leaving && !closing)
         try {
+            if (enrolling) vault.clear()
             key.save(used, next)
         } catch (error: Exception) {
             if (enrolling) throw error
@@ -730,30 +754,41 @@ internal class ReceiverService : Service() {
                 val workflow = message.optInt("sms_workflow") == 1
                 val workflowChanged = smsWorkflow != workflow
                 smsWorkflow = workflow
+                val scheduleWasAllowed = state.canScheduleSms
                 state.canScheduleSms = workflow && message.optBoolean("sms_schedule")
-                if (!state.canScheduleSms) state.schedules = null
-                if (sharing != grants || supportsPages != incrementalSync || workflowChanged) {
-                    if (sharing?.first == true && grants.first == false) state.attempts = emptyList()
-                    sharing = grants
-                    incrementalSync = supportsPages
-                    val data = state.data
-                    if (grants.first == false) snapshot?.smsRevoked = true
-                    if (grants.second == false) snapshot?.contactsRevoked = true
-                    var retained = data
-                    if (grants.first == false) {
-                        clearSmsAlerts()
-                        retained = retained.copy(messages = emptyList(), smsCursor = null, smsWorkflow = false, smsLocal = SmsLocal())
-                    }
-                    if (grants.second == false) retained = retained.copy(contacts = emptyList(), contactsVersion = null,
-                        favoriteContacts = emptySet())
-                    if (retained != data) updateData(retained)
-                    sync()
+                if (!state.canScheduleSms) {
+                    smsScheduleRequest = null
+                    refreshSmsSchedules = false
+                    state.scheduleBusy = false
+                    state.scheduleCreated = null
+                    state.schedules = null
+                } else if (!scheduleWasAllowed && watchSmsSchedules) requestSmsSchedules()
+                val restartSync = sharing != grants || supportsPages != incrementalSync || workflowChanged
+                if (restartSync) {
+                    // Sender can discard already queued frames when sharing changes.
+                    handler.removeCallbacks(syncTimeout)
+                    snapshot = null
+                    state.syncing = false
+                    syncAgain = false
                 }
-                val mirror = workflow && message.optBoolean("sms_read_write")
+                sharing = grants
+                incrementalSync = supportsPages
+                if (grants.first == false) clearSmsAlerts()
+                val retained = state.data.retainSharedData(grants.first, grants.second)
+                if (restartSync && grants.first == false) state.attempts = emptyList()
+                if (retained != state.data) {
+                    val saved = updateData(retained)
+                    if (!saved) state.data = retained
+                }
+                val mirror = workflow && grants.first == true && message.optBoolean("sms_read_write")
                 if (!mirror) smsReadRequest = null
                 if (state.data.smsLocal.mirrorRead != mirror) {
                     updateData(state.data.copy(smsLocal = state.data.smsLocal.copy(mirrorRead = mirror,
                         pending = if (mirror) state.data.smsLocal.pending else emptySet())))
+                }
+                if (restartSync || syncAgain && smsReadRequest == null) {
+                    syncAgain = false
+                    sync()
                 }
                 if (mirror) flushSmsRead()
                 smsLookupSupported = message.optBoolean("sms_status")
@@ -825,7 +860,7 @@ internal class ReceiverService : Service() {
                 receiveSms(if (sms.direction == "in" && sms.read == null) sms.copy(read = false) else sms)
             }
             "sms_read_result" -> finishSmsRead(id, message)
-            "sms_schedule_changed" -> if (state.schedules != null) requestSmsSchedules()
+            "sms_schedule_changed" -> if (watchSmsSchedules && state.canScheduleSms) requestSmsSchedules()
             "sms_schedule_result" -> finishSmsSchedule(id, message)
             "sync_changed" -> sync()
             "sms_result" -> if (id == pendingSmsID) {
@@ -857,8 +892,8 @@ internal class ReceiverService : Service() {
             }
             "sync_begin", "sms_batch", "sms_unread_batch", "contacts_batch", "sync_end", "error" -> receiveSnapshot(type, id, message)
             "unpair" -> if (runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)) {
-                key.forget()
                 vault.clear()
+                key.forget()
                 leaving = true
                 RelayConnectionService.unregister(this)
                 state.paired = false
@@ -988,7 +1023,7 @@ internal class ReceiverService : Service() {
                 if (stage.contacts.size < 5_000) stage.contacts[it.id] = it
             }
             "sync_end" -> if (stage.begun) {
-                val smsAllowed = !stage.smsRevoked && sharing?.first != false
+                val smsAllowed = sharing?.first != false
                 val cursor = (packet.opt("smsCursor") as? String)?.let(SmsCursor::decode)
                 val more = smsAllowed && packet.optBoolean("moreSMS")
                 val version = (packet.opt("contactsVersion") as? String)?.takeIf { it.matches(Regex("[a-f0-9]{64}")) }
@@ -1015,7 +1050,7 @@ internal class ReceiverService : Service() {
                         })
                     }
                 }
-                if (!stage.contactsRevoked && sharing?.second != false && (stage.cursor == null || version != null)) {
+                if (sharing?.second != false && (stage.cursor == null || version != null)) {
                     val contacts = stage.contacts.values.sortedBy { it.name.lowercase() }
                     data = data.copy(contacts = contacts, contactsVersion = version,
                         favoriteContacts = retainContactFavorites(data.contacts, contacts, data.favoriteContacts))
@@ -1441,6 +1476,7 @@ internal class ReceiverService : Service() {
         smsWorkflow = false
         smsReadRequest = null
         smsScheduleRequest = null
+        refreshSmsSchedules = false
         state.canScheduleSms = false
         state.schedules = null
         state.scheduleBusy = false
@@ -1484,6 +1520,7 @@ internal class ReceiverService : Service() {
         handler.removeCallbacks(smsTimeout)
         checkingSms = false
         setSmsStatus(detail)
+        if (pendingSmsRecoverable) runCatching { vault.savePendingSms(null) }
         pendingSmsID = null
         pendingSmsRecoverable = false
         state.pendingSms = false

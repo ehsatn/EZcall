@@ -15,6 +15,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SmsPairingTest {
+    @Test fun expiredInFlightScheduleBecomesUnconfirmedWithoutReplaying() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val pairings = PairedReceivers(context)
+        val queue = SenderSmsOutbox(context)
+        val owner = UUID.randomUUID().toString()
+        val request = UUID.randomUUID().toString()
+        val id = smsReceiptID(owner, request)
+        try {
+            pairings.save(null, owner, null, false, PairKey.random())
+            val now = System.currentTimeMillis()
+            val item = JSONObject().put("receiver", owner).put("at", now - 60_000)
+                .put("state", "sending").put("deadline", now - 1).put("remaining", 1)
+            assertTrue(senderSmsStore(context).reserve(owner, request, JSONObject().put(id, item)))
+
+            queue.dispatch()
+            assertEquals("unconfirmed", queue.list(owner).getJSONObject(0).getString("state"))
+            assertFalse(queue.reserve(owner, request))
+            queue.dispatch()
+            assertEquals("unconfirmed", queue.list(owner).getJSONObject(0).getString("state"))
+        } finally {
+            pairings.forget(owner)
+            queue.forgetReceiver(owner)
+        }
+    }
+
     @Test fun receiptsWorkWithModernPairingsAndAreRemovedPerReceiver() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val pairings = PairedReceivers(context)

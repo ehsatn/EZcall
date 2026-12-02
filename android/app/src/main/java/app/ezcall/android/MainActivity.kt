@@ -848,6 +848,7 @@ class MainActivity : AppCompatActivity() {
                 val forget = RelayState.forget
                 if (forget != null) forget(id)
                 else if (runCatching { PairedReceivers(this).forget(id) }.isSuccess) {
+                    runCatching { SenderSmsOutbox(this).forgetReceiver(id) }
                     renderLink(RelayState.current)
                 } else alert(getString(R.string.s_erase_failed))
             }.show()
@@ -906,7 +907,7 @@ class MainActivity : AppCompatActivity() {
         val sections = listOf(
             R.string.s_ui_calls_group to listOf(Feature.CALLS, Feature.CALLER, Feature.CONTROL),
             R.string.s_redesign_messages_contacts to (listOf(Feature.SMS, Feature.SEND_SMS, Feature.CONTACTS) +
-                listOfNotNull(Feature.CONTACT_WRITE.takeIf { !inGuide && PairKey(this).exists() }))
+                listOfNotNull(Feature.CONTACT_WRITE.takeIf { !inGuide && PairedReceivers.exists(this) }))
         )
         for ((heading, features) in sections) {
             panel.addView(groupLabel(heading), space(top = if (panel.childCount == 0) 0 else 18))
@@ -2039,7 +2040,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun finishSharingRequest() {
-        if (!Feature.CONTACTS.active(this) || !PairKey(this).exists()) selectedSharing.remove(Feature.CONTACT_WRITE)
+        if (!Feature.CONTACTS.active(this) || !PairedReceivers.exists(this)) selectedSharing.remove(Feature.CONTACT_WRITE)
         val granted = SharingPermissions.granted(selectedSharing, Feature.CALLS.active(this), ::hasPermission)
         granted.forEach { it.allow(this, true) }
         selectedSharing.removeAll(granted)

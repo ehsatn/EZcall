@@ -104,8 +104,6 @@ internal class SenderSmsOutbox(private val context: Context) {
     }
 
     fun arm() {
-        val alarms = context.getSystemService(AlarmManager::class.java)
-        val wake = pending(Intent(context, SenderSmsAlarm::class.java).setAction(ALARM), repeat = true)
         val at = if (PairedReceivers.exists(context)) {
             val outbox = load()
             if (!Feature.SEND_SMS.active(context) && cancelPending(outbox)) save(outbox)
@@ -114,8 +112,7 @@ internal class SenderSmsOutbox(private val context: Context) {
                 .filter { it.optString("state") == "sending" }.minOfOrNull { it.getLong("deadline") }
             listOfNotNull(next, timeout).minOrNull()
         } else null
-        if (at == null) alarms.cancel(wake)
-        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, wake)
+        setWake(at)
     }
 
     fun dispatch() {
@@ -123,6 +120,8 @@ internal class SenderSmsOutbox(private val context: Context) {
         if (paired.isEmpty()) return
         val outbox = load()
         val now = System.currentTimeMillis()
+        // The current wake is consumed. Leave a recovery alarm before changing durable send state.
+        setWake(now + SEND_TIMEOUT)
         if (!Feature.SEND_SMS.active(context)) cancelPending(outbox)
         for (id in outbox.keys()) {
             val item = outbox.getJSONObject(id)
@@ -150,7 +149,7 @@ internal class SenderSmsOutbox(private val context: Context) {
             }
             val (manager, parts) = partsAndManager
             finish(item, "sending")
-            item.put("deadline", now + 60_000).put("remaining", SmsParts.waiting(parts.size).remaining)
+            item.put("deadline", now + SEND_TIMEOUT).put("remaining", SmsParts.waiting(parts.size).remaining)
             save(outbox)
             val callbacks = arrayListOf<PendingIntent>()
             if (runCatching {
@@ -200,9 +199,17 @@ internal class SenderSmsOutbox(private val context: Context) {
     private fun pending(intent: Intent, repeat: Boolean = false) = PendingIntent.getBroadcast(context, 0, intent,
         PendingIntent.FLAG_IMMUTABLE or (if (repeat) PendingIntent.FLAG_UPDATE_CURRENT else PendingIntent.FLAG_ONE_SHOT))
 
+    private fun setWake(at: Long?) {
+        val alarms = context.getSystemService(AlarmManager::class.java)
+        val wake = pending(Intent(context, SenderSmsAlarm::class.java).setAction(ALARM), repeat = true)
+        if (at == null) alarms.cancel(wake)
+        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, wake)
+    }
+
     companion object {
         const val ALARM = "app.ezcall.android.SCHEDULE_WAKE"
         const val SENT = "app.ezcall.android.SCHEDULE_SENT"
+        private const val SEND_TIMEOUT = 60_000L
         private const val LATE = 60 * 60 * 1_000L
         fun validScheduleTime(at: Long, now: Long) = at in (now + 5_000)..(now + 30 * 24 * LATE)
     }

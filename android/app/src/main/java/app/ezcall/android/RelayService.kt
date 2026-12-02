@@ -507,6 +507,7 @@ internal class RelayService : Service() {
         }
         ContextCompat.registerReceiver(this, smsSent, status, ContextCompat.RECEIVER_NOT_EXPORTED)
         smsReceiverRegistered = true
+        runCatching { smsOutbox.arm() }
     }
 
     private fun startVisible(connected: Boolean = false) {
@@ -1715,7 +1716,7 @@ internal class RelayService : Service() {
                 sharing == readableData() && channel.enqueue(link.id, batch)
             }
             val now = SystemClock.elapsedRealtime()
-            if (next != before) lastEnqueued = now
+            if (next != before || channel.snapshotPaused(link.id)) lastEnqueued = now
             val sharingChanged = sharing != readableData()
             if (next != frames.size && !sharingChanged && now - lastEnqueued < 60_000) {
                 handler.postDelayed(::enqueueMore, 500)
@@ -2282,7 +2283,7 @@ internal class RelayService : Service() {
             if (channel.sendForget(receiver, PhoneData.packet("unpair", id))) {
                 handler.postDelayed({
                     if (pendingForget[link] == id) channel.disconnectReceiver(receiver)
-                }, 5_000)
+                }, 20_000)
             } else channel.disconnectReceiver(receiver)
         } else channel?.disconnectReceiver(receiver)
         releaseReceiverAudio(receiver)

@@ -797,6 +797,13 @@ final class RelayController: NSObject, ObservableObject {
               !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               body.utf8.count <= 1_024 else { return nil }
         let id = UUID().uuidString.lowercased()
+        if smsStatusLookup, let pairing {
+            do { try LocalVault.savePendingSMS(id, using: pairing.cacheKey) }
+            catch {
+                feedback = "Couldn’t save this SMS request on this iPhone."
+                return nil
+            }
+        }
         smsStatus = nil
         smsChecking = false
         smsRequest = id
@@ -979,6 +986,7 @@ final class RelayController: NSObject, ObservableObject {
         guard id == smsRequest else { return }
         smsDeadline?.invalidate()
         smsDeadline = nil
+        LocalVault.clearPendingSMS()
         smsRequest = nil
         smsChecking = false
         let completion = smsCompletion
@@ -1317,6 +1325,11 @@ final class RelayController: NSObject, ObservableObject {
                 }
             }
             pairing = record
+            if let record, let id = LocalVault.pendingSMS(using: record.cacheKey) {
+                smsRequest = id
+                smsStatusLookup = true
+                sendingSMS = true
+            }
             vaultRead = true
             retainedData = try? LocalVault.loadArchive()
             isPaired = record != nil
@@ -1486,8 +1499,13 @@ final class RelayController: NSObject, ObservableObject {
         smsReadRequest = nil
         sharing = nil
         if let id = smsRequest {
-            if smsStatusLookup, !smsChecking { checkSMS(id) }
-            else if !smsStatusLookup { finishSMS(id, sent: false, message: "The link dropped. Check Android before sending again.") }
+            if smsStatusLookup {
+                smsDeadline?.invalidate()
+                smsDeadline = nil
+                smsChecking = false
+            } else {
+                finishSMS(id, sent: false, message: "The link dropped. Check Android before sending again.")
+            }
         }
         audioMode = .off
         if testing { finishTest("The Bluetooth link was interrupted.") }
@@ -2028,6 +2046,7 @@ final class RelayController: NSObject, ObservableObject {
             if matchesOutgoing, callReconnecting, call.state == .active || call.state == .dialing { requestCallRecovery() }
         case "capabilities":
             let capabilities = try decoder.decode(Capabilities.self, from: payload)
+            let firstCapabilities = !receivedCapabilities
             callControl = capabilities.control
             enhancedCalls = capabilities.call_controls == true
             canDial = capabilities.dial
@@ -2058,7 +2077,6 @@ final class RelayController: NSObject, ObservableObject {
             smsWorkflow = capabilities.sms_workflow == 1
             if smsWorkflow && capabilities.texts == true && data.smsWorkflow != true { needsSync = true }
             smsStatusLookup = capabilities.sms_status == true
-            if smsStatusLookup, smsChecking, let id = smsRequest { send(type: "sms_status", id: id) }
             sharesContacts = capabilities.contacts == true
             canWriteContacts = sharesContacts && capabilities.contact_write == true
             if !canWriteContacts, let pending = contactWrite {
@@ -2066,6 +2084,7 @@ final class RelayController: NSObject, ObservableObject {
             }
             if capabilities.contacts == false { ContactCopies.shared.stop() }
             receivedCapabilities = true
+            var restartSync = false
             if let texts = capabilities.texts {
                 let contacts = capabilities.contacts ?? sharing?.contacts ?? false
                 let previous = sharing
@@ -2082,6 +2101,7 @@ final class RelayController: NSObject, ObservableObject {
                 }
                 if let previous, previous.texts != texts || previous.contacts != contacts {
                     needsSync = true
+                    restartSync = syncing
                 }
             }
             let mirror = smsWorkflow && capabilities.sms_read_write == true && capabilities.texts == true
@@ -2092,7 +2112,9 @@ final class RelayController: NSObject, ObservableObject {
                     if !mirror { $0.pending = [] }
                 }
             }
-            flushSMSRead()
+            if restartSync { finishSync(nil) }
+            else { flushSMSRead() }
+            if firstCapabilities, let id = smsRequest, !smsChecking { checkSMS(id) }
             if needsSync, UIApplication.shared.applicationState == .active { checkForUpdates() }
         case "sms_result":
             let result = try decoder.decode(SMSResult.self, from: payload)
@@ -2489,7 +2511,8 @@ final class RelayController: NSObject, ObservableObject {
     private func handleSync(_ header: Header, payload: Data) throws {
         guard var stage = sync, stage.id == header.id else { return }
         stage.bytes += payload.count
-        guard stage.bytes <= 5_242_880 else { throw WireError.malformed }
+        // The sender streams 5,000 contacts with up to 24 escaped numbers each, plus one SMS page.
+        guard stage.bytes <= 72 * 1_024 * 1_024 else { throw WireError.malformed }
         switch header.type {
         case "sync_begin":
             guard !stage.started else { throw WireError.malformed }
