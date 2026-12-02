@@ -35,14 +35,26 @@ internal enum class Feature(val title: Int, val permissions: Array<String>) {
 
 internal fun Context.hasPermission(name: String): Boolean = checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
 
+internal fun enqueueSnapshotFrames(frames: List<JSONObject>, start: Int, enqueue: (List<JSONObject>) -> Boolean): Int {
+    var next = start
+    while (next < frames.size) {
+        val end = (next + 4).coerceAtMost(frames.size)
+        if (!enqueue(frames.subList(next, end))) break
+        next = end
+    }
+    return next
+}
+
 internal class PhoneData(private val context: Context) {
-    fun snapshot(id: String, since: SmsCursor? = null, contactsVersion: String? = null, smsWorkflow: Boolean = false): List<JSONObject> {
+    fun snapshot(id: String, since: SmsCursor?, contactsVersion: String?, smsWorkflow: Boolean,
+                 sharing: Pair<Boolean, Boolean>): List<JSONObject> {
         val begin = packet("sync_begin", id)
         val end = packet("sync_end", id)
         val country = context.getSystemService(TelephonyManager::class.java)?.simCountryIso
         if (country?.length == 2) begin.put("country", country)
         val result = mutableListOf(begin)
-        if (Feature.SMS.active(context) && context.hasPermission(permission.READ_SMS)) {
+        if (sharing.first) {
+            check(Feature.SMS.active(context) && context.hasPermission(permission.READ_SMS))
             val inbox = SenderSmsInbox(context)
             val window = if (smsWorkflow && since != null) inbox.window() else null
             batch("sms_batch", id, inbox.page(since, end, window?.floor), result)
@@ -54,7 +66,8 @@ internal class PhoneData(private val context: Context) {
                 }
             }
         }
-        if (Feature.CONTACTS.active(context)) {
+        if (sharing.second) {
+            check(Feature.CONTACTS.active(context))
             val contacts = SenderContacts(context).snapshot()
             if (since == null) {
                 batch("contacts_batch", id, contacts, result)

@@ -21,50 +21,38 @@ internal fun Context.smsManager(subscription: Int?): SmsManager {
 }
 
 internal class SenderSmsOutbox(private val context: Context) {
-    private val key = PairKey(context)
+    private val store = senderSmsStore(context)
 
-    private fun load() = key.loadPrivate("smsOutbox")?.let { JSONObject(String(it, Charsets.UTF_8)) } ?: JSONObject()
+    private fun load() = store.schedules()
     private fun save(outbox: JSONObject) {
         check(PairedReceivers.exists(context))
-        val history = outbox.keys().asSequence().map { outbox.getJSONObject(it) }
-            .filter { it.has("at") && it.optString("state") !in setOf("scheduled", "sending") }
-            .sortedByDescending { it.getLong("at") }.drop(50).toList()
-        history.forEach { it.remove("address") }
-        key.savePrivate("smsOutbox", outbox.toString().toByteArray())
+        trimSmsScheduleHistory(outbox)
+        store.saveSchedules(outbox)
     }
 
-    fun receipt(id: String): String? = load().optJSONObject(id)?.optString("state")
+    fun receipt(receiver: String, request: String): String? = store.receipt(receiver, request)?.state
 
     // Commit the request ID before returning control to the modem. After a crash it is uncertain, never retried.
-    fun reserve(receiver: String, id: String): Boolean {
-        val outbox = load()
-        if (outbox.has(id) || outbox.length() >= MAX_IDS) return false
-        save(outbox.put(id, JSONObject().put("state", "unconfirmed").put("receiver", receiver)))
-        return true
-    }
+    fun reserve(receiver: String, request: String): Boolean = store.reserve(receiver, request)
 
-    fun complete(id: String, sent: Boolean) {
-        val outbox = load()
-        val entry = outbox.optJSONObject(id) ?: return
-        if (entry.has("at")) return
-        entry.put("state", if (sent) "sent" else "unconfirmed")
-        save(outbox)
-    }
+    fun confirm(receiver: String, request: String) = store.confirm(receiver, request)
 
-    fun schedule(receiver: String, id: String, number: String, body: String, at: Long, sim: Any?): Boolean {
+    fun schedule(receiver: String, request: String, number: String, body: String, at: Long, sim: Any?): Boolean {
         val now = System.currentTimeMillis()
         if (!Feature.SEND_SMS.active(context)) return false
         val outbox = load()
-        outbox.optJSONObject(id)?.let {
-            return it.optString("receiver") == receiver && it.has("at") && it.optString("state") !in setOf("failed", "canceled")
+        store.receipt(receiver, request)?.let { receipt ->
+            val existing = outbox.optJSONObject(receipt.id)
+            return existing != null && existing.optString("receiver") == receiver &&
+                existing.optString("state") !in setOf("failed", "canceled")
         }
         if (!validScheduleTime(at, now)) return false
-        if (outbox.length() >= MAX_IDS || upcoming(outbox).size >= 50) return false
+        if (outbox.keys().asSequence().count { outbox.getJSONObject(it).isActiveSchedule() } >= 50) return false
         val subscription = SenderSim(context).resolve(sim, calls = false)
         if (context.smsManager(subscription).divideMessage(body).size !in 1..8) return false
         val entry = JSONObject().put("state", "scheduled").put("at", at).put("address", number)
             .put("body", body).put("sim", subscription).put("receiver", receiver)
-        save(outbox.put(id, entry))
+        if (!store.reserve(receiver, request, outbox.put(smsReceiptID(receiver, request), entry))) return false
         if (runCatching { arm() }.isSuccess) return true
         finish(entry, "failed")
         save(outbox)
@@ -72,12 +60,12 @@ internal class SenderSmsOutbox(private val context: Context) {
     }
 
     fun revokePending() {
+        if (!PairedReceivers.exists(context)) return
         val outbox = load()
-        val pending = upcoming(outbox)
-        if (pending.isEmpty()) return
-        pending.forEach { (_, item) -> finish(item, "canceled") }
-        save(outbox)
-        arm()
+        if (cancelPending(outbox)) {
+            save(outbox)
+            arm()
+        }
     }
 
     fun cancel(receiver: String, id: String): Boolean {
@@ -88,7 +76,7 @@ internal class SenderSmsOutbox(private val context: Context) {
         if (entry.optString("state") != "scheduled") return false
         finish(entry, "canceled")
         save(outbox)
-        arm()
+        runCatching { arm() }
         return true
     }
 
@@ -100,19 +88,18 @@ internal class SenderSmsOutbox(private val context: Context) {
             else JSONObject().put("id", id).put("at", item.getLong("at"))
                 .put("address", item.optString("address")).put("state", item.getString("state"))
         }.sortedByDescending { it.getLong("at") }.toList()
-        return JSONArray(rows.filter { it.getString("state") in setOf("scheduled", "sending") } +
-            rows.filterNot { it.getString("state") in setOf("scheduled", "sending") }.take(50))
+        return JSONArray(rows.filter(JSONObject::isActiveSchedule) + rows.filterNot(JSONObject::isActiveSchedule))
     }
 
     fun forgetReceiver(receiver: String) {
-        if (PairedReceivers.exists(context)) {
-            val outbox = load()
-            val ids = outbox.keys().asSequence().filter { outbox.getJSONObject(it).optString("receiver") == receiver }.toList()
-            ids.forEach(outbox::remove)
-            if (ids.isNotEmpty()) save(outbox)
-        } else {
-            key.removePrivate("smsOutbox")
-        }
+        val remaining = if (PairedReceivers.exists(context)) {
+            load().also { outbox ->
+                val ids = outbox.keys().asSequence()
+                    .filter { outbox.getJSONObject(it).optString("receiver") == receiver }.toList()
+                ids.forEach(outbox::remove)
+            }
+        } else null
+        store.forget(receiver, remaining)
         arm()
     }
 
@@ -121,6 +108,7 @@ internal class SenderSmsOutbox(private val context: Context) {
         val wake = pending(Intent(context, SenderSmsAlarm::class.java).setAction(ALARM), repeat = true)
         val at = if (PairedReceivers.exists(context)) {
             val outbox = load()
+            if (!Feature.SEND_SMS.active(context) && cancelPending(outbox)) save(outbox)
             val next = upcoming(outbox).minOfOrNull { it.second.getLong("at") }
             val timeout = outbox.keys().asSequence().map { outbox.getJSONObject(it) }
                 .filter { it.optString("state") == "sending" }.minOfOrNull { it.getLong("deadline") }
@@ -135,6 +123,7 @@ internal class SenderSmsOutbox(private val context: Context) {
         if (paired.isEmpty()) return
         val outbox = load()
         val now = System.currentTimeMillis()
+        if (!Feature.SEND_SMS.active(context)) cancelPending(outbox)
         for (id in outbox.keys()) {
             val item = outbox.getJSONObject(id)
             if (item.optString("state") == "sending" && item.getLong("deadline") <= now) finish(item, "unconfirmed")
@@ -161,13 +150,16 @@ internal class SenderSmsOutbox(private val context: Context) {
             }
             val (manager, parts) = partsAndManager
             finish(item, "sending")
-            item.put("deadline", now + 60_000).put("remaining", (1 shl parts.size) - 1)
+            item.put("deadline", now + 60_000).put("remaining", SmsParts.waiting(parts.size).remaining)
             save(outbox)
-            val callbacks = ArrayList(parts.indices.map { index ->
-                pending(Intent(context, SenderSmsAlarm::class.java).setAction(SENT)
-                    .setData(Uri.parse("xcall-schedule://sent/$id/$index")))
-            })
-            if (runCatching { manager.sendMultipartTextMessage(address, null, parts, callbacks, null) }.isFailure) {
+            val callbacks = arrayListOf<PendingIntent>()
+            if (runCatching {
+                for (index in parts.indices) {
+                    callbacks += pending(Intent(context, SenderSmsAlarm::class.java).setAction(SENT)
+                        .setData(Uri.parse("xcall-schedule://sent/$id/$index")))
+                }
+                manager.sendMultipartTextMessage(address, null, parts, callbacks, null)
+            }.isFailure) {
                 finish(item, "unconfirmed")
                 callbacks.forEach(PendingIntent::cancel)
             }
@@ -178,16 +170,14 @@ internal class SenderSmsOutbox(private val context: Context) {
     }
 
     fun sent(id: String, part: Int, succeeded: Boolean) {
-        if (!PairedReceivers.exists(context) || part !in 0..7) return
+        if (!PairedReceivers.exists(context)) return
         val outbox = load()
         val item = outbox.optJSONObject(id) ?: return
         if (item.optString("state") != "sending") return
-        val bit = 1 shl part
-        val remaining = item.getInt("remaining")
-        if (remaining and bit == 0) return
-        item.put("remaining", remaining xor bit)
-        if (!succeeded) item.put("failed", true)
-        if (remaining == bit) finish(item, if (item.optBoolean("failed")) "unconfirmed" else "sent")
+        val parts = SmsParts(item.getInt("remaining"), item.optBoolean("failed"))
+        if (!parts.record(part, succeeded)) return
+        item.put("remaining", parts.remaining).put("failed", parts.failed)
+        if (parts.remaining == 0) finish(item, if (parts.failed) "unconfirmed" else "sent")
         save(outbox)
         arm()
         RelayService.notifySmsSchedules()
@@ -201,15 +191,30 @@ internal class SenderSmsOutbox(private val context: Context) {
     private fun upcoming(outbox: JSONObject) = outbox.keys().asSequence()
         .map { it to outbox.getJSONObject(it) }.filter { it.second.optString("state") == "scheduled" }.toList()
 
+    private fun cancelPending(outbox: JSONObject): Boolean {
+        val pending = upcoming(outbox)
+        pending.forEach { (_, item) -> finish(item, "canceled") }
+        return pending.isNotEmpty()
+    }
+
     private fun pending(intent: Intent, repeat: Boolean = false) = PendingIntent.getBroadcast(context, 0, intent,
         PendingIntent.FLAG_IMMUTABLE or (if (repeat) PendingIntent.FLAG_UPDATE_CURRENT else PendingIntent.FLAG_ONE_SHOT))
 
     companion object {
         const val ALARM = "app.ezcall.android.SCHEDULE_WAKE"
         const val SENT = "app.ezcall.android.SCHEDULE_SENT"
-        private const val MAX_IDS = 20_000
         private const val LATE = 60 * 60 * 1_000L
         fun validScheduleTime(at: Long, now: Long) = at in (now + 5_000)..(now + 30 * 24 * LATE)
+    }
+}
+
+private fun JSONObject.isActiveSchedule() = optString("state").let { it == "scheduled" || it == "sending" }
+
+internal fun trimSmsScheduleHistory(outbox: JSONObject) {
+    val history = outbox.keys().asSequence().filterNot { outbox.getJSONObject(it).isActiveSchedule() }
+        .groupBy { outbox.getJSONObject(it).getString("receiver") }
+    history.values.forEach { ids ->
+        ids.sortedByDescending { outbox.getJSONObject(it).getLong("at") }.drop(50).forEach(outbox::remove)
     }
 }
 

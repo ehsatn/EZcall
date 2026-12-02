@@ -60,7 +60,7 @@ internal class SenderContacts(private val context: Context) {
         val contacts = linkedMapOf<String, Contact>()
         resolver.query(
             Phone.CONTENT_URI, arrayOf(Phone.CONTACT_ID, Phone.DISPLAY_NAME_PRIMARY, Phone.NUMBER, Phone.LOOKUP_KEY, Data.RAW_CONTACT_ID),
-            id?.let { "${Phone.CONTACT_ID} = ?" }, id?.let { arrayOf(it) }, "${Phone.CONTACT_ID} ASC"
+            id?.let { "${Phone.CONTACT_ID} = ?" }, id?.let { arrayOf(it) }, "${Phone.CONTACT_ID} ASC, ${Data._ID} ASC"
         )?.use { cursor ->
             while (cursor.moveToNext()) {
                 val rowID = cursor.getString(0) ?: continue
@@ -113,7 +113,7 @@ internal class SenderContacts(private val context: Context) {
             values.forEach { operations += insertPhone(null, it) }
         } else {
             operations += Operation.newAssertQuery(RawContacts.CONTENT_URI)
-                .withSelection("${RawContacts._ID} = ? AND ${RawContacts.CONTACT_ID} = ? AND ${RawContacts.VERSION} = ?",
+                .withSelection("${RawContacts._ID} = ? AND ${RawContacts.CONTACT_ID} = ? AND ${RawContacts.VERSION} = ? AND raw_contact_is_read_only = 0",
                     arrayOf(raw.first, id, raw.second)).withExpectedCount(1).build()
             operations += Operation.newAssertQuery(RawContacts.CONTENT_URI)
                 .withSelection("${RawContacts.CONTACT_ID} = ? AND ${RawContacts.DELETED} = 0", arrayOf(id))

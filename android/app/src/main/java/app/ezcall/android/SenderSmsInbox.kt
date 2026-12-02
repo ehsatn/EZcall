@@ -58,7 +58,7 @@ internal class SenderSmsInbox(private val context: Context) {
         return result
     }
 
-    fun mark(row: Long, id: String, read: Boolean): Boolean {
+    fun mark(row: Long, id: String, read: Boolean, stillConnected: () -> Boolean): Boolean {
         if (!canWrite() || row <= 0 || !id.matches(Regex("[a-f0-9]{64}"))) return false
         var matched = false
         query("${Sms._ID} = ? AND ${Sms.TYPE} = ${Sms.MESSAGE_TYPE_INBOX}", arrayOf(row.toString()), false) { cursor ->
@@ -67,7 +67,7 @@ internal class SenderSmsInbox(private val context: Context) {
                 put(Sms.READ, if (read) 1 else 0)
                 if (read) put(Sms.SEEN, 1)
             }
-            if (canWrite()) matched = context.contentResolver.update(
+            if (stillConnected() && canWrite()) matched = context.contentResolver.update(
                 ContentUris.withAppendedId(Sms.CONTENT_URI, row), values,
                 "${Sms.TYPE} = ? AND ${Sms.DATE} = ? AND ${Sms.ADDRESS} = ? AND ${Sms.BODY} = ?",
                 arrayOf(Sms.MESSAGE_TYPE_INBOX.toString(), cursor.getLong(2).toString(),

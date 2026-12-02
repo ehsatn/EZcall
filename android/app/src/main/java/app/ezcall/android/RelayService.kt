@@ -976,7 +976,9 @@ internal class RelayService : Service() {
         dataChangePending = false
     }
     private data class OutgoingSms(val receiver: String, val id: String, val token: String,
-                                   var remaining: Int, var failed: Boolean = false)
+                                   val parts: SmsParts) {
+        fun matches(receiver: String, id: String) = this.receiver == receiver && this.id.equals(id, ignoreCase = true)
+    }
     private var outgoingSms: OutgoingSms? = null
     private val smsResults = mutableMapOf<String, SmsSendReceipts>()
     private val scheduleWatching = mutableSetOf<ReceiverLink>()
@@ -985,11 +987,11 @@ internal class RelayService : Service() {
     private val smsSent = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val sending = outgoingSms ?: return
-            if (intent.getStringExtra("token") != sending.token) return
-            if (resultCode != Activity.RESULT_OK) sending.failed = true
-            if (--sending.remaining == 0) {
+            val (token, index) = intent.data?.pathSegments?.takeIf { it.size == 2 } ?: return
+            if (token != sending.token || !sending.parts.record(index.toIntOrNull() ?: return, resultCode == Activity.RESULT_OK)) return
+            if (sending.parts.remaining == 0) {
                 outgoingSms = null
-                completeSms(sending.receiver, sending.id, if (sending.failed) "Some or all of the SMS could not be sent. Check Android before retrying." else null)
+                completeSms(sending.receiver, sending.id, if (sending.parts.failed) "Some or all of the SMS could not be sent. Check Android before retrying." else null)
             }
         }
     }
@@ -1354,20 +1356,22 @@ internal class RelayService : Service() {
                 "sms_schedule" -> {
                     val number = (message.opt("address") as? String)?.let(::smsAddress) ?: return@runCatching false
                     val text = (message.opt("body") as? String)?.takeIf(Wire::validSmsBody) ?: return@runCatching false
-                    smsOutbox.schedule(link.id, receiptID(link.id, id), number, text, message.optLong("at"), message.opt("sim"))
+                    smsOutbox.schedule(link.id, id, number, text, message.optLong("at"), message.opt("sim"))
                 }
                 "sms_cancel" -> smsOutbox.cancel(link.id, message.optString("schedule"))
                 else -> true
             }
         }.getOrDefault(false)
         val packet = PhoneData.packet("sms_schedule_result", id).put("ok", ok)
-        if (allowed) runCatching { smsOutbox.list(link.id) }.onSuccess { packet.put("items", it) }
+        if (allowed) runCatching { smsOutbox.list(link.id) }
+            .onSuccess { packet.put("items", it) }
+            .onFailure { if (type == "sms_schedule_list") packet.put("ok", false) }
         transport?.sendTo(link.id, packet)
     }
 
     private fun sendSms(receiver: String, id: String, address: String?, body: String?, requestedSim: Any?) {
-        if (outgoingSms?.let { it.receiver == receiver && it.id == id } == true || smsResults[receiver]?.get(id) != null ||
-            runCatching { smsOutbox.receipt(receiptID(receiver, id)) != null }.getOrDefault(true))
+        if (outgoingSms?.matches(receiver, id) == true || smsResults[receiver]?.get(id) != null ||
+            runCatching { smsOutbox.receipt(receiver, id) != null }.getOrDefault(true))
             return sendSmsStatus(receiver, id)
         val number = address?.let(::smsAddress)
         val text = body?.takeIf(Wire::validSmsBody)
@@ -1386,18 +1390,18 @@ internal class RelayService : Service() {
                     completeSms(receiver, id, "This SMS is too long to send.")
                     return
                 }
-                if (!runCatching { smsOutbox.reserve(receiver, receiptID(receiver, id)) }.getOrDefault(false)) {
-                    return completeSms(receiver, id, "Android could not confirm the SMS. Check Android before retrying.")
+                if (!runCatching { smsOutbox.reserve(receiver, id) }.getOrDefault(false)) {
+                    return sendSmsStatus(receiver, id)
                 }
-                val sending = OutgoingSms(receiver, id, UUID.randomUUID().toString(), parts.size)
-                val callbacks = ArrayList(parts.indices.map { part ->
-                    val intent = Intent(ACTION_SMS_SENT).setPackage(packageName)
-                        .setData(Uri.parse("xcall-sms://sent/${sending.token}/$part"))
-                        .putExtra("token", sending.token)
-                    PendingIntent.getBroadcast(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
-                })
+                val sending = OutgoingSms(receiver, id, UUID.randomUUID().toString(), SmsParts.waiting(parts.size))
+                val callbacks = arrayListOf<PendingIntent>()
                 outgoingSms = sending
                 val sent = runCatching {
+                    for (part in parts.indices) {
+                        val intent = Intent(ACTION_SMS_SENT).setPackage(packageName)
+                            .setData(Uri.parse("xcall-sms://sent/${sending.token}/$part"))
+                        callbacks += PendingIntent.getBroadcast(this, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT)
+                    }
                     manager.sendMultipartTextMessage(number, null, parts, callbacks, null)
                 }.isSuccess
                 if (!sent) {
@@ -1416,11 +1420,8 @@ internal class RelayService : Service() {
         }
     }
 
-    private fun receiptID(receiver: String, id: String) =
-        UUID.nameUUIDFromBytes("$receiver/${id.lowercase(java.util.Locale.ROOT)}".toByteArray()).toString()
-
     private fun completeSms(receiver: String, id: String, error: String?) {
-        runCatching { smsOutbox.complete(receiptID(receiver, id), error == null) }
+        if (error == null) runCatching { smsOutbox.confirm(receiver, id) }
         if (pairings.records().none { it.id == receiver }) return
         smsResults.getOrPut(receiver, ::SmsSendReceipts).record(id, error)
         sendSmsResult(receiver, id, error)
@@ -1428,11 +1429,12 @@ internal class RelayService : Service() {
 
     private fun sendSmsStatus(receiver: String, id: String) {
         smsResults[receiver]?.get(id)?.let { return sendSmsResult(receiver, id, it.error) }
-        val pending = outgoingSms?.let { it.receiver == receiver && it.id == id } == true
+        val pending = outgoingSms?.matches(receiver, id) == true
         if (!pending) {
-            when (runCatching { smsOutbox.receipt(receiptID(receiver, id)) }.getOrDefault("unconfirmed")) {
-                "sent" -> return sendSmsResult(receiver, id, null)
-                "unconfirmed" -> return sendSmsResult(receiver, id, "Android could not confirm the SMS. Check Android before retrying.")
+            val state = runCatching { smsOutbox.receipt(receiver, id) }.getOrDefault("unconfirmed")
+            if (state != null) {
+                return sendSmsResult(receiver, id,
+                    if (state == "sent") null else "Android could not confirm the SMS. Check Android before retrying.")
             }
         }
         transport?.sendTo(receiver, PhoneData.packet("sms_status", id)
@@ -1546,7 +1548,9 @@ internal class RelayService : Service() {
                 val item = items.optJSONObject(index) ?: continue
                 val row = item.optLong("row", -1)
                 val sms = item.optString("id")
-                if (runCatching { inbox.mark(row, sms, read) }.getOrDefault(false)) applied.put(sms)
+                if (runCatching {
+                    inbox.mark(row, sms, read) { generation == activeGeneration && !stopped && link in liveLinks }
+                }.getOrDefault(false)) applied.put(sms)
             }
             handler.post {
                 if (generation == activeGeneration && link in liveLinks) {
@@ -1602,13 +1606,41 @@ internal class RelayService : Service() {
         val sharing = readableData()
         snapshots[link] = snapshot
         worker.execute {
-            val result = runCatching { PhoneData(this).snapshot(id, since, contactsVersion, smsWorkflow) }.getOrNull()
+            val result = runCatching { PhoneData(this).snapshot(id, since, contactsVersion, smsWorkflow, sharing) }.getOrNull()
             handler.post {
                 if (channel !== transport || snapshots[link] !== snapshot || !channel.isCurrent(link) || stopped) return@post
-                snapshots.remove(link)
-                if (result == null || sharing != readableData() || !channel.enqueue(link.id, result)) sendSyncError(link, id)
+                if (result == null) {
+                    snapshots.remove(link)
+                    sendSyncError(link, id)
+                } else sendSnapshot(channel, link, snapshot, result, sharing)
             }
         }
+    }
+
+    private fun sendSnapshot(channel: Peripheral, link: ReceiverLink, snapshot: Snapshot,
+                             frames: List<JSONObject>, sharing: Pair<Boolean, Boolean>) {
+        // A full contact snapshot can exceed the transport's queue even when every frame fits.
+        var next = 0
+        var lastEnqueued = SystemClock.elapsedRealtime()
+        fun enqueueMore() {
+            if (channel !== transport || snapshots[link] !== snapshot || !channel.isCurrent(link) || stopped) return
+            val before = next
+            next = enqueueSnapshotFrames(frames, next) { batch ->
+                sharing == readableData() && channel.enqueue(link.id, batch)
+            }
+            val now = SystemClock.elapsedRealtime()
+            if (next != before) lastEnqueued = now
+            val sharingChanged = sharing != readableData()
+            if (next != frames.size && !sharingChanged && now - lastEnqueued < 60_000) {
+                handler.postDelayed(::enqueueMore, 500)
+                return
+            }
+            snapshots.remove(link)
+            // Discard any queued frames if sharing changed before refreshSharing ran.
+            if (sharingChanged) channel.clearBulk()
+            if (next != frames.size || sharingChanged) sendSyncError(link, snapshot.id)
+        }
+        enqueueMore()
     }
 
     private fun sendSyncError(link: ReceiverLink, id: String) {
