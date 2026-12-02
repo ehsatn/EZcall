@@ -1,6 +1,7 @@
 package app.ezcall.android
 
 import android.content.pm.PackageManager
+import android.widget.ScrollView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
@@ -31,11 +32,15 @@ class UpdateUiTest {
                 "Open Settings from the unpaired app"
             }
             settings.click()
+            assertTrue("Settings screen did not open", device.wait(Until.hasObject(By.text("Settings")), 8_000))
             val label = "Check for app updates"
-            if (!device.hasObject(By.text(label))) {
-                UiScrollable(UiSelector().scrollable(true)).scrollIntoView(UiSelector().text(label))
+            val update = By.text(label)
+            if (!device.wait(Until.hasObject(update), 2_000) &&
+                device.hasObject(By.clazz(ScrollView::class.java).scrollable(true))) {
+                UiScrollable(UiSelector().className(ScrollView::class.java).scrollable(true))
+                    .scrollIntoView(UiSelector().text(label))
             }
-            assertTrue(device.wait(Until.hasObject(By.text(label)), 5_000))
+            assertTrue("Update check is missing from Settings", device.wait(Until.hasObject(update), 5_000))
         }
     }
 

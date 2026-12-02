@@ -1,7 +1,9 @@
 pluginManagement {
     repositories {
         google()
-        mavenCentral()
+        mavenCentral {
+            System.getenv("MAVEN_CENTRAL_MIRROR")?.let { setUrl(it) }
+        }
         gradlePluginPortal()
     }
 }
@@ -9,7 +11,9 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
-        mavenCentral()
+        mavenCentral {
+            System.getenv("MAVEN_CENTRAL_MIRROR")?.let { setUrl(it) }
+        }
         maven("https://jitpack.io") {
             content {
                 includeModule("com.github.MuntashirAkon", "libadb-android")
