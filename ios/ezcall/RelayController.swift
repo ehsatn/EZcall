@@ -235,7 +235,6 @@ final class RelayController: NSObject, ObservableObject {
     private let receiverKeys = CBUUID(string: "1C79EA15-64D7-4F93-94EE-881ACB0D5E74")
     private var usesReceiverKeys = false
     private var controlSubscribed = false
-    private var awaitingAudioSubscription = false
     private let tx = CBUUID(string: "1C79EA12-64D7-4F93-94EE-881ACB0D5E74")
     private let audioRx = CBUUID(string: "1C79EA13-64D7-4F93-94EE-881ACB0D5E74")
     private let audioTx = CBUUID(string: "1C79EA14-64D7-4F93-94EE-881ACB0D5E74")
@@ -332,6 +331,11 @@ final class RelayController: NSObject, ObservableObject {
     private var peripheral: CBPeripheral?
     private var restoredPeripheral: CBPeripheral?
     private var resettingSubscriptions = Set<CBUUID>()
+    private var cancellingConnection = false
+    private var discoveringRelay = false
+    private var discoveredRelayService: CBService?
+    private var controlOutput: CBCharacteristic?
+    private var audioOutput: CBCharacteristic?
     private var writeChannel: CBCharacteristic?
     private var handshake = Handshake.idle
     private var clientKey: P256.KeyAgreement.PrivateKey?
@@ -1368,7 +1372,10 @@ final class RelayController: NSObject, ObservableObject {
 
     private func scanForRelay(using manager: CBCentralManager) {
         // The Android advertiser can change address while the pairing secret stays valid.
-        if !manager.isScanning { manager.scanForPeripherals(withServices: [service]) }
+        guard !manager.isScanning else { return }
+        let revisitRejectedPeers = isPairing && rejected.values.contains { $0 > Date() }
+        manager.scanForPeripherals(withServices: [service],
+                                   options: revisitRejectedPeers ? [CBCentralManagerScanOptionAllowDuplicatesKey: true] : nil)
     }
 
     private func connect(_ candidate: CBPeripheral) {
@@ -1379,6 +1386,7 @@ final class RelayController: NSObject, ObservableObject {
         status = .connecting
         if candidate.state == .connected {
             beginDiscovery(candidate)
+            return
         } else if candidate.state == .disconnected {
             if #available(iOS 17, *) {
                 manager.connect(candidate, options: [CBConnectPeripheralOptionEnableAutoReconnect: true])
@@ -1386,33 +1394,27 @@ final class RelayController: NSObject, ObservableObject {
                 manager.connect(candidate, options: nil)
             }
         }
-        if status == .connecting {
-            if candidate.identifier == pairing?.peripheralID {
-                // A system connection request survives suspension. Scan as well if Android changes its address.
-                scanForRelay(using: manager)
-            } else {
-                armHandshakeDeadline()
-            }
+        if candidate.identifier == pairing?.peripheralID {
+            // A system connection request survives suspension. Scan as well if Android changes its address.
+            scanForRelay(using: manager)
+        } else {
+            armHandshakeDeadline(12, "Android didn’t respond. Looking for it again.")
         }
     }
 
     private func beginDiscovery(_ candidate: CBPeripheral) {
+        guard !discoveringRelay else { return }
+        discoveringRelay = true
         manager?.stopScan()
         candidate.delegate = self
-        status = .authenticating
         logger.info("GATT connected, discovering relay service")
-        armHandshakeDeadline()
+        armHandshakeDeadline(12, "Couldn’t open Android’s Bluetooth service.")
         candidate.discoverServices([service])
     }
 
-    private func armHandshakeDeadline() {
+    private func armHandshakeDeadline(_ seconds: TimeInterval, _ message: String) {
         handshakeDeadline?.invalidate()
-        handshakeDeadline = after(status == .connecting ? 12 : 16) { relay in
-            let message = relay.status == .connecting
-                ? "Android didn’t respond. Looking for it again."
-                : "Couldn’t verify the Bluetooth link. Keep the phones nearby."
-            relay.dropPeer(message)
-        }
+        handshakeDeadline = after(seconds) { $0.dropPeer(message) }
     }
 
     private func stopBluetooth(allowCallRecovery: Bool = false) {
@@ -1421,6 +1423,7 @@ final class RelayController: NSObject, ObservableObject {
         manager?.stopScan()
         if let peripheral { manager?.cancelPeripheralConnection(peripheral) }
         peripheral = nil
+        cancellingConnection = false
         if !allowCallRecovery { pendingHangUp = nil }
         clearSession(allowCallRecovery: allowCallRecovery)
     }
@@ -1433,9 +1436,12 @@ final class RelayController: NSObject, ObservableObject {
         clientKey = nil
         usesReceiverKeys = false
         controlSubscribed = false
-        awaitingAudioSubscription = false
         writeChannel = nil
         audioChannel = nil
+        discoveringRelay = false
+        discoveredRelayService = nil
+        controlOutput = nil
+        audioOutput = nil
         pendingAudioWrites.removeAll(keepingCapacity: true)
         resettingSubscriptions.removeAll()
         reader = FrameReader()
@@ -1588,20 +1594,38 @@ final class RelayController: NSObject, ObservableObject {
         status = .searching
         retryTimer = after(1.5) { relay in
             relay.retryTimer = nil
-            relay.tryConnect()
+            relay.tryConnect(preferSavedPeer: preferSavedPeer)
         }
     }
 
-    private func dropPeer(_ reason: String) {
+    private func dropPeer(_ reason: String, rejectDuringPairing: Bool = false) {
         feedback = reason
-        guard let peripheral else { return }
-        if isPairing {
+        guard let peripheral, !cancellingConnection else { return }
+        if isPairing && rejectDuringPairing {
             rejected = rejected.filter { $0.value > Date() }
             if rejected.count < 32 { rejected[peripheral.identifier] = Date().addingTimeInterval(8) }
         }
-        self.peripheral = nil
+        cancelConnection(peripheral)
+    }
+
+    private func cancelConnection(_ candidate: CBPeripheral) {
         clearSession()
-        if peripheral.state != .disconnected { manager?.cancelPeripheralConnection(peripheral) }
+        candidate.delegate = nil
+        if candidate.state == .disconnected {
+            finishCancellation()
+            return
+        }
+        cancellingConnection = true
+        // Wait for Core Bluetooth to finish cancelling before reusing this peripheral.
+        handshakeDeadline = after(2) { $0.finishCancellation() }
+        manager?.cancelPeripheralConnection(candidate)
+    }
+
+    private func finishCancellation() {
+        cancellingConnection = false
+        handshakeDeadline?.invalidate()
+        handshakeDeadline = nil
+        peripheral = nil
         retry()
     }
 
@@ -1624,7 +1648,9 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private func startHandshake() {
-        guard handshake == .idle, writeChannel != nil, controlSubscribed, !awaitingAudioSubscription else { return }
+        guard handshake == .idle, writeChannel != nil, controlSubscribed else { return }
+        status = .authenticating
+        armHandshakeDeadline(16, "Couldn’t verify the Bluetooth link. Keep the phones nearby.")
         let key = P256.KeyAgreement.PrivateKey()
         clientKey = key
         handshake = .serverHello
@@ -2771,10 +2797,8 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
                 case .connected:
                     // The live GATT link still belongs to the old process's encryption session.
                     peripheral = restored
-                    restored.delegate = self
                     status = .connecting
-                    central.cancelPeripheralConnection(restored)
-                    scanForRelay(using: central)
+                    cancelConnection(restored)
                 case .connecting:
                     connect(restored)
                 default:
@@ -2814,7 +2838,7 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
               rejected[candidate.identifier, default: .distantPast] <= Date(),
               candidate.state == .disconnected || candidate.state == .connected else { return }
         if let pending = peripheral {
-            guard status == .connecting, handshakeDeadline == nil,
+            guard !cancellingConnection, status == .connecting, handshakeDeadline == nil,
                   pending.state == .connecting || pending.state == .disconnecting,
                   pending.identifier != candidate.identifier else { return }
             peripheral = nil
@@ -2828,11 +2852,18 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
             central.cancelPeripheralConnection(candidate)
             return
         }
-        if status == .connecting { beginDiscovery(candidate) }
+        if !cancellingConnection, status == .connecting {
+            beginDiscovery(candidate)
+        }
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect candidate: CBPeripheral, error: Error?) {
         guard candidate === peripheral else { return }
+        if cancellingConnection {
+            finishCancellation()
+            return
+        }
+        guard !discoveringRelay, candidate.state != .connected else { return }
         peripheral = nil
         clearSession()
         central.stopScan()
@@ -2853,11 +2884,20 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
             if candidate.identifier == pairing?.peripheralID { tryConnect() }
             return
         }
+        if cancellingConnection {
+            finishCancellation()
+            return
+        }
+        guard isReconnecting || candidate.state != .connected else { return }
         clearSession()
         if isReconnecting && shouldConnect {
             status = .connecting
-            // Core Bluetooth keeps its reconnect pending even while the app is suspended.
-            scanForRelay(using: central)
+            if candidate.state == .connected {
+                beginDiscovery(candidate)
+            } else {
+                // Core Bluetooth keeps its reconnect pending even while the app is suspended.
+                scanForRelay(using: central)
+            }
             return
         }
         peripheral = nil
@@ -2871,16 +2911,19 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
     }
 
     func peripheral(_ candidate: CBPeripheral, didDiscoverServices error: Error?) {
-        guard candidate === peripheral, status == .authenticating else { return }
+        guard candidate === peripheral, !cancellingConnection, candidate.state == .connected,
+              status == .connecting, discoveringRelay, discoveredRelayService == nil else { return }
         guard error == nil, let match = candidate.services?.first(where: { $0.uuid == service }) else {
             dropPeer("Android’s Bluetooth service wasn’t available.")
             return
         }
+        discoveredRelayService = match
         candidate.discoverCharacteristics([rx, tx, audioRx, audioTx, receiverKeys], for: match)
     }
 
     func peripheral(_ candidate: CBPeripheral, didDiscoverCharacteristicsFor found: CBService, error: Error?) {
-        guard candidate === peripheral, found.uuid == service, status == .authenticating else { return }
+        guard candidate === peripheral, found === discoveredRelayService,
+              status == .connecting, controlOutput == nil else { return }
         guard error == nil,
               let input = found.characteristics?.first(where: { $0.uuid == rx && $0.properties.contains(.write) }),
               let output = found.characteristics?.first(where: { $0.uuid == tx && $0.properties.contains(.indicate) })
@@ -2890,12 +2933,8 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
         }
         writeChannel = input
         usesReceiverKeys = found.characteristics?.contains(where: { $0.uuid == receiverKeys }) == true
-        // Older Android builds have no audio channel. Calls then keep their audio on Android.
-        audioChannel = found.characteristics?.first { $0.uuid == audioRx && $0.properties.contains(.writeWithoutResponse) }
-        if let audio = found.characteristics?.first(where: { $0.uuid == audioTx && $0.properties.contains(.notify) }) {
-            awaitingAudioSubscription = true
-            subscribe(to: audio, on: candidate)
-        }
+        controlOutput = output
+        audioOutput = found.characteristics?.first { $0.uuid == audioTx && $0.properties.contains(.notify) }
         subscribe(to: output, on: candidate)
     }
 
@@ -2907,36 +2946,40 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
 
     func peripheral(_ candidate: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic,
                     error: Error?) {
-        guard candidate === peripheral else { return }
+        guard candidate === peripheral, characteristic === controlOutput || characteristic === audioOutput else { return }
         if resettingSubscriptions.remove(characteristic.uuid) != nil, error == nil, !characteristic.isNotifying {
             candidate.setNotifyValue(true, for: characteristic)
             return
         }
-        guard status == .authenticating else { return }
-        if characteristic.uuid == audioTx {
-            awaitingAudioSubscription = false
-            if error != nil || !characteristic.isNotifying { audioChannel = nil }
-            startHandshake()
+        if characteristic === audioOutput {
+            audioChannel = if error == nil && characteristic.isNotifying {
+                discoveredRelayService?.characteristics?.first {
+                    $0.uuid == audioRx && $0.properties.contains(.writeWithoutResponse)
+                }
+            } else { nil }
             return
         }
-        guard characteristic.uuid == tx else { return }
         guard error == nil, characteristic.isNotifying else {
             dropPeer("Couldn’t subscribe to Android’s Bluetooth stream.")
             return
         }
+        guard !controlSubscribed else { return }
         logger.info("GATT indication subscription enabled")
         controlSubscribed = true
         startHandshake()
+        // Media is optional. Start the control handshake before asking for its subscription.
+        if let audioOutput { subscribe(to: audioOutput, on: candidate) }
     }
 
     func peripheral(_ candidate: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        if characteristic.uuid == audioTx {
-            if candidate === peripheral, error == nil, let value = characteristic.value {
+        guard candidate === peripheral else { return }
+        if characteristic === audioOutput {
+            if error == nil, let value = characteristic.value {
                 receiveCallAudio(value)
             }
             return
         }
-        guard candidate === peripheral, characteristic.uuid == tx, handshake != .idle else { return }
+        guard characteristic === controlOutput, handshake != .idle else { return }
         guard error == nil, let value = characteristic.value else {
             dropPeer("The Bluetooth stream was interrupted.")
             return
@@ -2947,7 +2990,7 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
                 if handshake == .idle { break }
             }
         } catch {
-            dropPeer("Couldn’t verify the secure link. Check the code on Android.")
+            dropPeer("Couldn’t verify the secure link. Check the code on Android.", rejectDuringPairing: true)
         }
     }
 
@@ -2958,7 +3001,7 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
     }
 
     func peripheral(_ candidate: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard candidate === peripheral, characteristic.uuid == rx, writing else { return }
+        guard candidate === peripheral, characteristic === writeChannel, writing else { return }
         guard error == nil else {
             dropPeer("A Bluetooth write failed.")
             return

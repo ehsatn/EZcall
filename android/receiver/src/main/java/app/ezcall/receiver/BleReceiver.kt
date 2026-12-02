@@ -245,7 +245,11 @@ internal class BleReceiver(
                 retry("Bluetooth disconnected. Reconnecting…")
             } else if (newState == BluetoothProfile.STATE_CONNECTED) {
                 setCallPriority(true)
-                if (!gatt.requestMtu(517)) discover(gatt)
+                if (!gatt.requestMtu(517)) {
+                    discover(gatt)
+                } else {
+                    handler.postDelayed({ if (peer === gatt) guarded { discover(gatt) } }, 2_000)
+                }
             }
         }
 
@@ -264,9 +268,10 @@ internal class BleReceiver(
             rx = checkNotNull(service.getCharacteristic(Wire.receive))
             usesReceiverKeys = service.getCharacteristic(Wire.receiverKeys) != null
             val audioOut = service.getCharacteristic(Wire.audioOut)
-            if (maxWrite >= 100 && audioOut != null) {
-                audioRx = service.getCharacteristic(Wire.audioIn)
+            if (maxWrite >= 100 && audioOut != null &&
                 subscribe(gatt, audioOut, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+            ) {
+                audioRx = service.getCharacteristic(Wire.audioIn)
             } else {
                 subscribeControl(gatt)
             }
@@ -361,19 +366,19 @@ internal class BleReceiver(
 
     private fun subscribeControl(gatt: BluetoothGatt) {
         val tx = checkNotNull(gatt.getService(Wire.service)?.getCharacteristic(Wire.transmit))
-        subscribe(gatt, tx, BluetoothGattDescriptor.ENABLE_INDICATION_VALUE)
+        check(subscribe(gatt, tx, BluetoothGattDescriptor.ENABLE_INDICATION_VALUE))
     }
 
     @Suppress("DEPRECATION")
-    private fun subscribe(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray) {
-        val descriptor = checkNotNull(characteristic.getDescriptor(Wire.cccd))
-        check(gatt.setCharacteristicNotification(characteristic, true))
-        check(if (Build.VERSION.SDK_INT >= 33) {
+    private fun subscribe(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, value: ByteArray): Boolean {
+        val descriptor = characteristic.getDescriptor(Wire.cccd) ?: return false
+        if (!gatt.setCharacteristicNotification(characteristic, true)) return false
+        return if (Build.VERSION.SDK_INT >= 33) {
             gatt.writeDescriptor(descriptor, value) == BluetoothStatusCodes.SUCCESS
         } else {
             descriptor.value = value
             gatt.writeDescriptor(descriptor)
-        })
+        }
     }
 
     @Suppress("DEPRECATION")
