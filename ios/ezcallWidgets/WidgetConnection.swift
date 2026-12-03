@@ -7,6 +7,31 @@ enum WidgetConnection {
     static let kind = "ezcall.calls"
     static let hotspotControlKind = "ezcall.hotspot"
 
+    struct ActivityCounts: Codable, Equatable, Sendable {
+        var unreadMessages = 0
+        var newCalls = 0
+    }
+
+    struct Snapshot: Codable, Equatable, Sendable {
+        let status: RelayLiveState
+        var activity = ActivityCounts()
+
+        static func decode(_ data: Data) throws -> Self {
+            let decoder = JSONDecoder()
+            if let current = try? decoder.decode(Self.self, from: data) { return current }
+            return Self(status: try decoder.decode(RelayLiveState.self, from: data))
+        }
+
+        func needsWidgetReload(since previous: Self?) -> Bool {
+            previous?.status.isConnected != status.isConnected ||
+            previous?.status.batteryPercent != status.batteryPercent ||
+            previous?.status.hotspotEnabled != status.hotspotEnabled ||
+            previous?.status.internetEnabled != status.internetEnabled ||
+            previous?.status.signalLevels != status.signalLevels ||
+            previous?.activity != activity
+        }
+    }
+
     static func groupIdentifiers(bundleID: String?, configured: String?) -> [String] {
         // iLoader derives the shared group from the re-signed app ID.
         let appID = bundleID.map { $0.hasSuffix(".widgets") ? String($0.dropLast(".widgets".count)) : $0 }
@@ -23,33 +48,35 @@ enum WidgetConnection {
             .first?.appendingPathComponent("relay-status.json")
     }()
 
-    static var snapshot: RelayLiveState? {
+    static var snapshot: RelayLiveState? { current?.status }
+
+    static var current: Snapshot? {
         guard let snapshotFile, let data = try? Data(contentsOf: snapshotFile) else { return nil }
-        return try? JSONDecoder().decode(RelayLiveState.self, from: data)
+        return try? Snapshot.decode(data)
     }
 
     #if !EZCALL_WIDGET
     @MainActor
-    static func publish(_ state: RelayLiveState) {
+    static func publish(_ snapshot: Snapshot) {
         guard let snapshotFile else { return }
-        let previous = snapshot
-        guard previous != state else { return }
+        let previous = current
+        guard previous != snapshot else { return }
         do {
-            let data = try JSONEncoder().encode(state)
+            let state = snapshot.status
+            let previousStatus = previous?.status
+            let data = try JSONEncoder().encode(snapshot)
             try data.write(to: snapshotFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            if previous?.isConnected != state.isConnected ||
-                previous?.batteryPercent != state.batteryPercent ||
-                previous?.hotspotEnabled != state.hotspotEnabled {
+            if snapshot.needsWidgetReload(since: previous) {
                 WidgetCenter.shared.reloadTimelines(ofKind: kind)
             }
-            if #available(iOS 18, *), previous?.hotspotEnabled != state.hotspotEnabled {
+            if #available(iOS 18, *), previousStatus?.hotspotEnabled != state.hotspotEnabled {
                 ControlCenter.shared.reloadControls(ofKind: hotspotControlKind)
             }
-            if #available(iOS 18, *), previous?.batteryPercent != state.batteryPercent {
+            if #available(iOS 18, *), previousStatus?.batteryPercent != state.batteryPercent {
                 ControlCenter.shared.reloadControls(ofKind: PhoneToolDestination.power.kind)
             }
             if #available(iOS 18, *) {
-                for tool in PhoneToolDestination.switches where tool.switchValue(in: previous) != tool.switchValue(in: state) {
+                for tool in PhoneToolDestination.switches where tool.switchValue(in: previousStatus) != tool.switchValue(in: state) {
                     ControlCenter.shared.reloadControls(ofKind: tool.kind)
                 }
             }

@@ -1,10 +1,22 @@
+import AppIntents
 import SwiftUI
 import WidgetKit
 
 @main
-struct EzcallWidgetBundle: WidgetBundle {
+enum EzcallWidgetExtension {
+    @MainActor static func main() {
+        // Register one configuration for the same widget kind on each OS version.
+        if #available(iOS 17, *) {
+            EzcallWidgetBundle<EzcallWidgets>.main()
+        } else {
+            EzcallWidgetBundle<LegacyEzcallWidgets>.main()
+        }
+    }
+}
+
+private struct EzcallWidgetBundle<HomeWidget: Widget>: WidgetBundle {
     var body: some Widget {
-        EzcallWidgets()
+        HomeWidget()
         if #available(iOS 16.2, *) {
             RelayStatusWidget()
         }
@@ -105,99 +117,269 @@ private struct AndroidBatteryControl: ControlWidget {
     }
 }
 
-struct EzcallWidgets: Widget {
+@available(iOS 17, *)
+private struct EzcallWidgets: Widget {
     var body: some WidgetConfiguration {
         // Keep the Calls kind so widgets placed by earlier versions update in place.
-        StaticConfiguration(kind: WidgetConnection.kind, provider: ShortcutProvider()) { entry in
-            if #available(iOS 17, *) {
-                content(entry)
-                    .containerBackground(for: .widget) { Color(uiColor: .systemBackground) }
-                    .widgetURL(WidgetDestination.status.url)
-            } else {
-                content(entry)
-                    .padding(12)
-                    .background(Color(uiColor: .systemBackground))
-                    .widgetURL(WidgetDestination.calls.url)
-            }
+        AppIntentConfiguration(kind: WidgetConnection.kind, intent: ConfigureCallsMessagesWidget.self,
+                               provider: ConfigurableShortcutProvider()) { entry in
+            CallsMessagesWidgetView(entry: entry)
         }
-        .configurationDisplayName("Calls & Messages")
-        .description("See Android connection, hotspot and battery status, and open Calls or Messages.")
-        .supportedFamilies([.systemSmall])
+        .callsMessagesWidget()
+    }
+}
+
+private struct LegacyEzcallWidgets: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: WidgetConnection.kind, provider: ShortcutProvider()) { entry in
+            CallsMessagesWidgetView(entry: entry)
+        }
+        .callsMessagesWidget()
+    }
+}
+
+private extension WidgetConfiguration {
+    func callsMessagesWidget() -> some WidgetConfiguration {
+        configurationDisplayName("Calls & Messages")
+            .description("See Android connection, hotspot and battery status, and open Calls or Messages.")
+            .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .systemExtraLarge])
+    }
+}
+
+enum SmallWidgetAppearance: String, AppEnum {
+    case status, calls, messages
+
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Small Widget"
+    static var caseDisplayRepresentations: [Self: DisplayRepresentation] = [
+        .status: "Status",
+        .calls: "Calls",
+        .messages: "Messages"
+    ]
+}
+
+@available(iOS 17, *)
+struct ConfigureCallsMessagesWidget: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "Calls & Messages"
+
+    @Parameter(title: "Small Widget", default: .status)
+    var appearance: SmallWidgetAppearance
+
+    static var parameterSummary: some ParameterSummary {
+        Switch(.widgetFamily) {
+            Case(.systemSmall) { Summary("\(\.$appearance)") }
+            DefaultCase { Summary("Calls & Messages") }
+        }
+    }
+}
+
+private struct ShortcutEntry: TimelineEntry {
+    let date = Date.now
+    let snapshot: WidgetConnection.Snapshot?
+    var appearance = SmallWidgetAppearance.status
+
+    static let preview = WidgetConnection.Snapshot(
+        status: RelayLiveState(isConnected: true, bluetooth: .on, batteryPercent: 83,
+                               internetEnabled: true, hotspotEnabled: true, cellularSignals: [4, 2]),
+        activity: .init(unreadMessages: 3, newCalls: 2)
+    )
+}
+
+private struct ShortcutProvider: TimelineProvider {
+    func placeholder(in context: Context) -> ShortcutEntry { ShortcutEntry(snapshot: ShortcutEntry.preview) }
+
+    func getSnapshot(in context: Context, completion: @escaping (ShortcutEntry) -> Void) {
+        completion(ShortcutEntry(snapshot: context.isPreview ? ShortcutEntry.preview : WidgetConnection.current))
     }
 
-    private func content(_ entry: ShortcutProvider.Entry) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let state = entry.status {
-                let badge = RelayStatusBadge(state: state)
-                HStack(spacing: 4) {
-                    badge.connectionIcon.accessibilityHidden(true)
-                    badge.connection
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Spacer(minLength: 2)
-                    badge.compactBattery
-                }
-                .font(.caption.weight(.semibold))
-                if state.showsHotspot {
-                    HStack(spacing: 6) {
-                        badge.hotspotIcon.accessibilityHidden(true)
-                        Text("Hotspot On")
-                            .font(.caption)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .foregroundStyle(.secondary)
-                }
-            } else {
-                Label("Status Unavailable", systemImage: "questionmark.circle")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
+    func getTimeline(in context: Context, completion: @escaping (Timeline<ShortcutEntry>) -> Void) {
+        completion(Timeline(entries: [ShortcutEntry(snapshot: WidgetConnection.current)], policy: .never))
+    }
+}
+
+@available(iOS 17, *)
+private struct ConfigurableShortcutProvider: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> ShortcutEntry { ShortcutEntry(snapshot: ShortcutEntry.preview) }
+
+    func snapshot(for configuration: ConfigureCallsMessagesWidget, in context: Context) async -> ShortcutEntry {
+        ShortcutEntry(snapshot: context.isPreview ? ShortcutEntry.preview : WidgetConnection.current,
+                      appearance: configuration.appearance)
+    }
+
+    func timeline(for configuration: ConfigureCallsMessagesWidget, in context: Context) async -> Timeline<ShortcutEntry> {
+        let entry = ShortcutEntry(snapshot: WidgetConnection.current, appearance: configuration.appearance)
+        return Timeline(entries: [entry], policy: .never)
+    }
+}
+
+private struct CallsMessagesWidgetView: View {
+    @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var renderingMode
+    let entry: ShortcutEntry
+
+    private enum Shortcut {
+        case calls, messages
+
+        var destination: WidgetDestination { self == .calls ? .calls : .messages }
+        var title: LocalizedStringKey { self == .calls ? "Calls" : "Messages" }
+        var symbol: String { self == .calls ? "phone.fill" : "message.fill" }
+        var activityLabel: LocalizedStringKey { self == .calls ? "New Calls" : "Unread Messages" }
+    }
+
+    private var singleShortcut: Shortcut? {
+        guard family == .systemSmall else { return nil }
+        switch entry.appearance {
+        case .calls: return .calls
+        case .messages: return .messages
+        case .status: return nil
+        }
+    }
+
+    private var supportsLinks: Bool {
+        if #available(iOS 17, *) { return true }
+        return family == .systemLarge || family == .systemExtraLarge
+    }
+
+    var body: some View {
+        Group {
             if #available(iOS 17, *) {
-                HStack(spacing: 8) {
-                    shortcut(.calls, title: "Calls", symbol: "phone.fill")
-                    shortcut(.messages, title: "Messages", symbol: "message.fill")
-                }
+                content.containerBackground(for: .widget) { Rectangle().fill(.ultraThinMaterial) }
             } else {
-                Label("Calls", systemImage: "phone.fill")
-                    .font(.subheadline.weight(.semibold))
+                content.padding(12).background(.ultraThinMaterial)
+            }
+        }
+        .widgetURL(singleShortcut?.destination.url ?? (supportsLinks ? WidgetDestination.status.url : WidgetDestination.calls.url))
+    }
+
+    private var content: some View {
+        Group {
+            if let shortcut = singleShortcut {
+                shortcutIcon(shortcut, size: 72)
+                    .accessibilityLabel(Text(shortcut.title))
+            } else {
+                VStack(alignment: .leading, spacing: 8) {
+                    status
+                    Spacer(minLength: 0)
+                    switch family {
+                    case .systemSmall:
+                        shortcuts
+                    case .systemLarge:
+                        VStack(spacing: 10) { activityRows }
+                    default:
+                        HStack(spacing: 10) { activityRows }
+                    }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func shortcut(_ destination: WidgetDestination, title: LocalizedStringKey, symbol: String) -> some View {
-        Link(destination: destination.url) {
-            Image(systemName: symbol)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.primary)
-                .widgetAccentable()
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
-                .background(Color(uiColor: .secondarySystemFill), in: RoundedRectangle(cornerRadius: 12))
+    @ViewBuilder
+    private var status: some View {
+        if let state = entry.snapshot?.status {
+            let badge = RelayStatusBadge(state: state)
+            HStack(spacing: 6) {
+                RelaySignalIndicator(state: state)
+                    .accessibilityHidden(state.signalLevels.isEmpty)
+                badge.connection
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Spacer(minLength: 0)
+                badge.compactBattery
+            }
+            .font(.caption.weight(.semibold))
+            if state.showsHotspot {
+                Label("Hotspot On", systemImage: "personalhotspot")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+            if family == .systemLarge || family == .systemExtraLarge, let enabled = state.internetEnabled {
+                LabeledContent {
+                    enabled ? Text("On") : Text("Off")
+                } label: {
+                    Label("Internet", systemImage: "globe")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        } else {
+            Label("Status Unavailable", systemImage: "questionmark.circle")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
         }
-        .accessibilityLabel(Text(title))
-    }
-}
-
-private struct ShortcutProvider: TimelineProvider {
-    struct Entry: TimelineEntry {
-        let date = Date()
-        let status: RelayLiveState?
     }
 
-    func placeholder(in context: Context) -> Entry {
-        Entry(status: RelayLiveState(isConnected: true, bluetooth: .on, batteryPercent: 83,
-                                     internetEnabled: true, hotspotEnabled: true))
+    @ViewBuilder
+    private var shortcuts: some View {
+        if supportsLinks {
+            HStack(spacing: 8) {
+                shortcutLink(.calls)
+                shortcutLink(.messages)
+            }
+        } else {
+            Label("Calls", systemImage: "phone.fill")
+                .font(.subheadline.weight(.semibold))
+        }
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (Entry) -> Void) {
-        completion(context.isPreview ? placeholder(in: context) : Entry(status: WidgetConnection.snapshot))
+    private func shortcutLink(_ shortcut: Shortcut) -> some View {
+        Link(destination: shortcut.destination.url) {
+            shortcutIcon(shortcut, size: 44, fillsWidth: true)
+        }
+        .accessibilityLabel(Text(shortcut.title))
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<Entry>) -> Void) {
-        completion(Timeline(entries: [Entry(status: WidgetConnection.snapshot)], policy: .never))
+    private func shortcutIcon(_ shortcut: Shortcut, size: CGFloat, fillsWidth: Bool = false) -> some View {
+        Image(systemName: shortcut.symbol)
+            .font(.system(size: size * 0.41, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: fillsWidth ? nil : size, height: size)
+            .frame(maxWidth: fillsWidth ? .infinity : nil)
+            .background {
+                RoundedRectangle(cornerRadius: size * 0.27)
+                    .fill(renderingMode == .fullColor ? Color(red: 0.02, green: 0.31, blue: 0.80) : .white.opacity(0.18))
+                    .widgetAccentable()
+            }
+    }
+
+    @ViewBuilder
+    private var activityRows: some View {
+        let activity = entry.snapshot?.activity
+        activityRow(.calls, count: activity?.newCalls)
+        activityRow(.messages, count: activity?.unreadMessages)
+    }
+
+    private func activityRow(_ shortcut: Shortcut, count: Int?) -> some View {
+        let row = HStack(spacing: 8) {
+            shortcutIcon(shortcut, size: 44)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                if let count {
+                    Text(count, format: .number)
+                        .font(.title3.weight(.semibold).monospacedDigit())
+                        .privacySensitive()
+                } else {
+                    Text("Unavailable")
+                        .font(.caption2.weight(.medium))
+                }
+                Text(shortcut.activityLabel)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .minimumScaleFactor(0.8)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(8)
+        .frame(maxHeight: family == .systemLarge || family == .systemExtraLarge ? .infinity : nil)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+        .accessibilityElement(children: .combine)
+        return Group {
+            if supportsLinks {
+                Link(destination: shortcut.destination.url) { row }
+            } else {
+                row
+            }
+        }
     }
 }
 

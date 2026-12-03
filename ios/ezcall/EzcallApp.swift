@@ -271,7 +271,10 @@ struct EzcallApp: App {
             callListID = UUID()
             tab = .recents
         case .messages:
-            UIApplication.shared.open(URL(string: "sms:")!)
+            settings = false
+            messagePath = []
+            composingMessage = false
+            tab = .messages
         case .status:
             settings = true
         case nil:
@@ -282,6 +285,11 @@ struct EzcallApp: App {
     private var visibleCallID: UUID? {
         guard let id = relay.phoneCall?.id, id != minimizedCall else { return nil }
         return id
+    }
+
+    private var visibleNewCallCount: Int {
+        guard tab == .recents, !showsMissedCalls, !settings, scenePhase == .active else { return 0 }
+        return relay.widgetActivity.newCalls
     }
 
     private func presentVisibleCall() {
@@ -313,6 +321,10 @@ struct EzcallApp: App {
             .onChange(of: tab) { selected in
                 if selected != .messages { lastCallTab = selected }
                 if selected != .contacts { choosingCallRecipient = false }
+            }
+            .task(id: visibleNewCallCount) {
+                guard !Task.isCancelled, visibleNewCallCount > 0 else { return }
+                relay.markCallsViewed()
             }
             .sheet(isPresented: $settings, onDismiss: {
                 phoneToolDestination = nil
@@ -1134,13 +1146,59 @@ private struct KeypadKeyStyle: ButtonStyle {
     var tint: Color?
 
     func makeBody(configuration: Configuration) -> some View {
-        let label = configuration.label.frame(width: size, height: size).contentShape(Circle())
+        surface(configuration.label, pressed: configuration.isPressed)
+    }
+
+    @ViewBuilder
+    func surface<Label: View>(_ content: Label, pressed: Bool) -> some View {
+        let label = content.frame(width: size, height: size).contentShape(Circle())
         if #available(iOS 26, *) {
             label.glassEffect(.regular.tint(tint).interactive(), in: Circle())
-                .opacity(configuration.isPressed ? 0.75 : 1)
+                .opacity(pressed ? 0.75 : 1)
         } else {
             label.background(tint ?? Color(uiColor: .tertiarySystemFill), in: Circle())
-                .opacity(configuration.isPressed ? 0.65 : 1)
+                .opacity(pressed ? 0.65 : 1)
+        }
+    }
+}
+
+private struct KeypadDeleteStyle: PrimitiveButtonStyle {
+    let size: CGFloat
+
+    func makeBody(configuration: Configuration) -> some View {
+        DeleteKey(configuration: configuration, size: size)
+    }
+
+    private struct DeleteKey: View {
+        let configuration: PrimitiveButtonStyleConfiguration
+        let size: CGFloat
+        @Environment(\.isEnabled) private var isEnabled
+        @Environment(\.scenePhase) private var scenePhase
+        @GestureState private var isHeld = false
+
+        private var repeating: Bool { isHeld && isEnabled && scenePhase == .active }
+
+        var body: some View {
+            let hold = LongPressGesture(minimumDuration: 0.28)
+                .sequenced(before: DragGesture(minimumDistance: 0))
+                .updating($isHeld) { value, held, _ in
+                    guard case .second(true, let drag) = value else { return }
+                    held = drag.map { (0...size).contains($0.location.x) && (0...size).contains($0.location.y) } ?? true
+                }
+            let tap = TapGesture().onEnded { if isEnabled { configuration.trigger() } }
+
+            KeypadKeyStyle(size: size).surface(configuration.label, pressed: isHeld)
+                .gesture(hold.exclusively(before: tap))
+                .accessibilityAction { if isEnabled { configuration.trigger() } }
+                .task(id: repeating) {
+                    guard repeating else { return }
+                    // A completed hold consumes the tap, so lifting the finger won't delete another digit.
+                    while !Task.isCancelled {
+                        configuration.trigger()
+                        do { try await Task.sleep(for: .milliseconds(65)) }
+                        catch { return }
+                    }
+                }
         }
     }
 }
@@ -1538,9 +1596,8 @@ private struct KeypadView: View {
         .accessibilityLabel("Add to Contacts")
     }
 
-    @ViewBuilder
     private func deleteKey(size: CGFloat) -> some View {
-        let button = Button {
+        Button {
             if !number.isEmpty { number.removeLast() }
             carrierProblem = nil
         } label: {
@@ -1550,15 +1607,10 @@ private struct KeypadView: View {
                 .frame(width: size, height: size)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(KeypadKeyStyle(size: size))
+        .buttonStyle(KeypadDeleteStyle(size: size))
         .opacity(number.isEmpty ? 0 : 1)
         .disabled(number.isEmpty)
         .accessibilityLabel("Delete")
-        if #available(iOS 17, *) {
-            button.buttonRepeatBehavior(.enabled)
-        } else {
-            button
-        }
     }
 
     /// Like Phone, an empty call press brings back the last number dialed here.

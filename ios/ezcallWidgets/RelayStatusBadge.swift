@@ -68,7 +68,41 @@ struct RelayStatusBadge: View {
     }
 }
 
-struct RelaySignalBars: View {
+struct RelaySignalIndicator: View {
+    let state: RelayLiveState
+    var limit = 2
+
+    @ViewBuilder
+    var body: some View {
+        let levels = Array(state.signalLevels.prefix(limit))
+        if !state.isConnected {
+            RelayStatusBadge(state: state).connectionIcon
+        } else if levels.isEmpty {
+            Image(systemName: "waveform")
+                .font(.footnote.weight(.semibold))
+                .accessibilityLabel(RelayStatusBadge(state: state).connection)
+        } else {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(levels.indices, id: \.self) { index in
+                    if let level = levels[index] {
+                        RelaySignalBars(level: level)
+                    } else {
+                        Image(systemName: "questionmark")
+                            .font(.system(size: 9, weight: .semibold))
+                            .frame(width: 14.5, height: 10)
+                    }
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("Android Cellular Signal"))
+            .accessibilityValue(Text(verbatim: levels.map { level in
+                level.map { "\($0)/4" } ?? String(localized: "Unavailable")
+            }.joined(separator: ", ")))
+        }
+    }
+}
+
+private struct RelaySignalBars: View {
     let level: Int
 
     var body: some View {

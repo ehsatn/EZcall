@@ -7,12 +7,12 @@ struct RelayActivityAttributes: ActivityAttributes {
 }
 #endif
 
-struct RelayLiveState: Codable, Hashable {
-    enum Bluetooth: String, Codable {
+struct RelayLiveState: Codable, Hashable, Sendable {
+    enum Bluetooth: String, Codable, Sendable {
         case on, off, unknown
     }
 
-    struct PhoneControls: Codable, Hashable {
+    struct PhoneControls: Codable, Hashable, Sendable {
         let internet: Bool?
         let mobileData: Bool?
         let bluetoothTethering: Bool?
@@ -31,9 +31,9 @@ struct RelayLiveState: Codable, Hashable {
 
     var showsHotspot: Bool { isConnected && hotspotEnabled == true }
 
-    var signalLevels: [Int] {
+    var signalLevels: [Int?] {
         guard isConnected else { return [] }
-        return (cellularSignals ?? []).prefix(8).compactMap { level in
+        return (cellularSignals ?? []).prefix(8).map { level in
             level.flatMap { (0...4).contains($0) ? $0 : nil }
         }
     }

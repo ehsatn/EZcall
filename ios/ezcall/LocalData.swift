@@ -108,11 +108,16 @@ struct RelayData: Codable {
     var smsWorkflow: Bool? = nil
     var smsLocal: SMSLocal? = nil
     var favoriteContacts: Set<String>? = nil
+    var callsViewedAt: Date? = nil
     private(set) var deletedCallIDs: Set<String>? = nil
     private(set) var deletedCallsAwaitingHistory: [DeletedCallMatch]? = nil
     private(set) var deletedContactKeys: Set<String>? = nil
 
     func unread(_ sms: RelaySMS) -> Bool { (smsLocal ?? SMSLocal()).unread(sms) }
+
+    var unreadIncomingMessageCount: Int {
+        messages.filter { $0.direction == "in" && unread($0) }.count
+    }
 
     @discardableResult
     mutating func receiveSMS(_ message: RelaySMS) -> Bool {
@@ -174,6 +179,15 @@ struct RelayData: Codable {
 
     var missedCalls: [RelayCall] {
         recentCalls.filter { $0.state == .ended && $0.missed == true }
+    }
+
+    var newIncomingCalls: [RelayCall] {
+        guard let callsViewedAt else { return [] }
+        return recentCalls.filter { call in
+            call.state == .ended && call.simulated != true &&
+            (call.direction == "in" || (call.direction == nil && call.missed == true)) &&
+            call.timestamp > callsViewedAt
+        }
     }
 
     mutating func replaceImportedCalls(_ history: [RelayCall]) {

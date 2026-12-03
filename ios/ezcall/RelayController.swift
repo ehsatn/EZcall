@@ -258,7 +258,16 @@ final class RelayController: NSObject, ObservableObject {
     }
     @Published private(set) var isPaired = false
     @Published private(set) var isPairing = false
-    @Published private(set) var data = RelayData()
+    @Published private(set) var data = RelayData() {
+        didSet {
+            widgetActivity = WidgetConnection.ActivityCounts(
+                unreadMessages: data.unreadIncomingMessageCount,
+                newCalls: data.newIncomingCalls.count
+            )
+            publishWidgetStatus()
+        }
+    }
+    private(set) var widgetActivity = WidgetConnection.ActivityCounts()
     struct PhoneCall {
         let id: UUID
         let address: String
@@ -517,7 +526,12 @@ final class RelayController: NSObject, ObservableObject {
 
     private func publishRelayStatus() {
         refreshLiveStatus()
-        WidgetConnection.publish(liveStatusState)
+        publishWidgetStatus()
+    }
+
+    private func publishWidgetStatus() {
+        guard vaultRead else { return }
+        WidgetConnection.publish(.init(status: liveStatusState, activity: widgetActivity))
     }
 
     @available(iOS 16.2, *)
@@ -918,6 +932,13 @@ final class RelayController: NSObject, ObservableObject {
     func deleteCalls(_ ids: Set<String>) {
         var next = data
         if next.deleteCalls(ids) { _ = saveLocalData(next) }
+    }
+
+    func markCallsViewed() {
+        guard widgetActivity.newCalls > 0, let newest = data.newIncomingCalls.first else { return }
+        var next = data
+        next.callsViewedAt = max(.now, newest.timestamp)
+        _ = saveLocalData(next)
     }
 
     func deleteContact(_ key: String) {
@@ -1380,7 +1401,10 @@ final class RelayController: NSObject, ObservableObject {
             retainedData = try? LocalVault.loadArchive()
             isPaired = record != nil
             guard record != nil else { return }
-            if data.endCalls() { persist() }
+            let endedCalls = data.endCalls()
+            let needsCallBaseline = data.callsViewedAt == nil
+            if needsCallBaseline { data.callsViewedAt = .now }
+            if endedCalls || needsCallBaseline { persist() }
             indexContacts()
             status = connectionPaused ? .paused : .waiting
             if !connectionPaused { prepareBluetooth() }
@@ -1970,7 +1994,8 @@ final class RelayController: NSObject, ObservableObject {
             pendingSecret = nil
             pendingPairDeadline?.invalidate()
             rejected.removeAll()
-            data = RelayData()
+            data = RelayData(callsViewedAt: .now)
+            persist()
             lastSyncedAt = nil
             UserDefaults.standard.removeObject(forKey: lastSyncPreference)
             namedContacts.removeAll()

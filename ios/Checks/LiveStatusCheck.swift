@@ -9,7 +9,7 @@ enum LiveStatusCheck {
                                        internetEnabled: false, hotspotEnabled: true,
                                        cellularSignals: [4, 0, nil, -1, 5], phoneControls: controls)
         precondition(connected.batteryPercent == 83 && connected.internetEnabled == false && connected.hotspotEnabled == true)
-        precondition(connected.showsHotspot && connected.signalLevels == [4, 0])
+        precondition(connected.showsHotspot && connected.signalLevels == [4, 0, nil, nil, nil])
 
         let disconnected = RelayLiveState(isConnected: false, bluetooth: .off, batteryPercent: 83,
                                           internetEnabled: true, hotspotEnabled: true,
@@ -33,6 +33,17 @@ enum LiveStatusCheck {
         precondition(!restored.showsHotspot && restored.signalLevels.isEmpty)
         let decoded = try JSONDecoder().decode(RelayLiveState.self, from: JSONEncoder().encode(connected))
         precondition(decoded == connected && decoded.phoneControls == controls)
+
+        let legacySnapshot = try WidgetConnection.Snapshot.decode(previousBuild)
+        precondition(legacySnapshot.status == restored && legacySnapshot.activity == .init())
+        let snapshot = WidgetConnection.Snapshot(status: connected, activity: .init(unreadMessages: 3, newCalls: 2))
+        let reloaded = try WidgetConnection.Snapshot.decode(JSONEncoder().encode(snapshot))
+        precondition(reloaded == snapshot && !snapshot.needsWidgetReload(since: reloaded))
+        precondition(snapshot.needsWidgetReload(since: .init(status: connected)))
+        let weakerSignal = RelayLiveState(isConnected: true, bluetooth: .on, batteryPercent: 83,
+                                          internetEnabled: false, hotspotEnabled: true,
+                                          cellularSignals: [3, 0, nil, -1, 5], phoneControls: controls)
+        precondition(snapshot.needsWidgetReload(since: .init(status: weakerSignal, activity: snapshot.activity)))
 
         let normal = "group.app.xcall.relay"
         precondition(WidgetConnection.groupIdentifiers(bundleID: "app.xcall.relay.widgets", configured: normal) == [normal])

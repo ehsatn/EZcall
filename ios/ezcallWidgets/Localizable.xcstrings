@@ -1,6 +1,46 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Small Widget": {
+      "localizations": {
+        "fa": { "stringUnit": { "state": "translated", "value": "ویجت کوچک" } },
+        "ar": { "stringUnit": { "state": "translated", "value": "الأداة الصغيرة" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Widget pequeño" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Petit widget" } },
+        "tr": { "stringUnit": { "state": "translated", "value": "Küçük araç takımı" } },
+        "it": { "stringUnit": { "state": "translated", "value": "Widget piccolo" } }
+      }
+    },
+    "Status": {
+      "localizations": {
+        "fa": { "stringUnit": { "state": "translated", "value": "وضعیت" } },
+        "ar": { "stringUnit": { "state": "translated", "value": "الحالة" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Estado" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "État" } },
+        "tr": { "stringUnit": { "state": "translated", "value": "Durum" } },
+        "it": { "stringUnit": { "state": "translated", "value": "Stato" } }
+      }
+    },
+    "New Calls": {
+      "localizations": {
+        "fa": { "stringUnit": { "state": "translated", "value": "تماس‌های جدید" } },
+        "ar": { "stringUnit": { "state": "translated", "value": "مكالمات جديدة" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Llamadas nuevas" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Nouveaux appels" } },
+        "tr": { "stringUnit": { "state": "translated", "value": "Yeni aramalar" } },
+        "it": { "stringUnit": { "state": "translated", "value": "Nuove chiamate" } }
+      }
+    },
+    "Unread Messages": {
+      "localizations": {
+        "fa": { "stringUnit": { "state": "translated", "value": "پیام‌های خوانده‌نشده" } },
+        "ar": { "stringUnit": { "state": "translated", "value": "رسائل غير مقروءة" } },
+        "es": { "stringUnit": { "state": "translated", "value": "Mensajes sin leer" } },
+        "fr": { "stringUnit": { "state": "translated", "value": "Messages non lus" } },
+        "tr": { "stringUnit": { "state": "translated", "value": "Okunmamış mesajlar" } },
+        "it": { "stringUnit": { "state": "translated", "value": "Messaggi non letti" } }
+      }
+    },
     "Android Cellular Signal": {
       "localizations": {
         "fa": { "stringUnit": { "state": "translated", "value": "آنتن سیم‌کارت اندروید" } },

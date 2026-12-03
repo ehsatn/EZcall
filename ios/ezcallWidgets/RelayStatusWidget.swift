@@ -14,7 +14,7 @@ struct RelayStatusWidget: Widget {
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 8) {
-                        signal(context.state)
+                        RelaySignalIndicator(state: context.state, limit: 8)
                         Text("EasyCall").font(.headline)
                     }
                 }
@@ -26,14 +26,14 @@ struct RelayStatusWidget: Widget {
                         .padding(.top, 6)
                 }
             } compactLeading: {
-                signal(context.state, limit: 2)
+                RelaySignalIndicator(state: context.state)
             } compactTrailing: {
                 accessory(context.state)
             } minimal: {
                 if context.state.batteryPercent != nil || context.state.showsHotspot {
                     accessory(context.state)
                 } else {
-                    signal(context.state, limit: 2)
+                    RelaySignalIndicator(state: context.state)
                 }
             }
             .widgetURL(WidgetDestination.status.url)
@@ -72,27 +72,6 @@ struct RelayStatusWidget: Widget {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
-    }
-
-    @ViewBuilder
-    private func signal(_ state: RelayLiveState, limit: Int = 8) -> some View {
-        let levels = Array(state.signalLevels.prefix(limit))
-        if !state.isConnected {
-            RelayStatusBadge(state: state).connectionIcon
-        } else if levels.isEmpty {
-            Image(systemName: "waveform")
-                .font(.footnote.weight(.semibold))
-                .accessibilityLabel(RelayStatusBadge(state: state).connection)
-        } else {
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(levels.indices, id: \.self) { index in
-                    RelaySignalBars(level: levels[index])
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text("Android Cellular Signal"))
-            .accessibilityValue(Text(verbatim: levels.map { "\($0)/4" }.joined(separator: ", ")))
-        }
     }
 
     private func details(_ state: RelayLiveState) -> some View {

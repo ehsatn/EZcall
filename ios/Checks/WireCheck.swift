@@ -148,6 +148,21 @@ struct WireCheck {
         try check(restoredCalls.missedCalls.map(\.id) == [unanswered.id],
                   "Only an observed unanswered call is offered for callback after restoring the history")
 
+        let answered = RelayCall(id: "answered", address: "1000001", date: 22_000, state: .ended,
+                                 simulated: false, test_audio_confirmation: nil, direction: "in")
+        let importedAnswer = RelayCall(id: "imported", address: answered.address, date: answered.date, state: .ended,
+                                       simulated: nil, test_audio_confirmation: nil, direction: "in")
+        let outgoingCall = RelayCall(id: "outgoing", address: "1000002", date: 23_000, state: .ended,
+                                     simulated: nil, test_audio_confirmation: nil, direction: "out")
+        var widgetCalls = RelayData(calls: [answered, outgoingCall], importedCalls: [importedAnswer, unanswered.ended])
+        try check(widgetCalls.newIncomingCalls.isEmpty, "Previously stored calls do not become new on upgrade")
+        widgetCalls.callsViewedAt = Date(timeIntervalSince1970: 10)
+        try check(widgetCalls.newIncomingCalls.map(\.id) == [importedAnswer.id],
+                  "Only the new incoming call is counted and its import is deduplicated")
+        widgetCalls.callsViewedAt = answered.timestamp
+        let widgetCallsRestored = try JSONDecoder().decode(RelayData.self, from: JSONEncoder().encode(widgetCalls))
+        try check(widgetCallsRestored.newIncomingCalls.isEmpty, "Viewing Calls clears the widget count across launches")
+
         let incoming = RelaySMS(id: "incoming", address: "1234567", body: "New", date: 1_000,
                                 direction: "in", read: false)
         var smsData = RelayData()
@@ -157,6 +172,10 @@ struct WireCheck {
         try check(smsData.messages.first.map(smsData.unread) == true, "Provider status cannot clear a new arrival")
         let sent = RelaySMS(id: "provider", address: incoming.address, body: "Reply", date: 2_000, direction: "out")
         try check(smsData.receiveSMS(sent), "A confirmed send is recorded before the provider sync")
+        try check(smsData.unreadIncomingMessageCount == 1, "The widget counts the unread incoming message")
+        var widgetMessages = smsData
+        widgetMessages.smsLocal = SMSLocal(overrides: [incoming.id: true, sent.id: false])
+        try check(widgetMessages.unreadIncomingMessageCount == 0, "Reading the incoming message clears the widget count")
         let provider = RelaySMS(id: "provider", address: sent.address, body: sent.body, date: 2_500, direction: "out", row: 2)
         var deleted = smsData
         var local = deleted.smsLocal ?? SMSLocal()
