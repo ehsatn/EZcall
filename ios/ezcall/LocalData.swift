@@ -16,6 +16,9 @@ struct RelaySMS: Codable, Identifiable, Hashable {
 }
 
 struct RelayCall: Codable, Identifiable, Hashable {
+    static let historyLimit = 500
+
+    enum Disposition: String, Codable, Hashable { case rejected, blocked }
     enum State: String, Codable, Hashable {
         case ringing, dialing, active, held, ended
 
@@ -40,6 +43,7 @@ struct RelayCall: Codable, Identifiable, Hashable {
     var call_control: Bool? = nil
     var direction: String? = nil
     var duration: Int? = nil
+    var disposition: Disposition? = nil
 
     var managed: Bool? = nil
     var owner: String? = nil
@@ -49,6 +53,11 @@ struct RelayCall: Codable, Identifiable, Hashable {
     var owned: Bool { owner == "receiver" }
 
     var historyLabel: String {
+        switch disposition {
+        case .rejected: return "Declined"
+        case .blocked: return "Blocked"
+        case nil: break
+        }
         if missed == true { return "Missed" }
         if direction == "in" { return "Incoming" }
         if direction == "out" { return "Outgoing" }
@@ -59,7 +68,8 @@ struct RelayCall: Codable, Identifiable, Hashable {
 
     var ended: RelayCall {
         RelayCall(id: id, address: address, date: date, state: .ended, simulated: simulated,
-                  test_audio_confirmation: test_audio_confirmation, missed: missed, direction: direction, duration: duration)
+                  test_audio_confirmation: test_audio_confirmation, missed: missed, direction: direction, duration: duration,
+                  disposition: disposition)
     }
 }
 

@@ -205,6 +205,16 @@ struct WireCheck {
         try check(pendingHistory.recentCalls.isEmpty && pendingHistory.deletedCallIDs?.contains(imported.id) == true,
                   "A later call-log sync cannot restore the deleted call")
 
+        for (disposition, label) in [("rejected", "Declined"), ("blocked", "Blocked")] {
+            let item = Data("""
+                {"id":"history:43","address":"","date":1000,"state":"ended","direction":"in","disposition":"\(disposition)"}
+                """.utf8)
+            let call = try JSONDecoder().decode(RelayCall.self, from: item)
+            let decoded = try JSONDecoder().decode(RelayCall.self, from: JSONEncoder().encode(call))
+            try check(decoded.historyLabel == label && RelayData(importedCalls: [decoded]).missedCalls.isEmpty,
+                      "Declined and blocked calls retain their display state through a cache round trip")
+        }
+
         let oldCache = Data(#"{"messages":[],"calls":[],"contacts":[]}"#.utf8)
         var activity = try JSONDecoder().decode(RelayData.self, from: oldCache)
         activity.replaceContacts([contact])

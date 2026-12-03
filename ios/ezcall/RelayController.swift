@@ -70,7 +70,7 @@ final class RelayController: NSObject, ObservableObject {
         func available(calls: Bool) -> [Line] { lines.filter { !calls || $0.calls } }
         func defaultLine(calls: Bool) -> Int? {
             let choices = available(calls: calls)
-            let preferred = !calls || !choices.isEmpty ? configured : nil
+            let preferred = configured.flatMap { id in !calls || choices.contains { $0.id == id } ? id : nil }
             if let id = preferred ?? (calls ? call_default : sms_default) { return id }
             return choices.count == 1 ? choices.first?.id : nil
         }
@@ -79,6 +79,7 @@ final class RelayController: NSObject, ObservableObject {
     struct SenderStatus: Decodable {
         let battery: Int?
         let network_allowed: Bool
+        let network_ready: Bool?
         private let hotspot: Bool?
         private let internet: Bool?
         private let internet_toggle: Bool?
@@ -226,6 +227,7 @@ final class RelayController: NSObject, ObservableObject {
         let id: String
         let watch = true
         let callHistory: Bool?
+        let callHistoryLimit: Int?
         let callHistoryVersion: String?
         let smsWorkflow: Int?
         let smsCursor: String?
@@ -737,6 +739,7 @@ final class RelayController: NSObject, ObservableObject {
         sync = StagedSync(id: id, smsCursor: cursor)
         needsSync = false
         send(SyncRequest(id: id, callHistory: sharesCallHistory ? true : nil,
+                         callHistoryLimit: sharesCallHistory ? RelayCall.historyLimit : nil,
                          callHistoryVersion: sharesCallHistory ? data.callHistoryVersion : nil,
                          smsWorkflow: smsWorkflow ? 1 : nil, smsCursor: cursor,
                          contactsVersion: incrementalSync ? data.contactsVersion : nil))
@@ -2650,7 +2653,7 @@ final class RelayController: NSObject, ObservableObject {
         case "calls_batch":
             guard !stage.callsRevoked else { return }
             let rows = try decoder.decode(Batch<RelayCall>.self, from: payload).items
-            guard sharesCallHistory, stage.started, stage.calls.count + rows.count <= 100,
+            guard sharesCallHistory, stage.started, stage.calls.count + rows.count <= RelayCall.historyLimit,
                   rows.allSatisfy({ $0.id.hasPrefix("history:") && validID($0.id) && $0.address.utf8.count <= 256 &&
                     validDate($0.date) && $0.state == .ended && $0.simulated != true &&
                     (0...604_800).contains($0.duration ?? -1) && ["in", "out"].contains($0.direction ?? "") }) else {

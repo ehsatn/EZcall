@@ -686,6 +686,26 @@ private final class EzcallDelegate: NSObject, UIApplicationDelegate, UNUserNotif
             cover.backgroundColor = .systemBackground
             cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             cover.accessibilityViewIsModal = true
+            let logo = UIImageView(image: UIImage(named: "CallProviderIcon")?.withRenderingMode(.alwaysTemplate))
+            logo.tintColor = .label
+            logo.contentMode = .scaleAspectFit
+            let title = UILabel()
+            title.text = "EasyCall"
+            title.textColor = .label
+            title.font = .preferredFont(forTextStyle: .title2)
+            title.adjustsFontForContentSizeCategory = true
+            let preview = UIStackView(arrangedSubviews: [logo, title])
+            preview.axis = .vertical
+            preview.alignment = .center
+            preview.spacing = 12
+            preview.translatesAutoresizingMaskIntoConstraints = false
+            cover.addSubview(preview)
+            NSLayoutConstraint.activate([
+                preview.centerXAnchor.constraint(equalTo: cover.centerXAnchor),
+                preview.centerYAnchor.constraint(equalTo: cover.centerYAnchor),
+                logo.widthAnchor.constraint(equalToConstant: 48),
+                logo.heightAnchor.constraint(equalTo: logo.widthAnchor)
+            ])
             window.addSubview(cover)
         }
     }

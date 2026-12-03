@@ -20,9 +20,20 @@ struct SimLinePicker: View {
             let label = line?.label ?? (id != nil ? ezText("SIM unavailable")
                 : Self.canUse(routes, calls: calls, selected: selected) ? ezText("Android default") : ezText("Choose SIM"))
             Menu {
-                Picker("Choose SIM", selection: $selected) {
-                    Text("Default SIM").tag(nil as Int?)
-                    ForEach(lines) { Text($0.label).tag(Optional($0.id)) }
+                Button {
+                    selected = nil
+                } label: {
+                    if selected == nil { Label("Default SIM", systemImage: "checkmark") }
+                    else { Text("Default SIM") }
+                }
+                ForEach(routes?.lines ?? []) { line in
+                    Button {
+                        selected = line.id
+                    } label: {
+                        if selected == line.id { Label(line.label, systemImage: "checkmark") }
+                        else { Text(line.label) }
+                    }
+                    .disabled(calls && !line.calls)
                 }
             } label: {
                 HStack(spacing: 6) {
@@ -41,7 +52,7 @@ struct SimLinePicker: View {
                 .contentShape(Rectangle())
             }
             .menuIndicator(.hidden)
-            .disabled(lines.isEmpty)
+            .disabled(routes?.lines.isEmpty != false)
             .accessibilityLabel(Text("Choose SIM"))
             .accessibilityValue(Text(label))
         }

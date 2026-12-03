@@ -1,6 +1,10 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Open Sharing on the sending phone and set up network controls.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "در گوشی فرستنده، بخش اشتراک‌گذاری را باز کنید و کنترل‌های شبکه را راه‌اندازی کنید."}}, "ar": {"stringUnit": {"state": "translated", "value": "افتح المشاركة على الهاتف المُرسِل وأعدّ أدوات التحكم في الشبكة."}}, "es": {"stringUnit": {"state": "translated", "value": "Abre Compartir en el teléfono emisor y configura los controles de red."}}, "fr": {"stringUnit": {"state": "translated", "value": "Ouvrez Partage sur le téléphone émetteur et configurez les commandes réseau."}}, "it": {"stringUnit": {"state": "translated", "value": "Apri Condivisione sul telefono trasmittente e configura i controlli di rete."}}, "tr": {"stringUnit": {"state": "translated", "value": "Gönderen telefonda Paylaşım bölümünü açın ve ağ denetimlerini kurun."}}}},
+    "Internet sharing requires hotspot, mobile data, and Wi-Fi controls on the sending phone.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "اشتراک اینترنت به کنترل هات‌اسپات، دیتای موبایل و وای‌فای در گوشی فرستنده نیاز دارد."}}}},
+    "Declined": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "ردشده"}}, "ar": {"stringUnit": {"state": "translated", "value": "مرفوضة"}}, "es": {"stringUnit": {"state": "translated", "value": "Rechazada"}}, "fr": {"stringUnit": {"state": "translated", "value": "Refusé"}}, "it": {"stringUnit": {"state": "translated", "value": "Rifiutata"}}, "tr": {"stringUnit": {"state": "translated", "value": "Reddedildi"}}}},
+    "Blocked": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "مسدودشده"}}, "ar": {"stringUnit": {"state": "translated", "value": "محظورة"}}, "es": {"stringUnit": {"state": "translated", "value": "Bloqueada"}}, "fr": {"stringUnit": {"state": "translated", "value": "Bloqué"}}, "it": {"stringUnit": {"state": "translated", "value": "Bloccata"}}, "tr": {"stringUnit": {"state": "translated", "value": "Engellendi"}}}},
     "Open EasyCall to continue this call using the Android phone for audio.": {
       "localizations": {
         "fa": { "stringUnit": { "state": "translated", "value": "برای ادامهٔ تماس با صدای گوشی اندرویدی، ایزی‌کال را باز کنید." } }
@@ -458,9 +462,6 @@
     "Allow Phone Tools in Sharing on the sending phone.": {
       "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "در تنظیمات اشتراک‌گذاری گوشی فرستنده، ابزارهای گوشی را فعال کنید." } } }
     },
-    "Start or restart the call audio component on the sending phone to use network controls.": {
-      "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "برای کنترل شبکه، مؤلفهٔ صدای تماس را در گوشی فرستنده راه‌اندازی یا دوباره راه‌اندازی کنید." } } }
-    },
     "No active SIMs are available.": {
       "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "هیچ سیم‌کارت فعالی در دسترس نیست." } } }
     },
@@ -633,11 +634,6 @@
     "Unread": {
       "localizations": {
         "fa": { "stringUnit": { "state": "translated", "value": "خوانده‌نشده" } }
-      }
-    },
-    "Blocked": {
-      "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "مسدودشده" } }
       }
     },
     "Filter Messages": {
@@ -1636,47 +1632,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Gönderen telefonda uzaktan ağ denetimine izin verin."
-          }
-        }
-      }
-    },
-    "Requires an updated sending app and a running call audio component with network permissions.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fa": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "برنامهٔ فرستنده باید به‌روز باشد و مؤلفهٔ صدای تماس با مجوزهای شبکه در حال اجرا باشد."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "يتطلب إصدارًا محدّثًا من تطبيق المُرسِل وتشغيل مكوّن صوت المكالمات مع أذونات الشبكة."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Requiere que la aplicación emisora esté actualizada y que el componente de audio de llamadas esté en ejecución con permisos de red."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "L’application émettrice doit être à jour et le composant audio des appels doit être actif avec les autorisations réseau."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "L’app del telefono trasmittente deve essere aggiornata e il componente audio delle chiamate deve essere in esecuzione con le autorizzazioni di rete."
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Gönderen uygulamanın güncel olması ve arama sesi bileşeninin ağ izinleriyle çalışması gerekir."
           }
         }
       }
