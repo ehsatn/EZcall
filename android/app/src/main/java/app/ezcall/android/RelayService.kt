@@ -321,7 +321,6 @@ internal class RelayService : Service() {
                 transport?.setAudioActive(false)
                 if (reason == AudioBridge.HANDSET_ISOLATION_FAILED) {
                     sendAudioState(callId, reason)
-                    owner.claim?.takeIf { it.call == callId }?.let { hangUp(callId, it.receiver) }
                     return@post
                 }
                 if ((restart || failed) && canRetryAudio(callId)) {

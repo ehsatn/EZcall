@@ -16,7 +16,7 @@ import android.os.Build
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
-import android.telecom.TelecomManager
+import android.telephony.TelephonyManager
 import androidx.annotation.RequiresApi
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -196,12 +196,12 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         @Volatile private var checkDone = false
 
         fun open() {
-            if (fastCapture) handset.keepSilentUntilIdle()
             if (!canIntercept()) return
             // OFFHOOK can precede Telecom entering cellular call mode.
             for (attempt in 0..10) {
                 val mode = audio?.mode
                 if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_CALL_REDIRECT) {
+                    if (fastCapture && record == null) handset.keepSilentUntilIdle()
                     if (record == null) openTelephonyDownlink()
                     if (record != null) {
                         if (allowRedirect) return
@@ -732,13 +732,14 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private var micMutedByRelay = false
         private var idleCheck: ScheduledFuture<*>? = null
 
+        @Suppress("DEPRECATION") // The helper reads the SIM call state independently of Wi-Fi routing.
         fun keepSilentUntilIdle() = runCatching {
-            val telecom = checkNotNull(AudioProcessContext.context.getSystemService(TelecomManager::class.java))
-            check(telecom.isInCall) { "Couldn't verify the active telephony call" }
+            val telephony = checkNotNull(AudioProcessContext.context.getSystemService(TelephonyManager::class.java))
+            check(telephony.callState != TelephonyManager.CALL_STATE_IDLE) { "The cellular call already ended" }
             if (idleCheck == null) {
                 idleCheck = routeChecks.scheduleWithFixedDelay({
                     synchronized(this@CallAudioServer) {
-                        if (runCatching { !telecom.isInCall }.getOrDefault(false)) {
+                        if (runCatching { telephony.callState == TelephonyManager.CALL_STATE_IDLE }.getOrDefault(false)) {
                             idleCheck?.cancel(false)
                             idleCheck = null
                             restore()

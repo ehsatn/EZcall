@@ -46,8 +46,12 @@ internal object SenderWifiControl {
         val api = Class.forName("android.net.wifi.IWifiManager")
         val service = Class.forName("android.net.wifi.IWifiManager\$Stub")
             .getMethod("asInterface", IBinder::class.java).invoke(null, binder)
-        return WifiManager::class.java.getConstructor(Context::class.java, api, Looper::class.java)
-            .newInstance(context, service, Looper.getMainLooper())
+        return try {
+            WifiManager::class.java.getConstructor(Context::class.java, api).newInstance(context, service)
+        } catch (_: NoSuchMethodException) {
+            WifiManager::class.java.getConstructor(Context::class.java, api, Looper::class.java)
+                .newInstance(context, service, Looper.getMainLooper())
+        }
     }
 
     private fun scan(wifi: WifiManager): JSONObject {
