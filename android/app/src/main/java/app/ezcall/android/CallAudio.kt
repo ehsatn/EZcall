@@ -30,10 +30,11 @@ internal fun supportsPstnCallAudio(sdk: Int = Build.VERSION.SDK_INT) = sdk >= Bu
 internal class CallAudio(private val context: Context, private val events: Events) {
     interface Events {
         fun onAudioStatus(status: Status)
-        fun onAudioStarted(attempt: Int, key: ByteArray, uplink: Boolean, pairedDownlink: Boolean)
+        fun onAudioStarted(attempt: Int, key: ByteArray, uplink: Boolean, pairedDownlink: Boolean, lanPcm: Boolean)
         fun onRouteActive(attempt: Int, readiness: Int, mode: Int)
         fun onAudioStopped(attempt: Int, reason: String?, routeFailed: Boolean, uplinkReception: String? = null)
-        fun onAudioPacket(attempt: Int, readiness: Int, packet: ByteArray)
+        fun lanPcmReady(): Boolean
+        fun onAudioPacket(attempt: Int, readiness: Int, packet: ByteArray, lanPcm: Boolean)
         fun onUplinkCheck(attempt: Int, result: Int, mode: Int)
         fun onTrialMode(attempt: Int, id: Int, mode: Int)
     }
@@ -67,10 +68,12 @@ internal class CallAudio(private val context: Context, private val events: Event
         }
     }
 
-    private class Stream(val callId: String, val attempt: Int, val downlink: DownlinkPackets) {
+    private class Stream(val callId: String, val attempt: Int, val downlink: DownlinkPackets, val lanPcm: Boolean) {
         val key = ByteArray(32).also(SecureRandom()::nextBytes)
         val seal = Wire.AudioSeal(key, Wire.AudioSeal.ANDROID_TO_IPHONE, Wire.AudioSeal.IPHONE_TO_ANDROID)
         val uplink = BleAudioReception()
+        val capturedHalves = LanPcm.Pair()
+        val receivedHalves = LanPcm.Pair()
         val expiredUplink = AtomicInteger()
         var encoder: Opus.Encoder? = null
         var decoder: Opus.Decoder? = null
@@ -82,17 +85,22 @@ internal class CallAudio(private val context: Context, private val events: Event
     fun connect(launch: Boolean) = post { ensureLink(launch) }
 
     fun begin(callId: String, attempt: Int, payloadLimit: Int, supportsPairs: Boolean, normal: Boolean,
-              trial: RealCallAudioTest.Trial?) = post {
+              trial: RealCallAudioTest.Trial?, lanPcm: Boolean) = post {
         endStream(null)
         val current = ensureLink(launch = true)
         if (current == null) {
             events.onAudioStopped(attempt, "Call audio isn't running on Android. Set it up in ezcall on Android.", false)
             return@post
         }
-        stream = Stream(callId, attempt, DownlinkPackets(payloadLimit, supportsPairs))
+        val fastCapture = lanPcm && trial == null
+        stream = Stream(callId, attempt, DownlinkPackets(payloadLimit, supportsPairs), fastCapture)
         try {
             val mode = if (normal) AudioBridge.MODE_IN_CALL else AudioBridge.MODE_REDIRECT
-            val payload = if (trial == null) byteArrayOf(mode.toByte()) else AudioBridge.trialPayload(trial.id, mode)
+            val payload = when {
+                trial != null -> AudioBridge.trialPayload(trial.id, mode)
+                fastCapture -> byteArrayOf(mode.toByte(), 1)
+                else -> byteArrayOf(mode.toByte())
+            }
             AudioBridge.write(current.output, if (trial == null) AudioBridge.START else AudioBridge.START_TRIAL,
                 AudioBridge.tagged(attempt, payload))
         } catch (_: IOException) {
@@ -109,6 +117,8 @@ internal class CallAudio(private val context: Context, private val events: Event
             audio.readiness = readiness
             audio.activeReadiness = 0
             audio.downlink.reset()
+            audio.capturedHalves.clear()
+            audio.receivedHalves.clear()
         }
         try {
             AudioBridge.write(current.output, AudioBridge.RECEIVER_READY, AudioBridge.tagged(readiness))
@@ -127,14 +137,17 @@ internal class CallAudio(private val context: Context, private val events: Event
         }
     }
 
-    fun receive(packet: ByteArray, receivedAt: Long = SystemClock.elapsedRealtime()) {
+    fun receive(packet: ByteArray, receivedAt: Long = SystemClock.elapsedRealtime(), wifi: Boolean = false) {
         val current = stream ?: return
         val readiness = current.activeReadiness.takeIf { it > 0 && current.decoder != null } ?: return
         if (current.uplinkExpired(receivedAt)) return
+        val raw = wifi && current.lanPcm
+        if (raw && packet.size != LanPcm.PACKET_BYTES) return
         synchronized(current.seal) {
             val payload = current.seal.open(packet) ?: return
-            current.uplink.record(Wire.AudioSeal.sequence(packet))
-            decoding.execute { decode(current, readiness, payload, receivedAt) }
+            val number = Wire.AudioSeal.sequence(packet)
+            current.uplink.record(number)
+            decoding.execute { decode(current, readiness, payload, receivedAt, number, raw) }
         }
     }
 
@@ -216,23 +229,35 @@ internal class CallAudio(private val context: Context, private val events: Event
             return
         }
         events.onAudioStarted(current.attempt, current.key.copyOf(), uplink = injectionOpened,
-            pairedDownlink = current.downlink.paired)
+            pairedDownlink = current.downlink.paired, lanPcm = current.lanPcm)
     }
 
     private fun encode(current: Stream, readiness: Int, pcm: ByteArray) {
+        val raw = current.lanPcm && events.lanPcmReady()
         val packets = synchronized(current) {
             if (!current.open || readiness == 0 || current.readiness != readiness) return
-            val frames = runCatching { current.encoder?.encode(pcm) }.getOrNull() ?: return
-            current.downlink.pack(frames)
+            if (raw) {
+                current.capturedHalves.clear()
+                current.downlink.reset()
+                listOf(pcm)
+            } else {
+                val frame = if (current.lanPcm) current.capturedHalves.collect(pcm) ?: return else pcm
+                val frames = runCatching { current.encoder?.encode(frame) }.getOrNull() ?: return
+                current.downlink.pack(frames)
+            }
         }
-        for (packet in packets) events.onAudioPacket(current.attempt, readiness, current.seal.seal(packet))
+        for (packet in packets) events.onAudioPacket(current.attempt, readiness, current.seal.seal(packet), raw)
     }
 
-    private fun decode(current: Stream, readiness: Int, payload: ByteArray, receivedAt: Long) {
+    private fun decode(current: Stream, readiness: Int, payload: ByteArray, receivedAt: Long, number: Long, raw: Boolean) {
         if (current.activeReadiness != readiness) return
         val pcm = synchronized(current) {
             if (!current.open || current.uplinkExpired(receivedAt)) return
-            runCatching { current.decoder?.decode(payload) }.getOrNull()
+            if (raw) current.receivedHalves.collect(payload, number)
+            else {
+                current.receivedHalves.clear()
+                runCatching { current.decoder?.decode(payload) }.getOrNull()
+            }
         } ?: return
         val output = link?.output ?: return
         synchronized(output) {

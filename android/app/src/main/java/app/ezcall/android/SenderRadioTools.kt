@@ -32,7 +32,7 @@ internal object SenderRadioTools {
         val link = CallAudio.Setup.open(context) ?: return null
         link.socket.use {
             if (!link.radioTools || !authorized()) return null
-            it.soTimeout = if (packet.optString("action") == "airplane") 25_000 else 12_000
+            it.soTimeout = if (packet.optString("action") in setOf("airplane", "wifi_join")) 25_000 else 12_000
             AudioBridge.write(link.output, AudioBridge.RADIO, packet.toString().toByteArray())
             val (type, response) = AudioBridge.read(link.input)
             check(type == AudioBridge.RADIO)
@@ -186,6 +186,7 @@ internal object SenderRadioTools {
     @Synchronized
     fun respond(context: Context, packet: JSONObject): JSONObject {
         val action = packet.opt("action") as? String ?: return JSONObject()
+        if (action in SenderWifiControl.actions) return SenderWifiControl.respond(context, action, packet)
         val id = packet.opt("id") as? String ?: ""
         val sub = SimRoutes.subscriptionID(packet.opt("sim"))
         val settings = JSONObject()

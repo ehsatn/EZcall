@@ -2,7 +2,7 @@
 <resources>
     <string name="s_sender_network_group">Network</string>
     <string name="s_sender_network_allow">Internet</string>
-    <string name="s_sender_network_help">The paired phone can toggle mobile data and hotspot or turn off Wi-Fi. Set up network controls to grant Android access.</string>
+    <string name="s_sender_network_help">The paired phone can control mobile data, hotspot, and the Wi-Fi network. Set up network controls to grant Android access.</string>
     <string name="s_sender_network_setup">Set up network controls</string>
     <string name="s_sender_network_setup_detail">Use Shizuku, USB or Wireless debugging where available to grant access to Android’s network settings. Call audio can stay on this phone.</string>
     <string name="s_sender_network_starting">Starting the Sender component…</string>

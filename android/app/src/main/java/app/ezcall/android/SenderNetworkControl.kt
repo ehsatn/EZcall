@@ -193,7 +193,7 @@ internal object SenderNetworkControl {
                 }
                 SenderNetwork.INTERNET, SenderNetwork.INTERNET_TOGGLE -> return setInternet(
                     enabled, ensureWifiOff = {
-                        wifiEnabled() == false || disableWifi() && waitForState { wifiEnabled() == false }
+                        wifiEnabled() == false || setWifiRadio(false) && waitForState { wifiEnabled() == false }
                     }, set = ::set
                 ) && (!enabled || state(SenderNetwork.INTERNET) == true)
             }
@@ -201,6 +201,9 @@ internal object SenderNetworkControl {
         }
 
         val reply = JSONObject().put("network_ready", true)
+        if (canDisableWifi && wifi != null) {
+            reply.put("wifi_tools", true).put("wifi", runCatching { wifiEnabled() }.getOrNull())
+        }
         if (change != null) {
             val (setting, enabled) = change
             val locked = runCatching { context.getSystemService(KeyguardManager::class.java).isDeviceLocked }.getOrNull()
@@ -254,10 +257,11 @@ internal object SenderNetworkControl {
         return true
     }
 
-    private fun disableWifi(): Boolean {
+    internal fun setWifiRadio(enabled: Boolean): Boolean {
         // The Wi-Fi shell command uses Android's caller attribution for the privileged component.
-        val command = if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) arrayOf("/system/bin/svc", "wifi", "disable")
-            else arrayOf("/system/bin/cmd", "wifi", "set-wifi-enabled", "disabled")
+        val command = if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q) {
+            arrayOf("/system/bin/svc", "wifi", if (enabled) "enable" else "disable")
+        } else arrayOf("/system/bin/cmd", "wifi", "set-wifi-enabled", if (enabled) "enabled" else "disabled")
         val process = ProcessBuilder(*command).redirectOutput(java.io.File("/dev/null")).redirectErrorStream(true).start()
         return try {
             process.waitFor(3, TimeUnit.SECONDS) && process.exitValue() == 0

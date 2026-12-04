@@ -166,6 +166,7 @@ internal class Peripheral(
         var audioPairs = false
         var audioRouteV2 = false
         var lanAudio = false
+        var lanPcm = false
         var callProgress = false
         var callControls = false
         var callOwnership = false
@@ -497,6 +498,7 @@ internal class Peripheral(
     fun supportsAudioPairs() = audioPeer?.audioPairs == true
     fun supportsAudioRouteV2() = audioPeer?.audioRouteV2 == true
     fun supportsLanAudio() = audioPeer?.lanAudio == true
+    fun supportsLanPcm() = audioPeer?.lanPcm == true
     fun supportsCallProgress(id: String) = readyPeer(id)?.callProgress == true
     fun supportsCallOwnership(id: String) = readyPeer(id)?.callOwnership == true
 
@@ -653,6 +655,7 @@ internal class Peripheral(
             connection.audioPairs = message.optString("audio_pairs") == "1"
             connection.audioRouteV2 = message.optString("audio_route_v2") == "1"
             connection.lanAudio = message.optString("lan_audio") == "1"
+            connection.lanPcm = message.optString(LanPcm.CAPABILITY) == "1"
             connection.callProgress = message.optString("call_progress") == "1"
             connection.callControls = message.optString("call_controls") == "1"
             connection.callOwnership = message.optString("call_ownership") == "1"

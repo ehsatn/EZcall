@@ -31,7 +31,7 @@ internal class LanAudio private constructor(
     private val onFallback: (LanAudio, ByteArray, Long) -> Unit
 ) : Closeable {
     private data class Peer(val channel: DatagramChannel, val address: InetSocketAddress)
-    private data class Route(val peer: Peer, val expires: Long)
+    private data class Route(val peer: Peer, val expires: Long, val provedAt: Long = SystemClock.elapsedRealtime())
     private data class Packet(val bytes: ByteArray, val expires: Long)
     private data class Binding(val address: Inet4Address?, val network: Network?)
     private data class Challenge(val first: Long, val last: Long)
@@ -49,6 +49,11 @@ internal class LanAudio private constructor(
     fun offer(message: JSONObject) {
         message.put("lan_port", localAddresses.first().port)
             .put("lan_hosts", JSONArray(localAddresses.map { it.address.hostAddress }))
+    }
+
+    fun ready(): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        return !closed && route?.let { it.expires > now && now - it.provedAt >= 300 } == true
     }
 
     fun send(bytes: ByteArray, expires: Long): Boolean {
@@ -163,7 +168,8 @@ internal class LanAudio private constructor(
         if (!closed && (route == null) != (next == null)) {
             Log.i("EzcallLanAudio", if (next == null) "Call audio using Bluetooth" else "Call audio using direct Wi-Fi")
         }
-        route = next
+        val previous = route
+        route = if (next != null && previous?.peer == next.peer) next.copy(provedAt = previous.provedAt) else next
     }
 
     override fun close() {

@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
+import android.telecom.TelecomManager
 import androidx.annotation.RequiresApi
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -69,9 +70,11 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         val (attempt, request) = requireNotNull(AudioBridge.untag(payload))
                         require(attempt > 0)
                         val trial = if (message == AudioBridge.START_TRIAL) requireNotNull(AudioBridge.readTrial(request)) else null
-                        val mode = trial?.second ?: request.singleOrNull()?.toInt()
+                        val fastCapture = trial == null && request.size == 2 && request[1] == 1.toByte()
+                        require(trial != null || request.size == 1 || fastCapture)
+                        val mode = trial?.second ?: request.firstOrNull()?.toInt()
                         require(mode == AudioBridge.MODE_IN_CALL || mode == AudioBridge.MODE_REDIRECT)
-                        owner = start(output, attempt, mode == AudioBridge.MODE_REDIRECT, trial?.first)
+                        owner = start(output, attempt, mode == AudioBridge.MODE_REDIRECT, trial?.first, fastCapture)
                     }
                     AudioBridge.STOP -> {
                         require(payload.isEmpty())
@@ -125,8 +128,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         }
     }
 
-    private fun start(output: DataOutputStream, attempt: Int, redirect: Boolean, trialId: Int?): Media? {
-        val next = Media(output, attempt, redirect, trialId)
+    private fun start(output: DataOutputStream, attempt: Int, redirect: Boolean, trialId: Int?, fastCapture: Boolean): Media? {
+        val next = Media(output, attempt, redirect, trialId, fastCapture)
         synchronized(this) {
             media?.close()
             media = null
@@ -135,7 +138,12 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             }
             if (opened.isFailure || next.record == null || (!redirect && next.track == null)) {
                 next.close()
-                next.send(AudioBridge.ROUTE_FAILED, "Call audio is on the sending phone.".toByteArray())
+                val reason = when {
+                    opened.exceptionOrNull() is HandsetIsolationException -> AudioBridge.HANDSET_ISOLATION_FAILED
+                    fastCapture -> "Call audio is unavailable on the receiver."
+                    else -> "Call audio is on the sending phone."
+                }
+                next.send(AudioBridge.ROUTE_FAILED, reason.toByteArray())
                 log("Two-way call audio route unavailable")
                 return null
             }
@@ -163,7 +171,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
 
     @SuppressLint("InlinedApi") // Redirection uses telephony devices opened only on Android 13 and later.
     private inner class Media(private val output: DataOutputStream, private val attempt: Int,
-                              val allowRedirect: Boolean, private val trialId: Int?) {
+                              val allowRedirect: Boolean, private val trialId: Int?, private val fastCapture: Boolean) {
         @Volatile private var running = true
         private val a05NormalAudio = !allowRedirect && CallAudioRoute.prefersNormal(Build.MODEL, Build.VERSION.INCREMENTAL)
         private val extraUplinkFrames = if (a05NormalAudio) 3 else 0
@@ -188,6 +196,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         @Volatile private var checkDone = false
 
         fun open() {
+            if (fastCapture) handset.keepSilentUntilIdle()
             if (!canIntercept()) return
             // OFFHOOK can precede Telecom entering cellular call mode.
             for (attempt in 0..10) {
@@ -247,14 +256,19 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 checkTelephonyOutput(sink)
                 streamFailure(activating = true)?.let { error(it) }
                 check(probeMode() == mode) { "Call audio mode changed during activation" }
-                val muteMic = !a05NormalAudio
-                handset.silence(muteMic)
+                val muteMic = fastCapture || !a05NormalAudio
+                if (fastCapture) handset.keepSilentUntilIdle()
+                else handset.silence(muteMic)
                 send(AudioBridge.ROUTE_ACTIVE, AudioBridge.tagged(next, byteArrayOf(mode.toByte())))
                 readyAt = SystemClock.elapsedRealtime()
                 readiness = next
                 watch = routeChecks.scheduleWithFixedDelay({
                     synchronized(this@CallAudioServer) {
                         if (readiness == next) {
+                            if (fastCapture && (!handset.microphoneMuted() || !handset.playbackMuted())) {
+                                mediaFailed(AudioBridge.HANDSET_ISOLATION_FAILED, HandsetIsolationException())
+                                return@synchronized
+                            }
                             val actualMode = probeMode()
                             val reason = when {
                                 actualMode != mode -> "Mode changed from ${modeName(mode)} to ${modeName(actualMode)}"
@@ -269,7 +283,11 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 }, 500, 500, TimeUnit.MILLISECONDS)
                 log("Call audio relay active in ${modeName(mode)} mode; Receiver ready ${acknowledgedAt - openedAt}ms after offer")
                 startCheck()
-            }.onFailure { mediaFailed("Android couldn't relay call audio to the receiving phone.", it) }
+            }.onFailure {
+                val message = if (it is HandsetIsolationException) AudioBridge.HANDSET_ISOLATION_FAILED
+                else "Android couldn't relay call audio to the receiving phone."
+                mediaFailed(message, it)
+            }
         }
 
         fun relaying() = running && receiverReady && !failed
@@ -317,7 +335,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 track?.pause()
                 track?.flush()
             }
-            handset.restore()
+            handset.pause()
         }
 
         private fun mediaFailed(message: String, error: Throwable, routeFailed: Boolean = true) {
@@ -332,7 +350,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         }
 
         private fun capture(input: AudioRecord) {
-            val frame = ByteArray(AudioBridge.FRAME_BYTES)
+            val frame = ByteArray(if (fastCapture) LanPcm.FRAME_BYTES else AudioBridge.FRAME_BYTES)
             val captureClock = PcmCaptureClock()
             var checkCaptureAt = 0L
             var silencedSince: Long? = null
@@ -703,6 +721,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
     private val routeChecks = Executors.newSingleThreadScheduledExecutor()
 
     @SuppressLint("InlinedApi")
+    private class HandsetIsolationException(cause: Throwable? = null) : IllegalStateException(cause)
+
     private inner class HandsetAudio {
         // Changes are serialized by the server lock. The injection worker only reads the effective mode flag.
         @Volatile private var redirected = false
@@ -710,6 +730,25 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private var savedVolume: Int? = null
         private var mutedByRelay = false
         private var micMutedByRelay = false
+        private var idleCheck: ScheduledFuture<*>? = null
+
+        fun keepSilentUntilIdle() = runCatching {
+            val telecom = checkNotNull(AudioProcessContext.context.getSystemService(TelecomManager::class.java))
+            check(telecom.isInCall) { "Couldn't verify the active telephony call" }
+            if (idleCheck == null) {
+                idleCheck = routeChecks.scheduleWithFixedDelay({
+                    synchronized(this@CallAudioServer) {
+                        if (runCatching { !telecom.isInCall }.getOrDefault(false)) {
+                            idleCheck?.cancel(false)
+                            idleCheck = null
+                            restore()
+                        }
+                    }
+                }, 400, 400, TimeUnit.MILLISECONDS)
+            }
+            silence(muteMic = true)
+            check(playbackMuted()) { "Couldn't verify handset call playback was muted" }
+        }.getOrElse { throw HandsetIsolationException(it) }
 
         fun activate(redirect: Boolean): Int {
             val manager = checkNotNull(audio)
@@ -741,16 +780,14 @@ class CallAudioServer private constructor(private val token: ByteArray) {
 
         fun isRedirected() = redirected
         fun microphoneMuted() = runCatching { audio?.isMicrophoneMute == true }.getOrDefault(false)
+        fun playbackMuted() = runCatching {
+            audio?.let { it.isStreamMute(CALL_STREAM) || it.getStreamVolume(CALL_STREAM) == 0 } == true
+        }.getOrDefault(false)
 
         fun restore() {
             val manager = audio ?: return
             restoreMicrophone(manager)
-            redirected = false
-            if (ownsMode) {
-                runCatching { manager.mode = AudioManager.MODE_NORMAL }
-                    .onSuccess { ownsMode = false }
-                    .onFailure { log("Couldn't return audio mode to Telecom: ${it.message.orEmpty()}") }
-            }
+            releaseRedirect(manager)
             if (mutedByRelay) {
                 runCatching {
                     manager.adjustStreamVolume(CALL_STREAM, AudioManager.ADJUST_UNMUTE, 0)
@@ -768,6 +805,19 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 }
                 savedVolume = null
             }.onFailure { log("Couldn't restore handset call volume: ${it.message.orEmpty()}") }
+        }
+
+        fun pause() {
+            if (idleCheck == null) restore()
+            else audio?.let(::releaseRedirect)
+        }
+
+        private fun releaseRedirect(manager: AudioManager) {
+            redirected = false
+            if (!ownsMode) return
+            runCatching { manager.mode = AudioManager.MODE_NORMAL }
+                .onSuccess { ownsMode = false }
+                .onFailure { log("Couldn't return audio mode to Telecom: ${it.message.orEmpty()}") }
         }
 
         private fun mutePlayback() {

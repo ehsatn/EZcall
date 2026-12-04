@@ -9,7 +9,7 @@ internal class CallEchoFilter {
     // shortcut: cancels one coherent echo within 500 ms, add a multi-tap filter if hardware produces several returns.
     private val history = ShortArray(AudioBridge.SAMPLE_RATE / 2 + AudioBridge.FRAME_SAMPLES)
     private val reference = ShortArray(history.size)
-    private val captured = ShortArray(AudioBridge.FRAME_SAMPLES)
+    private var captured = ShortArray(AudioBridge.FRAME_SAMPLES)
     private var generation = -1
     private var end = 0
     private var size = 0
@@ -42,6 +42,7 @@ internal class CallEchoFilter {
 
     // Only the capture worker calls this. Neither search nor subtraction holds the uplink worker's lock.
     fun suppress(callGeneration: Int, pcm: ByteArray): Boolean {
+        if (captured.size != pcm.size / 2) captured = ShortArray(pcm.size / 2)
         val latest = snapshot(callGeneration) - captured.size
         if (latest < 0) return false
         val pcmSamples = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()

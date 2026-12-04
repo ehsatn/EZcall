@@ -191,7 +191,8 @@ internal class RelayService : Service() {
     private var audioCommitted = false
     private data class AudioOffer(val call: String, val receiver: String, val session: Int?)
     private var lastAudioOffer: AudioOffer? = null
-    private var lanAudio: LanAudio? = null
+    @Volatile private var lanAudio: LanAudio? = null
+    private var lanPcmNegotiated = false
     private var audioTimeout: Runnable? = null
     private var routePlan: CallAudioRoute? = null
     private var failedAudioTrial: Int? = null
@@ -240,7 +241,7 @@ internal class RelayService : Service() {
             }
         }
 
-        override fun onAudioStarted(attempt: Int, key: ByteArray, uplink: Boolean, pairedDownlink: Boolean) {
+        override fun onAudioStarted(attempt: Int, key: ByteArray, uplink: Boolean, pairedDownlink: Boolean, lanPcm: Boolean) {
             handler.post {
                 try {
                     val callId = audioCall ?: return@post
@@ -253,17 +254,19 @@ internal class RelayService : Service() {
                         lanAudio = LanAudio.listen(this@RelayService, key, onAudio = { path, packet ->
                             val receivedAt = SystemClock.elapsedRealtime()
                             handler.post {
-                                if (lanAudio === path && audioCommitted) callAudio?.receive(packet, receivedAt)
+                                if (lanAudio === path && audioCommitted) callAudio?.receive(packet, receivedAt, wifi = true)
                             }
                         }, onFallback = { path, packet, expires ->
                             handler.post {
-                                if (lanAudio === path && audioCommitted) sendBluetoothAudio(packet, expires)
+                                if (lanAudio === path && audioCommitted && !lanPcm) sendBluetoothAudio(packet, expires)
                             }
                         })
                     }
+                    lanPcmNegotiated = lanPcm && lanAudio != null
                     audioPublished = transport?.sendToAudio(PhoneData.packet("audio_start", callId)
                         .put("key", Base64.encodeToString(key, Base64.NO_WRAP)).put("uplink", uplink).put("dtmf", uplink)
                         .apply { if (pairedDownlink) put("audio_pairs", true) }
+                        .apply { if (lanPcmNegotiated) put(LanPcm.CAPABILITY, true) }
                         .apply { lanAudio?.offer(this) }
                         .apply { if (audioRouteV2) put("audio_session", attempt) }) == true
                     if (audioPublished) {
@@ -316,6 +319,11 @@ internal class RelayService : Service() {
                 audioPublished = false
                 closeLanAudio()
                 transport?.setAudioActive(false)
+                if (reason == AudioBridge.HANDSET_ISOLATION_FAILED) {
+                    sendAudioState(callId, reason)
+                    owner.claim?.takeIf { it.call == callId }?.let { hangUp(callId, it.receiver) }
+                    return@post
+                }
                 if ((restart || failed) && canRetryAudio(callId)) {
                     if (failed && routeFailed) {
                         val plan = routePlan?.takeIf { it.callId == callId }
@@ -346,13 +354,18 @@ internal class RelayService : Service() {
             }
         }
 
-        override fun onAudioPacket(attempt: Int, readiness: Int, packet: ByteArray) {
+        override fun lanPcmReady() = lanAudio?.ready() == true
+
+        override fun onAudioPacket(attempt: Int, readiness: Int, packet: ByteArray, lanPcm: Boolean) {
             val readyAt = SystemClock.elapsedRealtime()
-            val expires = readyAt + AudioBridge.LIVE_QUEUE_MS
+            val expires = readyAt + if (lanPcm) LanPcm.QUEUE_MS else AudioBridge.LIVE_QUEUE_MS
             handler.post {
                 if (audioCommitted && audioPublished && attempt == audioAttempt && readiness == audioReadiness &&
                     audioCall != handsetAudioCall) {
-                    if (lanAudio?.send(packet, expires) != true) sendBluetoothAudio(packet, expires)
+                    if (lanPcm) lanAudio?.send(packet, expires)
+                    else if (lanPcmNegotiated || lanAudio?.send(packet, expires) != true) {
+                        sendBluetoothAudio(packet, expires)
+                    }
                 }
             }
         }
@@ -586,6 +599,7 @@ internal class RelayService : Service() {
 
     private fun callAudioControl(connected: Boolean) = call?.takeIf {
         connected && handsetAudioCall != it.id && Feature.CONTROL.active(this) &&
+            !(owner.claim?.call == it.id && transport?.supportsLanPcm() == true) &&
             supportsPstnCallAudio() && CallAudio.Setup.enabled(this) &&
             it.canShowHandsetAudio(relayedCall?.takeIf { id -> owner.claim?.call == id }, legacyRinging = !usingNativeCalls)
     }
@@ -850,6 +864,7 @@ internal class RelayService : Service() {
         }
         if (allowed) {
             packet.put("network_ready", networkStatus?.opt("network_ready"))
+            packet.put("wifi_tools", networkStatus?.opt("wifi_tools")).put("wifi", networkStatus?.opt("wifi"))
             for (setting in SenderNetwork.entries) packet.put(setting.field, networkStatus?.opt(setting.field))
         }
         val serialized = packet.toString()
@@ -927,6 +942,31 @@ internal class RelayService : Service() {
         val generation = activeGeneration
         val action = request.opt("action") as? String ?: return
         when (action) {
+            in SenderWifiControl.actions -> {
+                fun authorized() = generation == activeGeneration && link in liveLinks && SenderNetworkControl.allowed(this)
+                if (!authorized() || networkStatus?.opt("wifi_tools") != true) {
+                    return phoneToolResult(link, id, SenderPhoneTools.result("unsupported"))
+                }
+                if (radioCommand != null || networkCommand != null) {
+                    return phoneToolResult(link, id, SenderPhoneTools.result("busy"))
+                }
+                networkCommand = id
+                networkBusy = true
+                networkWorker.execute {
+                    val result = SenderRadioTools.request(this, request, ::authorized) ?: SenderPhoneTools.result("unknown")
+                    handler.post {
+                        if (stopped || generation != activeGeneration || networkCommand != id) return@post
+                        networkCommand = null
+                        networkBusy = false
+                        (result.opt("wifi") as? Boolean)?.let { enabled ->
+                            networkStatus?.put("wifi", enabled)
+                            publishSenderStatus()
+                        }
+                        if (authorized()) phoneToolResult(link, id, result)
+                        refreshNetwork()
+                    }
+                }
+            }
             "airplane", "airplane_ack", "bt_tether", "data_sim", "network_type" -> {
                 val ack = action == "airplane_ack"
                 val pending = radioCommand
@@ -1626,7 +1666,8 @@ internal class RelayService : Service() {
         channel.setAudioActive(true)
         awaitAudioRoute(AUDIO_SETUP_TIMEOUT_MS)
         audio.begin(id, audioAttempt, payloadLimit, supportsPairs = channel.supportsAudioPairs(),
-            normal = plan.normal, trial = trial)
+            normal = plan.normal, trial = trial,
+            lanPcm = audioRouteV2 && channel.supportsLanAudio() && channel.supportsLanPcm())
         startVisible(RelayState.current.connected)
     }
 
@@ -1654,6 +1695,7 @@ internal class RelayService : Service() {
     }
 
     private fun closeLanAudio() {
+        lanPcmNegotiated = false
         lanAudio?.close()
         lanAudio = null
     }
@@ -2480,7 +2522,7 @@ internal class RelayService : Service() {
 
         private const val ACTION_SMS_SENT = "app.ezcall.android.SMS_SENT"
         internal const val ACTION_SUBSCRIPTION_PHONE_STATE = "android.intent.action.SUBSCRIPTION_PHONE_STATE"
-        private const val HANDSET_AUDIO_MESSAGE = "Call audio is on the sending phone."
+        private const val HANDSET_AUDIO_MESSAGE = "Call audio is unavailable on the receiver."
         private const val SIM_UNAVAILABLE = "Choose an available SIM on the sending phone."
         private const val INITIAL_RETRY_MS = 1_000L
         private const val DIAL_TIMEOUT_MS = 15_000L
