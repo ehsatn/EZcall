@@ -1072,17 +1072,43 @@ internal class RelayService : Service() {
     private var snapshotSharing = false to false
     private var snapshotCallHistory = false
     private var dataChangePending = false
-    private val watchingLinks = mutableSetOf<ReceiverLink>()
+    private class DataWatch(val started: Long, val alerted: MutableSet<String> = mutableSetOf())
+    private val watchingLinks = mutableMapOf<ReceiverLink, DataWatch>()
     private val notifyDataChanged = Runnable {
         dataChangePending = false
         if (!stopped && (readableData() != (false to false) || readableCallHistory())) {
             val packet = JSONObject().put("type", "sync_changed")
-            val queued = watchingLinks.count { transport?.sendTo(it.id, packet) == true }
+            val queued = watchingLinks.keys.count { transport?.sendTo(it.id, packet) == true }
             Log.d("EzcallSms", "sender sync_changed queued=$queued watchers=${watchingLinks.size}")
+        }
+    }
+    private val relayRecentSms = Runnable {
+        val channel = transport ?: return@Runnable
+        if (stopped || watchingLinks.isEmpty() || !readableData().first) return@Runnable
+        val since = System.currentTimeMillis() - TimeUnit.MINUTES.toMillis(3)
+        worker.execute {
+            val messages = runCatching { SenderSmsInbox(this).recentUnread(since) }.getOrNull() ?: return@execute
+            handler.post {
+                if (channel !== transport || stopped || !readableData().first) return@post
+                val ids = messages.mapTo(mutableSetOf()) { it.getString("id") }
+                for ((link, watch) in watchingLinks) {
+                    if (!channel.isCurrent(link)) continue
+                    watch.alerted.retainAll(ids)
+                    for (sms in messages.asReversed()) {
+                        val id = sms.getString("id")
+                        if (sms.getLong("date") >= watch.started && id !in watch.alerted &&
+                            channel.sendTo(link.id, sms.put("type", "sms"))) watch.alerted.add(id)
+                    }
+                }
+            }
         }
     }
     private val dataObserver = object : ContentObserver(handler) {
         override fun onChange(selfChange: Boolean, uri: Uri?) {
+            if (watchingData && (uri == null || uri.authority == "sms")) {
+                handler.removeCallbacks(relayRecentSms)
+                handler.postDelayed(relayRecentSms, 250)
+            }
             if (watchingData && !dataChangePending) {
                 if (uri?.authority == "sms") Log.d("EzcallSms", "sender provider_changed")
                 dataChangePending = handler.postDelayed(notifyDataChanged, 1_000)
@@ -1100,7 +1126,7 @@ internal class RelayService : Service() {
     private var watchingData = false
 
     private fun watchData(link: ReceiverLink) {
-        watchingLinks.add(link)
+        watchingLinks.getOrPut(link) { DataWatch(System.currentTimeMillis()) }
         watchData()
     }
 
@@ -1132,6 +1158,7 @@ internal class RelayService : Service() {
         if (watchingData) contentResolver.unregisterContentObserver(dataObserver)
         watchingData = false
         handler.removeCallbacks(notifyDataChanged)
+        handler.removeCallbacks(relayRecentSms)
         handler.removeCallbacks(recheckSms)
         dataChangePending = false
     }
@@ -1961,7 +1988,14 @@ internal class RelayService : Service() {
         val address = first.originatingAddress.orEmpty()
         val message = PhoneData.message(address,
             parts.joinToString("") { it.messageBody.orEmpty() }, date, "in", first.timestampMillis).put("read", false)
-        val queued = transport?.send(message.put("type", "sms")) == true
+        val channel = transport ?: return
+        val id = message.getString("id")
+        message.put("type", "sms")
+        val queued = channel.links().count { link ->
+            channel.sendTo(link.id, message).also { sent ->
+                if (sent) watchingLinks[link]?.alerted?.add(id)
+            }
+        } > 0
         Log.i("EzcallSms", "sender broadcast parts=${parts.size} named=${address.any(Char::isLetter)} queued=$queued")
     }
 

@@ -252,6 +252,29 @@ struct WireCheck {
         smsData.mergeSMS([provider], cursor: nil, more: false)
         try check(smsData.messages.filter { $0.direction == "out" } == [provider], "A provider row replaces only its local send")
 
+        let fallback = RelaySMS(id: "sent:receipt", address: "123-4567", body: sent.body, date: 2_000, direction: "out")
+        var fallbackInbox = RelayData(messages: [fallback], smsLocal: SMSLocal(overrides: [fallback.id: false]))
+        fallbackInbox.mergeSMS([provider], cursor: "2500:2", more: true)
+        try check(fallbackInbox.messages.map(\.id) == [provider.id] && fallbackInbox.unread(fallbackInbox.messages[0]),
+                  "A provider row replaces a receipt without an ID and keeps its unread state")
+        let secondFallback = RelaySMS(id: "sent:second", address: sent.address, body: sent.body, date: 2_510, direction: "out")
+        fallbackInbox.receiveSMS(secondFallback)
+        fallbackInbox.mergeSMS([provider], cursor: "2500:2", more: false)
+        try check(fallbackInbox.messages.count == 2, "A repeated page cannot consume a second identical send")
+        let secondProvider = RelaySMS(id: "provider2", address: sent.address, body: sent.body, date: 2_520, direction: "out", row: 3)
+        fallbackInbox.receiveSMS(secondProvider)
+        try check(fallbackInbox.reconcileSentSMS() && Set(fallbackInbox.messages.map(\.id)) == [provider.id, secondProvider.id],
+                  "A synced row can arrive before its send receipt")
+
+        var liveDelivery = RelayData()
+        liveDelivery.mergeSMS([incoming], cursor: "1000:1", more: true)
+        try check(!liveDelivery.receiveSMS(incoming) && liveDelivery.recordSMSAlert(incoming.id) != nil,
+                  "A live notification can be issued for a message that was already imported")
+        liveDelivery.mergeSMS([incoming], cursor: "1000:1", more: false)
+        liveDelivery = try JSONDecoder().decode(RelayData.self, from: JSONEncoder().encode(liveDelivery))
+        try check(liveDelivery.recordSMSAlert(incoming.id) == nil,
+                  "A page replay and cold restore preserve the single notification")
+
         let liveCall = RelayCall(id: "live", address: "1234567", date: 10_000, state: .ended, simulated: nil,
                                  test_audio_confirmation: nil, direction: "out")
         let imported = RelayCall(id: "history:42", address: "1234567", date: 9_000, state: .ended, simulated: nil,

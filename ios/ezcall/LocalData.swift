@@ -10,6 +10,8 @@ struct RelaySMS: Codable, Identifiable, Hashable {
     let direction: String
     var row: Int64? = nil
     var read: Bool? = nil
+    var confirmedSend: Bool? = nil
+    var alerted: Bool? = nil
 
     var timestamp: Date { Date(timeIntervalSince1970: date / 1_000) }
 
@@ -216,15 +218,59 @@ struct RelayData: Codable {
         return true
     }
 
+    mutating func recordSMSAlert(_ id: String) -> RelaySMS? {
+        guard let index = messages.firstIndex(where: { $0.id == id }),
+              messages[index].direction == "in", messages[index].alerted != true,
+              messages[index].read != true, keptMessageIDs?.contains(id) != true,
+              smsLocal?.deleted.contains(id) != true, unread(messages[index]) else { return nil }
+        messages[index].alerted = true
+        return messages[index]
+    }
+
+    @discardableResult
+    mutating func reconcileSentSMS() -> Bool {
+        let copies = messages.reversed().filter {
+            $0.direction == "out" && $0.id.hasPrefix("sent:") && keptMessageIDs?.contains($0.id) != true
+        }
+        guard !copies.isEmpty else { return false }
+        var replaced = Set<String>()
+        for copy in copies {
+            let address = smsDestination(copy.address) ?? copy.address
+            // shortcut: match receipts without a provider ID by time and content until Android supplies an exact ID.
+            guard let index = messages.indices.filter({ index in
+                let provider = messages[index]
+                return provider.direction == "out" && (provider.row != nil || provider.read != nil) &&
+                    provider.confirmedSend != true &&
+                    keptMessageIDs?.contains(provider.id) != true &&
+                    (-2_000...30_000).contains(provider.date - copy.date) && provider.body == copy.body &&
+                    (smsDestination(provider.address) ?? provider.address) == address
+            }).min(by: { abs(messages[$0].date - copy.date) < abs(messages[$1].date - copy.date) }) else { continue }
+            messages[index].confirmedSend = true
+            if let read = smsLocal?.overrides.removeValue(forKey: copy.id) {
+                let id = messages[index].id
+                if smsLocal?.overrides[id] == nil { smsLocal?.overrides[id] = read }
+            }
+            replaced.insert(copy.id)
+        }
+        messages.removeAll { replaced.contains($0.id) }
+        return !replaced.isEmpty
+    }
+
     mutating func mergeSMS(_ incoming: [RelaySMS], cursor: String?, more: Bool) {
         if !incoming.isEmpty {
             var byID: [String: RelaySMS] = [:]
             for message in messages { byID[message.id] = message }
-            for message in incoming where smsLocal?.deleted.contains(message.id) != true &&
+            for var message in incoming where smsLocal?.deleted.contains(message.id) != true &&
                 keptMessageIDs?.contains(message.id) != true {
-                if message.row != nil || byID[message.id]?.row == nil { byID[message.id] = message }
+                let previous = byID[message.id]
+                if message.row != nil || previous?.row == nil {
+                    message.confirmedSend = previous?.confirmedSend
+                    message.alerted = previous?.alerted
+                    byID[message.id] = message
+                }
             }
             messages = byID.values.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date }
+            reconcileSentSMS()
         }
         if let cursor {
             smsCursor = cursor

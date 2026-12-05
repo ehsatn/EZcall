@@ -76,6 +76,13 @@ internal class SenderSmsInbox(private val context: Context) {
         return result
     }
 
+    fun recentUnread(since: Long): List<JSONObject> = buildList {
+        query("${Sms.TYPE} = ? AND ${Sms.READ} = 0 AND ${Sms.DATE} >= ?",
+            arrayOf(Sms.MESSAGE_TYPE_INBOX.toString(), since.toString()), ascending = false) { cursor ->
+            while (size < 100 && cursor.moveToNext()) add(cursor.syncMessage(includeRow = true))
+        }
+    }
+
     fun sentMessageID(row: Long, number: String, body: String): String? {
         var id: String? = null
         query("${Sms._ID} = ? AND ${Sms.TYPE} = ${Sms.MESSAGE_TYPE_SENT}", arrayOf(row.toString()), false) { cursor ->

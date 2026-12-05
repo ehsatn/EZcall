@@ -615,7 +615,8 @@ internal class Peripheral(
             return false
         }
         val bytes = encoded.sumOf { it.bytes.size }
-        if (connection.queuedBytes + bytes > MAX_QUEUE || encoded.any { it.bytes.size > Wire.MAX_FRAME - 25 }) {
+        val queueLimit = if (highPriority) MAX_QUEUE else MAX_QUEUE - Wire.MAX_FRAME
+        if (connection.queuedBytes + bytes > queueLimit || encoded.any { it.bytes.size > Wire.MAX_FRAME - 25 }) {
             encoded.forEach { it.trace?.let { (traceLog, label) -> traceLog.add("BLE TX $label rejected: frame or queue limit") } }
             return false
         }
