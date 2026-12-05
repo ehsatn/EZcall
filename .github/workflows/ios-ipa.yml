@@ -4,7 +4,7 @@ on:
   pull_request:
     paths: ['ios/**', 'tests/**', '.github/workflows/ios-ipa.yml']
   push:
-    branches: [main]
+    branches: [iphone-ble-wake-build]
     paths: ['ios/**', 'tests/**', '.github/workflows/ios-ipa.yml']
   workflow_dispatch:
     inputs:
@@ -92,7 +92,7 @@ jobs:
 
       - name: Package and check the unsigned IPA
         id: package
-        if: github.event_name == 'workflow_dispatch' || inputs.package_sideload == true
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.package_sideload == true
         run: |
           app="$RUNNER_TEMP/ezcallBuild/Build/Products/Release-iphoneos/ezcall.app"
           test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = EasyCall
