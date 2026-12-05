@@ -1,0 +1,11 @@
+name: Build iPhone Bluetooth wake test
+on:
+  push:
+    branches: [iphone-ble-wake-build]
+permissions:
+  contents: read
+jobs:
+  ios:
+    uses: ./.github/workflows/ios-ipa.yml
+    with:
+      package_sideload: true
