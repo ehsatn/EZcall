@@ -189,11 +189,12 @@ jobs:
       - name: Test pairing on an iPhone simulator
         run: |
           udid=$(xcrun simctl list devices available --json | python3 -c '
-          import json, sys
+          import json, re, sys
           runtimes = json.load(sys.stdin)["devices"]
-          versions = sorted((key for key in runtimes if ".iOS-" in key),
-                            key=lambda key: tuple(map(int, key.split(".iOS-")[1].split("-"))), reverse=True)
-          print(next(device["udid"] for key in versions for device in runtimes[key]
+          versions = {key: tuple(map(int, match[1].split("-"))) for key in runtimes
+                      if (match := re.search(r"\.iOS-(\d+(?:-\d+)*)", key))}
+          print(next(device["udid"] for key in sorted(versions, key=versions.get, reverse=True)
+                     for device in runtimes[key]
                      if device["name"].startswith("iPhone") and device["isAvailable"]))
           ')
           test -n "$udid"
