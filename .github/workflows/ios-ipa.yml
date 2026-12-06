@@ -28,7 +28,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26-intel
+    runs-on: xcode-27
     timeout-minutes: 10
     outputs:
       artifact-name: ${{ steps.package.outputs.artifact-name }}
@@ -94,6 +94,19 @@ jobs:
           xcodebuild -project ios/ezcall.xcodeproj -scheme ezcall -configuration Release \
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/ezcallBuild" \
             CODE_SIGNING_ALLOWED=NO build
+
+      - name: Verify the iOS SDK and localized Siri examples
+        run: |
+          app="$RUNNER_TEMP/ezcallBuild/Build/Products/Release-iphoneos/ezcall.app"
+          sdk="$(plutil -extract DTSDKName raw "$app/Info.plist")"
+          sdk_version="${sdk#iphoneos}"
+          test "${sdk_version%%.*}" -ge 27
+          for language in en fa ar es fr tr it; do
+            vocabulary="$app/$language.lproj/AppIntentVocabulary.plist"
+            test "$(plutil -extract IntentPhrases.0.IntentName raw "$vocabulary")" = INStartCallIntent
+            example="$(plutil -extract IntentPhrases.0.IntentExamples.0 raw "$vocabulary")"
+            test -n "$example"
+          done
 
       - name: Package and check the unsigned IPA
         id: package
@@ -167,7 +180,7 @@ jobs:
 
   simulator:
     name: iPhone UI tests
-    runs-on: macos-26-intel
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
