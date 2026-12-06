@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 internal fun supportsPstnCallAudio(sdk: Int = Build.VERSION.SDK_INT) = sdk >= Build.VERSION_CODES.TIRAMISU
+internal fun supportsHandsetAudioIsolation(sdk: Int = Build.VERSION.SDK_INT) = sdk > Build.VERSION_CODES.TIRAMISU
 
 /**
  * Relay side of live call audio. The privileged component captures the far end of the SIM call and injects the

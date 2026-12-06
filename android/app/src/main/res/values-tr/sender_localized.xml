@@ -177,8 +177,7 @@
     <string name="s_test_mic_missing">Yankı testi sırasında mikrofon paketi alınmadı. Alıcı telefonda sessize alma durumunu ve mikrofon iznini kontrol edin.</string>
     <string name="s_test_echo_queued">Yankı paketleri alıcı telefon için sıraya alındı.</string>
     <string name="s_test_echo_missing">Yankı paketleri sıraya alınmadı.</string>
-    <string name="s_audio_report">Ses raporu gönder</string>
-    <string name="s_audio_report_detail">Sesinizin karşı tarafa ulaşmadığı aramaları düzeltmeye yardımcı olmak için bu telefonun arama sesi ayrıntılarını paylaşın. Numara, kişi veya mesaj içermez.</string>
+    <string name="s_connection_report">Bağlantı raporu gönder</string>
     <string name="s_uplink_reached_info">Gerçek bir aramada doğrulandı: alıcı telefonun sesi SIM aramasına ulaştı.</string>
     <string name="s_xiaomi_background_help">Xiaomi, Redmi ve POCO telefonlar uygulamaları arka planda kendileri de durdurur. Ekran kapalıyken aramaların alıcı telefona ulaşması için ezcall’da Otomatik başlatmayı açın ve pil tasarrufunu Kısıtlama yok olarak ayarlayın.</string>
     <string name="s_xiaomi_autostart">Otomatik başlatmayı aç</string>
@@ -201,4 +200,6 @@
     <string name="s_remote_sms_delete_setup">Önce bu telefonda kablosuz hata ayıklamayı ayarlayın.</string>
     <string name="s_remote_sms_delete_confirm">Bu telefonun kablosuz hata ayıklamasıyla EZcall’a SMS kutusunu değiştirme izni verin. Geçerli mesajlaşma uygulaması seçili kalır.</string>
     <string name="s_remote_sms_delete_unavailable">Android SMS silme izni vermedi.</string>
+    <string name="s_connection_report_notice">Bu rapor, telefonunuz ve bağlantınız hakkında teknik bilgiler içerir. Telefon numaraları, kişiler, mesaj içerikleri veya arama sesi gibi özel bilgiler içermez. EZcall bu raporu yalnızca uygulamayı iyileştirmek için kullanır.</string>
+    <string name="s_connection_report_acknowledge">Anladım</string>
 </resources>

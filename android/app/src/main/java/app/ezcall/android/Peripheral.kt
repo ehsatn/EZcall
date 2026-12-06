@@ -66,6 +66,7 @@ internal class Peripheral(
     private val onAudioDelivery: (String) -> Unit,
     private val testLog: () -> AudioTestLog?
 ) {
+    private val appContext = context.applicationContext
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val mtuStore = context.getSharedPreferences("ble_link", Context.MODE_PRIVATE)
     private val linkMtu = mutableMapOf<BluetoothDevice, Int>()
@@ -187,6 +188,7 @@ internal class Peripheral(
         var audioSequence = -1L
         var retryingSend = false
         var busyRetries = 0
+        var endReason: String? = null
     }
 
     private val callback = object : BluetoothGattServerCallback() {
@@ -230,6 +232,7 @@ internal class Peripheral(
                     val connection = peers[device] ?: return@post
                     trace("Gatt closed by stack, status=$status")
                     testLog()?.add("BLE disconnected: status=$status")
+                    connection.endReason = "Gatt closed by stack, status=$status"
                     remove(connection)
                 }
             }
@@ -459,7 +462,10 @@ internal class Peripheral(
         carriedLinks.remove(device)
         linkMtu.remove(device)
         disconnecting.remove(device)
-        peers[device]?.let(::remove)
+        peers[device]?.let {
+            it.endReason = "Bluetooth link lost"
+            remove(it)
+        }
     }
 
     fun links(): List<ReceiverLink> = peers.values.mapNotNull { it.link?.takeIf { _ -> it.ready && !it.closing } }
@@ -683,6 +689,8 @@ internal class Peripheral(
             if (audioReceiver == credential.id) audioPeer = connection
             rememberMtu(connection)
             trace("Secure link authenticated")
+            journal(ConnectionJournal.Code.BLE_AUTHENTICATED,
+                "mtu=${connection.mtu}, links=${peers.values.count { it.ready }}, audio=${connection.audioAvailable}")
             if (manager.adapter?.isLe2MPhySupported == true) {
                 // A faster PHY reduces airtime for the same audio packet when both phones support it.
                 runCatching {
@@ -705,6 +713,7 @@ internal class Peripheral(
         peers[device] = connection
         trace("$how, link MTU=${connection.mtu}")
         testLog()?.add("BLE GATT connected")
+        journal(ConnectionJournal.Code.BLE_CONNECTED, "mtu=${connection.mtu}")
         connection.setupDeadline = Runnable {
             if (peers[device] === connection && !connection.ready) handshakeTimedOut(connection)
         }
@@ -721,6 +730,8 @@ internal class Peripheral(
     private fun savedMtu(device: BluetoothDevice) = mtuStore.getInt(device.address, 0).takeIf { it in 23..517 }
 
     private fun handshakeTimedOut(connection: Peer) {
+        journal(ConnectionJournal.Code.BLE_HANDSHAKE_TIMEOUT,
+            "subscribed=${connection.subscribed}, hello=${connection.session != null}")
         disconnect(connection, "Handshake timed out, subscribed=${connection.subscribed}, hello=${connection.session != null}")
     }
 
@@ -739,6 +750,8 @@ internal class Peripheral(
                 handler.post {
                     if (advertisement !== this) return@post
                     advertisement = null
+                    journal(if (errorCode == ADVERTISE_FAILED_FEATURE_UNSUPPORTED) ConnectionJournal.Code.BLE_UNSUPPORTED
+                        else ConnectionJournal.Code.BLE_ADVERTISE_FAILED, "error=$errorCode")
                     if (errorCode == ADVERTISE_FAILED_FEATURE_UNSUPPORTED) {
                         handler.removeCallbacks(discoveryDeadline)
                         if (peers.isEmpty()) onUnsupported()
@@ -775,6 +788,7 @@ internal class Peripheral(
     private fun disconnect(connection: Peer, reason: String) {
         if (peers[connection.device] !== connection) return
         trace(reason)
+        connection.endReason = reason
         (connection.outputTrace?.log ?: testLog())?.add("BLE reconnect: $reason")
         disconnecting[connection.device] = connection
         // Some stacks never report a disconnect after cancelling a GATT link.
@@ -787,6 +801,7 @@ internal class Peripheral(
 
     private fun remove(connection: Peer) {
         peers.remove(connection.device)
+        if (connection.ready) journal(ConnectionJournal.Code.BLE_DROPPED, connection.endReason ?: "unspecified")
         handler.removeCallbacks(connection.setupDeadline)
         connection.credential?.key?.fill(0)
         if (audioPeer === connection) {
@@ -957,6 +972,8 @@ internal class Peripheral(
         return if (active.notifyCharacteristicChanged(device, characteristic, confirm)) BluetoothStatusCodes.SUCCESS
         else BluetoothStatusCodes.ERROR_UNKNOWN
     }
+
+    private fun journal(code: ConnectionJournal.Code, detail: String) = ConnectionJournal.record(appContext, code, detail)
 
     // Connection-level events only, so release builds log them too for audio reports and device diagnostics.
     private fun trace(message: String) {

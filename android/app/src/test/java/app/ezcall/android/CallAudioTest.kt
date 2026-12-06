@@ -52,6 +52,16 @@ class CallAudioTest {
         assertTrue(supportsPstnCallAudio(33))
     }
 
+    @Test fun onlyAndroid14AndLaterAllowHandsetAudioIsolation() {
+        assertFalse(supportsHandsetAudioIsolation(32))
+        assertFalse(supportsHandsetAudioIsolation(33))
+        assertTrue(supportsHandsetAudioIsolation(34))
+        val android13 = CallAudioRoute.initial("call", normalOnly = !supportsHandsetAudioIsolation(33),
+            trial = null, "other", "other", rememberedNormal = false)
+        assertTrue(android13.normal)
+        assertNull(android13.alternate())
+    }
+
     @Test fun galaxyA05AutomaticKeepsNormalOnTheReportedFirmwareButAllowsTheRedirectTrial() {
         val automatic = CallAudioRoute.initial("call", false, null, "SM-A055F", "A055FXXUJDZJ1")
         assertTrue(automatic.normal)
@@ -70,6 +80,18 @@ class CallAudioTest {
         assertEquals(automatic.callId, alternate.callId)
         assertFalse(alternate.normal)
         assertNull(alternate.alternate())
+    }
+
+    @Test fun galaxyA57KeepsHandsetMicStateOnlyDuringTheNormalTrialOnTheReportedFirmware() {
+        val model = "SM-A576B"
+        val build = "A576BXXU1AZC2_OJM1AZC2"
+        assertTrue(CallAudioRoute.keepsHandsetMicState(model, build, redirect = false, guidedTrial = true))
+        assertFalse(CallAudioRoute.keepsHandsetMicState(model, build, redirect = false, guidedTrial = false))
+        assertFalse(CallAudioRoute.keepsHandsetMicState(model, build, redirect = true, guidedTrial = true))
+        assertFalse(CallAudioRoute.keepsHandsetMicState(model, "other", redirect = false, guidedTrial = true))
+        assertFalse(CallAudioRoute.keepsHandsetMicState("other", build, redirect = false, guidedTrial = true))
+        assertTrue(CallAudioRoute.keepsHandsetMicState("SM-A055F", "A055FXXUJDZJ1",
+            redirect = false, guidedTrial = false))
     }
 
     @Test fun automaticReusesRedirectAndCanFallBackToNormalOnlyOnce() {

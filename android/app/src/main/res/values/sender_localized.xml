@@ -182,8 +182,7 @@
     <string name="s_test_mic_missing">No microphone packets received during the echo test. Check mute and microphone permission on the receiving phone.</string>
     <string name="s_test_echo_queued">Echo packets queued</string>
     <string name="s_test_echo_missing">Echo packets have not been queued.</string>
-    <string name="s_audio_report">Send audio report</string>
-    <string name="s_audio_report_detail">Share this phone’s call audio details to help fix calls where your voice doesn’t reach the other person. No numbers, contacts or messages are included.</string>
+    <string name="s_connection_report">Send connection report</string>
     <string name="s_uplink_reached_info">Checked in a real call: the receiving phone’s voice reached the SIM call.</string>
     <string name="s_xiaomi_background_help">Xiaomi, Redmi and POCO phones also stop apps in the background on their own. Turn on Autostart for ezcall, and set its battery saver to No restrictions, so calls still reach the receiving phone with the screen off.</string>
     <string name="s_xiaomi_autostart">Open Autostart</string>
@@ -207,4 +206,6 @@
     <string name="s_remote_sms_delete_setup">Complete Wireless debugging setup on this phone first.</string>
     <string name="s_remote_sms_delete_confirm">Grant EZcall access to change the SMS inbox through this phone’s Wireless debugging setup. The current messaging app stays selected.</string>
     <string name="s_remote_sms_delete_unavailable">Android did not grant access to delete SMS.</string>
+    <string name="s_connection_report_notice">This report contains technical details about your phone and connection. It doesn’t include private information such as phone numbers, contacts, message contents or call audio. EZcall uses it only to improve the app.</string>
+    <string name="s_connection_report_acknowledge">Got it</string>
 </resources>

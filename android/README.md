@@ -51,6 +51,20 @@ Once the receiving phone is connected, open **Audio**, tap **Start test**, and c
 
 The sender’s **Test report** shows the outgoing test tone and the microphone audio it receives. Android Receiver shows its microphone and incoming audio. Speak after the tones. The apps report the test result automatically after Android plays the tone and returned microphone signal. For device diagnostics, capture logs on both phones with the `EzcallTestCall` Logcat tag and match the test IDs. Each phone uses its own elapsed-time clock. `ECHO_PLAYED` means the Receiver’s Android playback position advanced past non-silent returned microphone audio. Physical audibility depends on the output device and volume.
 
+### Device profile and connection journal
+
+Sender keeps a journal of connection and call audio events on the phone: relay starts and unclean restarts, Bluetooth links authenticated, dropped or timed out, Bluetooth server restarts, and call audio offers, active routes, failures, route switches and uplink checks. Each event has a fixed code and a short developer-written detail. The journal holds no Bluetooth addresses, phone numbers, contacts or message text, keeps the latest 400 events and never leaves the phone unless the user shares a report.
+
+**Connection → Send connection report** shares the relay and sharing state, a journal summary, with links dropped per connected hour and the main drop and audio failure reasons, the recent events, and a device profile. The profile records the Android build, Bluetooth LE capabilities, SIM state, call audio setup, firmware audio support, battery and background restrictions, dangerous permissions, Android's recent exit reasons for the app, and a verdict for the relay, call audio and background risks. The call audio details and the component’s recent log follow.
+
+On a test device or a cloud test lab with ADB, print the same report as JSON without a call or a paired receiver:
+
+```powershell
+adb shell am broadcast -a app.ezcall.android.PROBE -n app.ezcall.android/.ProbeReceiver
+```
+
+The output is in `data=` and in Logcat under `EzcallProbe`. The receiver requires the `DUMP` permission, which only ADB's shell user and the system hold. Firmware audio support appears once the call audio component is running, for example after USB setup.
+
 ### Compare Bluetooth audio packet sizes
 
 Run both simulated audio tests under **Audio → Start test** with the same paired devices and position. The 20 ms choice sends one Opus frame per notification. The 40 ms choice sends two frames per notification when the receiver and negotiated payload support them. Both use the same test cue and encoder limit. The microphone always sends 20 ms packets.
@@ -99,11 +113,11 @@ For direct call audio, connect both phones to the same Wi-Fi network or join the
 
 During the first seconds the receiver talks in a relayed call, the call audio component compares that voice with the phone’s own call uplink capture. A match confirms that the voice reached the SIM call, and **Settings → Call audio** says so. No match proves nothing: some phones take that capture before the receiver’s voice is mixed in, as a Xiaomi 12 Lite (Snapdragon 778G) did while the other person heard the receiver. Every 5 seconds the component also logs how much of the receiver’s audio arrived and how loud it was.
 
-**Settings → Call audio → Call audio mode** chooses how the SIM call is handled while the receiver has it. **Automatic** reuses the last stable mode on the current Android build and starts in Normal when it has no saved mode. If Android reports a route failure, Automatic can try the other mode once. Quiet speech and temporary gaps in audio frames do not trigger a mode change. **Normal call mode** keeps Telecom’s in-call mode and leaves this phone’s microphone on. The app mutes or lowers this phone’s call volume while the relay is active. The choice applies from the next call.
+On Android 13, EasyCall uses Telecom’s normal call mode and leaves the Sender’s call volume and microphone state alone during the relay. On Android 14 and later, **Settings → Call audio → Call audio mode** chooses how the SIM call is handled while the receiver has it. **Automatic** reuses the last stable mode on the current Android build and starts in Normal when it has no saved mode. If Android reports a route failure, Automatic can try the other mode once. Quiet speech and temporary gaps in audio frames do not trigger a mode change. **Normal call mode** keeps Telecom’s in-call mode. The app mutes or lowers this phone’s call volume while the relay is active. The choice applies from the next call.
 
 Open **Audio → Start test → Test a real call** to try Redirect and Normal call mode with a third phone. Call the Sender’s SIM from the third phone and answer on the paired Receiver, or dial the third phone from ezcall on the Receiver. Keep the Sender out of earshot and take turns speaking on the Receiver and the third phone. Hang up and return to the test to report which sides heard clearly. The report records which mode carried audio in both directions on this Android build. After updating the Sender, run USB audio setup again if USB was used to start the previous audio component.
 
-**Settings → Call audio → Send audio report** shares the device model, chipset, Android build, setup method, the last check result and the component’s recent log as text. It contains no numbers, contacts or messages.
+For call audio problems, use **Connection → Send connection report**. Its call audio section has the setup method, the route the next call will try first, the last check result and the component’s recent log. It contains no numbers, contacts or messages.
 
 Enable **Floating call button** in the sender’s **Settings → Call audio** and allow ezcall to display over other apps. Tap **Use audio on this phone** while the call is ringing or using the receiver. The receiver closes its call screen and the SIM call continues on Android. The same action is available in the sender’s relay notification.
 

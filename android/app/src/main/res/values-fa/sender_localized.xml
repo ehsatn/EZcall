@@ -182,8 +182,7 @@
     <string name="s_test_mic_missing">در مرحلهٔ بازگشت صدا، بسته‌ای از میکروفون نرسید. وضعیت قطع صدا و مجوز میکروفون گوشی گیرنده را بررسی کنید.</string>
     <string name="s_test_echo_queued">بسته‌های بازگشت صدا برای گوشی گیرنده در صف ارسال قرار گرفتند.</string>
     <string name="s_test_echo_missing">بسته‌های بازگشت صدا در صف ارسال قرار نگرفته‌اند.</string>
-    <string name="s_audio_report">ارسال گزارش صدا</string>
-    <string name="s_audio_report_detail">جزئیات صدای تماس این گوشی را بفرستید تا تماس‌هایی که صدای شما به طرف مقابل نمی‌رسد بررسی شوند. شماره، مخاطب یا پیامی در آن نیست.</string>
+    <string name="s_connection_report">ارسال گزارش اتصال</string>
     <string name="s_uplink_reached_info">در یک تماس واقعی بررسی شد: صدای گوشی گیرنده به تماس سیم‌کارت رسید.</string>
     <string name="s_xiaomi_background_help">گوشی‌های شیائومی، ردمی و پوکو خودشان هم برنامه‌ها را در پس‌زمینه متوقف می‌کنند. «شروع خودکار» را برای ezcall روشن کنید و صرفه‌جویی باتری آن را روی «بدون محدودیت» بگذارید تا با خاموش بودن صفحه هم تماس‌ها به گوشی گیرنده برسند.</string>
     <string name="s_xiaomi_autostart">باز کردن شروع خودکار</string>
@@ -207,4 +206,6 @@
     <string name="s_remote_sms_delete_setup">ابتدا اشکال‌زدایی بی‌سیم را روی همین گوشی راه‌اندازی کنید.</string>
     <string name="s_remote_sms_delete_confirm">به EZcall از طریق اشکال‌زدایی بی‌سیم همین گوشی اجازهٔ تغییر صندوق پیامک بدهید. برنامهٔ پیام‌رسان پیش‌فرض عوض نمی‌شود.</string>
     <string name="s_remote_sms_delete_unavailable">اندروید اجازهٔ حذف پیامک را نداد.</string>
+    <string name="s_connection_report_notice">این گزارش شامل اطلاعات فنی گوشی و اتصال است. اطلاعات خصوصی مثل شمارهٔ تلفن، مخاطبان، متن پیام‌ها یا صدای تماس در آن نیست. ایزی‌کال از این گزارش فقط برای بهبود برنامه استفاده می‌کند.</string>
+    <string name="s_connection_report_acknowledge">باشه قبوله</string>
 </resources>

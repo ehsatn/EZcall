@@ -237,6 +237,8 @@ internal class RelayService : Service() {
         override fun onAudioStatus(status: CallAudio.Status) {
             handler.post {
                 if (stopped) return@post
+                if (status != RelayState.audio) ConnectionJournal.record(this@RelayService,
+                    ConnectionJournal.Code.AUDIO_COMPONENT, status.wire)
                 RelayState.setAudio(status)
                 sendCapabilities()
                 if (usingNativeCalls) refreshNativeCalls(force = true)
@@ -277,6 +279,9 @@ internal class RelayService : Service() {
                             lastAudioOffer = AudioOffer(callId, it.receiver, attempt.takeIf { audioRouteV2 })
                         }
                         reportAudioSetup("Call audio offer queued; waiting for the receiver")
+                        ConnectionJournal.record(this@RelayService, ConnectionJournal.Code.AUDIO_OFFERED,
+                            "route=${if (routePlan?.normal == false) "redirect" else "normal"}, " +
+                                "downlink=${if (pairedDownlink) 40 else 20}ms, uplink=$uplink, wifi=${lanAudio != null}")
                         awaitAudioRoute(AUDIO_RECEIVER_TIMEOUT_MS)
                     } else stopAudio(restart = true)
                 } finally {
@@ -306,6 +311,7 @@ internal class RelayService : Service() {
                     SystemClock.elapsedRealtime() + AUDIO_ROUTE_STABLE_MS else Long.MAX_VALUE
                 clearAudioDeadline()
                 reportAudioSetup("Call audio active in $route mode")
+                ConnectionJournal.record(this@RelayService, ConnectionJournal.Code.AUDIO_ACTIVE, "mode=$route")
             }
         }
 
@@ -315,6 +321,9 @@ internal class RelayService : Service() {
                 uplinkReception?.let { RelayState.lastUplinkReception = it }
                 val restart = restartAudioAfterStop
                 val failed = reason != null && !stoppingAudio
+                if (failed) ConnectionJournal.record(this@RelayService, ConnectionJournal.Code.AUDIO_FAILED,
+                    "$reason, routeFailed=$routeFailed")
+                else ConnectionJournal.record(this@RelayService, ConnectionJournal.Code.AUDIO_ENDED)
                 stoppingAudio = false
                 restartAudioAfterStop = false
                 releaseCallSetupWakeLock()
@@ -338,6 +347,8 @@ internal class RelayService : Service() {
                     if (alternate != null) {
                         routePlan = alternate
                         Log.i("EzcallRelay", "Trying the other SIM audio route after an Android route failure")
+                        ConnectionJournal.record(this@RelayService, ConnectionJournal.Code.AUDIO_ROUTE_SWITCH,
+                            "to=${if (alternate.normal) "normal" else "redirect"}")
                     }
                     sendAudioState(callId, retrying = true)
                     scheduleAudioRetry(callId, if (alternate != null) AUDIO_ALTERNATE_ROUTE_RETRY_MS else AUDIO_RETRY_MS)
@@ -387,6 +398,8 @@ internal class RelayService : Service() {
                 if (stopped || attempt != audioAttempt || !audioCommitted) return@post
                 val saved = UplinkHealth.save(this@RelayService, result, mode)
                 Log.i("EzcallRelay", "Uplink check: $saved")
+                ConnectionJournal.record(this@RelayService, ConnectionJournal.Code.UPLINK_CHECK,
+                    "result=$saved, mode=${if (mode == AudioBridge.MODE_REDIRECT) "redirect" else "normal"}")
                 RelayState.setAudio(RelayState.audio)
             }
         }
@@ -434,6 +447,7 @@ internal class RelayService : Service() {
             }
             reloadCredentials()
             started = true
+            ConnectionJournal.relayStarted(this)
             listen()
             SenderInCallService.listeners.add(nativeCallListener)
             refreshNativeCalls()
@@ -484,6 +498,7 @@ internal class RelayService : Service() {
             return
         }
         if (!adapter.isEnabled) {
+            if (transport != null) ConnectionJournal.record(this, ConnectionJournal.Code.BLUETOOTH_OFF)
             closeTransport()
             retryDelay = INITIAL_RETRY_MS
             startVisible()
@@ -528,6 +543,7 @@ internal class RelayService : Service() {
     }
 
     private fun recoverTransport(message: String) {
+        ConnectionJournal.record(this, ConnectionJournal.Code.BLE_SERVER_RESTART, message)
         closeTransport()
         if (stopped) return
         startVisible()
@@ -1780,7 +1796,7 @@ internal class RelayService : Service() {
         audioCommitted = false
         audioPublished = false
         val plan = routePlan?.takeIf { it.callId == id } ?:
-            CallAudioRoute.initial(id, CallAudio.Setup.normalCallMode(this), trial?.mode,
+            CallAudioRoute.initial(id, !supportsHandsetAudioIsolation() || CallAudio.Setup.normalCallMode(this), trial?.mode,
                 Build.MODEL, Build.VERSION.INCREMENTAL, UplinkHealth.lastAutomaticRouteIsNormal(this)).also {
                 routePlan = it
                 RelayState.lastAudioDelivery = null
@@ -2698,6 +2714,7 @@ internal class RelayService : Service() {
         phoneToolsWorker.shutdown()
         stopForeground(STOP_FOREGROUND_REMOVE)
         RelayState.set(RelayState(detail = failure))
+        if (started) ConnectionJournal.relayStopped(this, failure)
         super.onDestroy()
     }
 

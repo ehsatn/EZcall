@@ -116,7 +116,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private var audioBusy = false
-    private var audioReporting = false
+    private var connectionReporting = false
     private var cancelUsbSetup: (() -> Unit)? = null
     private val shizukuPermission = Shizuku.OnRequestPermissionResultListener { code, result ->
         if (code == SHIZUKU_AUDIO && !isDestroyed) {
@@ -359,17 +359,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderWelcome() {
+        val audioSupported = supportsPstnCallAudio()
         content.setPaddingRelative(dp(24), dp(28), dp(24), 0)
         content.addView(brandLockup(welcome = true), space())
         content.addView(sectionTitle(getString(R.string.s_ui_welcome_title), R.style.TextAppearance_ezcall_SenderWelcome)
             .apply { setTextColor(Color.WHITE) }, space(top = 24))
         content.addView(text(getString(R.string.s_ui_welcome_detail), R.style.TextAppearance_ezcall_BodyLarge,
             getColor(R.color.sender_welcome_description)).apply { translationZ = 1f }, space(top = 12))
+        if (!audioSupported) {
+            content.addView(relayStatusCard(R.drawable.ic_headset, getString(R.string.s_call_audio),
+                getString(R.string.s_audio_requires_android_13)), space(top = 16))
+        }
         content.addView(artwork(R.drawable.sender_welcome_art).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
         }, space().apply {
             height = dp(420)
-            topMargin = -dp(50)
+            if (audioSupported) topMargin = -dp(50)
             marginStart = -dp(24)
             marginEnd = -dp(24)
         })
@@ -608,6 +613,7 @@ class MainActivity : AppCompatActivity() {
 
         if (!inGuide && !paired && !state.running && !relayStarting && state.detail == null && connectionIssue == null) {
             renderUnpairedConnection(panel)
+            addConnectionReport(panel)
             return
         }
 
@@ -678,6 +684,7 @@ class MainActivity : AppCompatActivity() {
             if (paired || state.running) renderReceivers(panel, state)
             val guideLabel = if (step != null) R.string.s_ui_resume_guide else R.string.s_guide
             panel.addView(textButton(getString(guideLabel), ::openGuide), space(top = 16))
+            addConnectionReport(panel)
         }
     }
 
@@ -1651,7 +1658,6 @@ class MainActivity : AppCompatActivity() {
         val error: Int?,
         val rootGranted: Boolean,
         val hasTestReport: Boolean,
-        val reporting: Boolean,
         val normalCallMode: Boolean
     ) {
         val shizuku get() = method == CallAudio.Setup.Method.SHIZUKU
@@ -1670,7 +1676,7 @@ class MainActivity : AppCompatActivity() {
             paired || (configured && LocalAdb.hasKey()),
             CallAudio.Setup.method(this),
             setupAudioError, rootGranted,
-            RelayState.testCall != null, audioReporting, CallAudio.Setup.normalCallMode(this))
+            RelayState.testCall != null, CallAudio.Setup.normalCallMode(this))
         if (shownAudio == display) return
         shownAudio = display
         val networkSetup = detail == Detail.NETWORK_SETUP
@@ -1712,9 +1718,8 @@ class MainActivity : AppCompatActivity() {
                 panel.addView(textButton(getString(R.string.s_ui_ready_methods), ::openAudioSetup)
                     .apply { isEnabled = !display.busy }, space(top = 8))
             }
-            if (supportsPstn) addAudioMode(panel, display)
+            if (supportsHandsetAudioIsolation()) addAudioMode(panel, display)
             if (display.hasTestReport) panel.addView(textButton(getString(R.string.s_test_report), ::openReport), space(top = 8))
-            addAudioReport(panel, display)
             return
         }
         run {
@@ -1811,7 +1816,7 @@ class MainActivity : AppCompatActivity() {
         val panel = guideTestPanel ?: return
         val test = RelayState.realAudioTest
         val trial = test.trial
-        val redirect = UplinkHealth.heard(this, RealCallAudioTest.Mode.REDIRECT)
+        val redirect = realAudioTestResult(RealCallAudioTest.Mode.REDIRECT)
         val normal = UplinkHealth.heard(this, RealCallAudioTest.Mode.NORMAL)
         val recommended = RealCallAudioTest.recommendation(redirect, normal)
         val relay = RelayState.current
@@ -1930,9 +1935,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun realAudioModeResult(mode: RealCallAudioTest.Mode): String {
-        val result = UplinkHealth.heard(this, mode)
+        val result = realAudioTestResult(mode)
         return getString(result?.let(::audioTrialResult) ?: R.string.s_real_audio_untested)
     }
+
+    private fun realAudioTestResult(mode: RealCallAudioTest.Mode) =
+        if (mode == RealCallAudioTest.Mode.REDIRECT && !supportsHandsetAudioIsolation())
+            RealCallAudioTest.Result.UNAVAILABLE else UplinkHealth.heard(this, mode)
 
     private fun callSharingReady() = Feature.CALLS.active(this) && Feature.CONTROL.active(this)
 
@@ -1954,7 +1963,8 @@ class MainActivity : AppCompatActivity() {
                         setPaddingRelative(dp(12), 0, dp(12), dp(12))
                     }, space())
                     RealCallAudioTest.Mode.entries.forEach { mode ->
-                        addView(settingsRow(R.drawable.ic_call, audioTrialMode(mode), realAudioModeResult(mode)) {
+                        val available = mode == RealCallAudioTest.Mode.NORMAL || supportsHandsetAudioIsolation()
+                        addView(settingsRow(R.drawable.ic_call, audioTrialMode(mode), realAudioModeResult(mode), enabled = available) {
                             picker.dismiss()
                             armRealAudioTest(mode)
                         }.view, space())
@@ -2019,42 +2029,68 @@ class MainActivity : AppCompatActivity() {
         RealCallAudioTest.Result.UNAVAILABLE -> R.string.s_real_audio_unavailable
     }
 
-    private fun addAudioReport(panel: LinearLayout, display: AudioDisplay) {
-        panel.addView(settingsGroup(settingsRow(R.drawable.ic_sender_audio_report, getString(R.string.s_audio_report),
+    private fun addConnectionReport(panel: LinearLayout) {
+        panel.addView(settingsGroup(settingsRow(R.drawable.ic_sender_audio_report, getString(R.string.s_connection_report),
             getString(R.string.s_redesign_report_privacy),
-            enabled = !display.busy && !display.reporting, action = ::sendAudioReport)), space(top = 12))
+            enabled = !connectionReporting, action = ::sendConnectionReport)), space(top = 16))
     }
 
-    private fun sendAudioReport() {
-        if (audioReporting) return
-        audioReporting = true
-        renderAudio()
+    private fun sendConnectionReport() {
+        if (connectionReporting) return
+        val preferences = getPreferences(Context.MODE_PRIVATE)
+        if (preferences.getBoolean("connection_report_notice_accepted", false)) {
+            shareConnectionReport()
+            return
+        }
+        ModalSheetBuilder(this).setTitle(R.string.s_connection_report)
+            .setMessage(R.string.s_connection_report_notice)
+            .setNegativeButton(R.string.ez_cancel, null)
+            .setPositiveButton(R.string.s_connection_report_acknowledge) { _, _ ->
+                preferences.edit().putBoolean("connection_report_notice_accepted", true).apply()
+                shareConnectionReport()
+            }.show()
+    }
+
+    private fun shareConnectionReport() {
+        connectionReporting = true
+        renderLink(RelayState.current)
         val context = applicationContext
         Thread {
-            val report = audioReport(context)
+            val report = connectionReport(context)
             runOnUiThread {
-                audioReporting = false
+                connectionReporting = false
                 if (isDestroyed) return@runOnUiThread
-                renderAudio()
+                renderLink(RelayState.current)
                 val send = Intent(Intent.ACTION_SEND).setType("text/plain")
-                    .putExtra(Intent.EXTRA_SUBJECT, "ezcall audio report")
+                    .putExtra(Intent.EXTRA_SUBJECT, "ezcall Sender connection report")
                     .putExtra(Intent.EXTRA_TEXT, report)
-                runCatching { startActivity(Intent.createChooser(send, getString(R.string.s_audio_report))) }
+                runCatching { startActivity(Intent.createChooser(send, getString(R.string.s_connection_report))) }
             }
         }.start()
     }
 
-    /** Device and call audio details for support. Holds no phone numbers, contacts or messages. */
-    private fun audioReport(context: Context): String {
+    /** Connection, sharing, device and call audio details for support. Holds no addresses, numbers, names, contacts or messages. */
+    private fun connectionReport(context: Context): String {
         val version = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull()
         val uplink = UplinkHealth.load(context)
         val component = runCatching { CallAudio.Setup.diagnostics(context) }.getOrNull()
+        val relay = RelayState.current
+        val receivers = runCatching { PairedReceivers(context).records() }.getOrNull()
         return buildString {
-            appendLine("ezcall Sender $version audio report")
+            appendLine("ezcall Sender $version connection report")
             appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})")
+            appendLine("Relay: running=${relay.running} connected=${relay.connected} waitingForBluetooth=${relay.waitingForBluetooth} " +
+                "pairedReceivers=${receivers?.size} paused=${receivers?.count { it.paused }} " +
+                "nearbyPermission=${RelayService.hasBluetoothPermissions(context)}")
+            appendLine("Sharing: " + Feature.entries.joinToString(" ") { feature ->
+                "${feature.name.lowercase()}=${if (feature.active(context)) "on" else if (feature.optedIn(context)) "no-permission" else "off"}"
+            })
+            appendLine()
+            appendLine(runCatching { DeviceProfile.reportSection(context, component) }.getOrElse { "Device profile unavailable" })
+            appendLine("Call audio")
             appendLine("Setup: method=${CallAudio.Setup.method(context)} enabled=${CallAudio.Setup.enabled(context)} " +
                 "mode=${if (CallAudio.Setup.normalCallMode(context)) "normal" else "automatic"} " +
-                "nextCallMode=in-call " +
+                "nextCallMode=${if (nextCallRoute(context).normal) "in-call" else "redirect"} " +
                 "status=${RelayState.audio} relay=${RelayState.current.running} connected=${RelayState.current.connected}")
             appendLine("Last real-call check: " + (uplink?.let {
                 val date = android.text.format.DateUtils.formatDateTime(phoneClockContext(), it.at,
@@ -2072,6 +2108,11 @@ class MainActivity : AppCompatActivity() {
             append(component ?: "Call audio component isn't running. Start call audio, then send the report again.")
         }
     }
+
+    // Mirrors RelayService's first route choice for the next SIM call.
+    private fun nextCallRoute(context: Context) = CallAudioRoute.initial("report",
+        !supportsHandsetAudioIsolation() || CallAudio.Setup.normalCallMode(context), null,
+        Build.MODEL, Build.VERSION.INCREMENTAL, UplinkHealth.lastAutomaticRouteIsNormal(context))
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
