@@ -9,7 +9,7 @@
 
 ## Graphic design and Telegram
 
-- For new EZcall promotional and announcement graphics, use the [EZcall design style guide](../designs/EZcall-Telegram-Design-Style.md) by default. It records the approved VectorCraft layout, logo sizing, typography hierarchy, blue glass artwork, and brand arcs.
+- For EZcall graphics, use the [EZcall design style guide](../designs/EZcall-Telegram-Design-Style.md) by default. It records the approved VectorCraft layout, Persian text justification and kashida, logo sizing, typography hierarchy, blue glass artwork, and brand arcs.
 
 - Use Meem (میم) for Persian text and DM Sans for English text in design assets. Apply both fonts to their respective text in bilingual designs. Preserve the typography of approved platform lockups documented in the style guide. These font choices apply only to graphic design deliverables. Application and website UI typography follows its own project conventions.
 - For an EZcall Telegram publication, first design the post image in VectorCraft. Save the editable `.vectorcraft` source and exported image under `G:\ezcall\designs`, then use that export in the Telegram post. If VectorCraft or a required design font is unavailable, report the blocker.

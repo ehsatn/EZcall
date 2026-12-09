@@ -29,67 +29,37 @@
     "Call": {
       "extractionState": "manual",
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "تماس" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "اتصال" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Llamar" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Appeler" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Chiama" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Ara" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "تماس" } }
       }
     },
     "Message": {
       "extractionState": "manual",
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "پیام" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "رسالة" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Mensaje" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Message" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Messaggio" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Mesaj" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "پیام" } }
       }
     },
     "Incoming": {
       "extractionState": "manual",
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "ورودی" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "واردة" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Entrante" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Entrant" } },
-        "it": { "stringUnit": { "state": "translated", "value": "In arrivo" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Gelen" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "ورودی" } }
       }
     },
     "Outgoing": {
       "extractionState": "manual",
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "خروجی" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "صادرة" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Saliente" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Sortant" } },
-        "it": { "stringUnit": { "state": "translated", "value": "In uscita" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Giden" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "خروجی" } }
       }
     },
     "Declined": {
       "extractionState": "manual",
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "ردشده" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "مرفوضة" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Rechazada" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Refusé" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Rifiutata" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Reddedilen" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "ردشده" } }
       }
     },
     "Missed": {
       "extractionState": "manual",
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "بی‌پاسخ" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "فائتة" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Perdida" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Manqué" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Persa" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Cevapsız" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "بی‌پاسخ" } }
       }
     },
     "Call audio over Wi-Fi": {
@@ -101,117 +71,62 @@
     "Recent activity": {
       "extractionState": "manual",
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "فعالیت اخیر" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "النشاط الأخير" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Actividad reciente" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Activité récente" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Attività recente" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Son etkinlik" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "فعالیت اخیر" } }
       }
     },
     "Latest": {
       "extractionState": "manual",
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "تازه‌ترین" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "الأحدث" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Más reciente" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "La plus récente" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Più recente" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "En yeni" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "تازه‌ترین" } }
       }
     },
     "Second most recent": {
       "extractionState": "manual",
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "دومین مورد اخیر" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "ثاني أحدث عنصر" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Segundo más reciente" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Deuxième plus récente" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Seconda più recente" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "En yeni ikinci" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "دومین مورد اخیر" } }
       }
     },
     "Third most recent": {
       "extractionState": "manual",
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "سومین مورد اخیر" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "ثالث أحدث عنصر" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Tercero más reciente" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Troisième plus récente" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Terza più recente" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "En yeni üçüncü" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "سومین مورد اخیر" } }
       }
     },
     "Fourth most recent": {
       "extractionState": "manual",
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "چهارمین مورد اخیر" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "رابع أحدث عنصر" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Cuarto más reciente" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Quatrième plus récente" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Quarta più recente" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "En yeni dördüncü" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "چهارمین مورد اخیر" } }
       }
     },
     "Fifth most recent": {
       "extractionState": "manual",
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "پنجمین مورد اخیر" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "خامس أحدث عنصر" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Quinto más reciente" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Cinquième plus récente" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Quinta più recente" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "En yeni beşinci" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "پنجمین مورد اخیر" } }
       }
     },
     "Small Widget": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "ویجت کوچک" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "الأداة الصغيرة" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Widget pequeño" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Petit widget" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Küçük araç takımı" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Widget piccolo" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "ویجت کوچک" } }
       }
     },
     "Status": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "وضعیت" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "الحالة" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Estado" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "État" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Durum" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Stato" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "وضعیت" } }
       }
     },
     "New Calls": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "تماس‌های جدید" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "مكالمات جديدة" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Llamadas nuevas" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Nouveaux appels" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Yeni aramalar" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Nuove chiamate" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "تماس‌های جدید" } }
       }
     },
     "Unread Messages": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "پیام‌های خوانده‌نشده" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "رسائل غير مقروءة" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Mensajes sin leer" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Messages non lus" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Okunmamış mesajlar" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Messaggi non letti" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "پیام‌های خوانده‌نشده" } }
       }
     },
     "Android Cellular Signal": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "آنتن سیم‌کارت اندروید" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "إشارة شبكة الهاتف على أندرويد" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Señal móvil de Android" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Signal mobile Android" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Android hücresel sinyali" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Segnale cellulare Android" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "آنتن سیم‌کارت اندروید" } }
       }
     },
     "Phone Tools": {
@@ -231,36 +146,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "روشن کردن اینترنت"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "تشغيل الإنترنت"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Activar internet"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Activer Internet"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Attiva Internet"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "İnterneti aç"
           }
         }
       }
@@ -332,36 +217,6 @@
             "state": "translated",
             "value": "باز کردن ابزارهای گوشی"
           }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "فتح أدوات الهاتف"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abrir herramientas del teléfono"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ouvrir les outils du téléphone"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Telefon araçlarını aç"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apri strumenti del telefono"
-          }
         }
       }
     },
@@ -372,187 +227,82 @@
             "state": "translated",
             "value": "ابزار گوشی"
           }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "أداة الهاتف"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Herramienta del teléfono"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Outil du téléphone"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Telefon aracı"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Strumento del telefono"
-          }
         }
       }
     },
     "EasyCall Hotspot": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "هات‌اسپات ایزی‌کال" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "نقطة اتصال EasyCall" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Zona Wi-Fi de EasyCall" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Partage de connexion EasyCall" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "EasyCall Erişim Noktası" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Hotspot EasyCall" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "هات‌اسپات ایزی‌کال" } }
       }
     },
     "Status Unavailable": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "وضعیت در دسترس نیست" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "الحالة غير متاحة" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Estado no disponible" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "État indisponible" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Durum Kullanılamıyor" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Stato non disponibile" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "وضعیت در دسترس نیست" } }
       }
     },
     "See Android connection, hotspot and battery status, and open Calls or Messages.": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "وضعیت اتصال، هات‌اسپات و باتری اندروید را ببینید و تماس‌ها یا پیام‌ها را باز کنید." } },
-        "ar": { "stringUnit": { "state": "translated", "value": "اعرض حالة اتصال Android ونقطة الاتصال والبطارية، وافتح المكالمات أو الرسائل." } },
-        "es": { "stringUnit": { "state": "translated", "value": "Consulta la conexión, la zona Wi-Fi y la batería de Android, y abre Llamadas o Mensajes." } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Consultez la connexion, le partage de connexion et la batterie d’Android, puis ouvrez Appels ou Messages." } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Android bağlantısını, erişim noktasını ve pil durumunu görün, Aramalar’ı veya Mesajlar’ı açın." } },
-        "it": { "stringUnit": { "state": "translated", "value": "Controlla connessione, hotspot e batteria di Android e apri Chiamate o Messaggi." } }
+        "fa": { "stringUnit": { "state": "translated", "value": "وضعیت اتصال، هات‌اسپات و باتری اندروید را ببینید و تماس‌ها یا پیام‌ها را باز کنید." } }
       }
     },
     "Turn the paired Android hotspot on or off.": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "هات‌اسپات گوشی اندرویدیِ جفت‌شده را روشن یا خاموش کنید." } },
-        "ar": { "stringUnit": { "state": "translated", "value": "شغّل نقطة اتصال Android المقترن أو أوقفها." } },
-        "es": { "stringUnit": { "state": "translated", "value": "Activa o desactiva la zona Wi-Fi del Android enlazado." } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Activez ou désactivez le partage de connexion de l’Android associé." } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Eşlenen Android’in erişim noktasını açın veya kapatın." } },
-        "it": { "stringUnit": { "state": "translated", "value": "Attiva o disattiva l’hotspot dell’Android associato." } }
+        "fa": { "stringUnit": { "state": "translated", "value": "هات‌اسپات گوشی اندرویدیِ جفت‌شده را روشن یا خاموش کنید." } }
       }
     },
     "Open EasyCall and try again.": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "ایزی‌کال را باز کنید و دوباره تلاش کنید." } },
-        "ar": { "stringUnit": { "state": "translated", "value": "افتح EasyCall وحاول مرة أخرى." } },
-        "es": { "stringUnit": { "state": "translated", "value": "Abre EasyCall y vuelve a intentarlo." } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Ouvrez EasyCall et réessayez." } },
-        "tr": { "stringUnit": { "state": "translated", "value": "EasyCall’u açıp tekrar deneyin." } },
-        "it": { "stringUnit": { "state": "translated", "value": "Apri EasyCall e riprova." } }
+        "fa": { "stringUnit": { "state": "translated", "value": "ایزی‌کال را باز کنید و دوباره تلاش کنید." } }
       }
     },
     "Hotspot On": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "هات‌اسپات روشن است" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "نقطة الاتصال قيد التشغيل" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Zona Wi-Fi activa" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Partage de connexion actif" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Erişim noktası açık" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Hotspot attivo" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "هات‌اسپات روشن است" } }
       }
     },
     "Hotspot Off": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "هات‌اسپات خاموش است" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "نقطة الاتصال متوقفة" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Zona Wi-Fi desactivada" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Partage de connexion désactivé" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Erişim noktası kapalı" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Hotspot disattivato" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "هات‌اسپات خاموش است" } }
       }
     },
     "Hotspot Unavailable": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "وضعیت هات‌اسپات در دسترس نیست" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "حالة نقطة الاتصال غير متاحة" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Estado de zona Wi-Fi no disponible" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "État du partage indisponible" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Erişim noktası durumu bilinmiyor" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Stato hotspot non disponibile" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "وضعیت هات‌اسپات در دسترس نیست" } }
       }
     },
     "Hotspot": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "هات‌اسپات" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "نقطة الاتصال" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Zona Wi-Fi" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Partage de connexion" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Erişim noktası" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Hotspot" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "هات‌اسپات" } }
       }
     },
     "Android Battery": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "باتری اندروید" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "بطارية Android" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Batería de Android" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Batterie Android" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Android Pili" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Batteria Android" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "باتری اندروید" } }
       }
     },
     "Internet": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "اینترنت" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "الإنترنت" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Internet" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Internet" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "İnternet" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Internet" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "اینترنت" } }
       }
     },
     "iPhone Bluetooth": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "بلوتوث آیفون" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "Bluetooth على iPhone" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Bluetooth del iPhone" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Bluetooth de l’iPhone" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "iPhone Bluetooth" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Bluetooth di iPhone" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "بلوتوث آیفون" } }
       }
     },
     "On": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "روشن" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "قيد التشغيل" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Activado" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Activé" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Açık" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Attivo" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "روشن" } }
       }
     },
     "Off": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "خاموش" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "متوقف" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Desactivado" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Désactivé" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Kapalı" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Disattivato" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "خاموش" } }
       }
     },
     "Unavailable": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "در دسترس نیست" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "غير متاح" } },
-        "es": { "stringUnit": { "state": "translated", "value": "No disponible" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Indisponible" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Kullanılamıyor" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Non disponibile" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "در دسترس نیست" } }
       }
     },
     "Calls": {
@@ -563,59 +313,19 @@
             "state": "translated",
             "value": "تماس‌ها"
           }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "المكالمات"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Llamadas"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Appels"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aramalar"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chiamate"
-          }
         }
       }
     },
     "Connected": {
       "extractionState": "manual",
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "وصل است" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "متصل" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Conectado" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Connecté" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Bağlı" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Connesso" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "وصل است" } }
       }
     },
     "Disconnected": {
       "extractionState": "manual",
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "قطع است" } },
-        "ar": { "stringUnit": { "state": "translated", "value": "غير متصل" } },
-        "es": { "stringUnit": { "state": "translated", "value": "Desconectado" } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Déconnecté" } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Bağlı değil" } },
-        "it": { "stringUnit": { "state": "translated", "value": "Disconnesso" } }
+        "fa": { "stringUnit": { "state": "translated", "value": "قطع است" } }
       }
     },
     "Messages": {
@@ -625,36 +335,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "پیام‌ها"
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "الرسائل"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mensajes"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Messages"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mesajlar"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Messaggi"
           }
         }
       }
@@ -667,36 +347,6 @@
             "state": "translated",
             "value": "تماس‌ها و پیام‌ها"
           }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "المكالمات والرسائل"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Llamadas y mensajes"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Appels et messages"
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chiamate e messaggi"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Aramalar ve mesajlar"
-          }
         }
       }
     },
@@ -707,36 +357,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "تاریخچهٔ تماس‌ها را در ایزی‌کال یا برنامهٔ پیام‌های آیفون را باز کنید."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "افتح سجل المكالمات في ezcall أو تطبيق الرسائل على iPhone."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Abre el historial de llamadas de ezcall o la app Mensajes del iPhone."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ouvrez l’historique des appels d’ezcall ou l’app Messages de l’iPhone."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apri la cronologia delle chiamate di ezcall o l’app Messaggi di iPhone."
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ezcall arama geçmişini veya iPhone’daki Mesajlar uygulamasını aç."
           }
         }
       }

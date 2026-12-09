@@ -3,6 +3,33 @@ import Darwin
 import Foundation
 import os
 
+#if EZCALL_LIBOPUS
+private final class LibOpusDecoder {
+    private let state: OpaquePointer
+
+    init() throws {
+        var error: Int32 = 0
+        guard let state = opus_decoder_create(48_000, 1, &error) else { throw CallAudioError.codec }
+        self.state = state
+    }
+
+    deinit { opus_decoder_destroy(state) }
+
+    func decode(_ packet: Data) -> [Float]? {
+        var samples = [Float](repeating: 0, count: CallAudio.frameLength)
+        let capacity = Int32(samples.count)
+        let count = samples.withUnsafeMutableBufferPointer { output -> Int32 in
+            guard let base = output.baseAddress else { return -1 }
+            return packet.withUnsafeBytes { bytes in
+                opus_decode_float(state, bytes.bindMemory(to: UInt8.self).baseAddress, Int32(bytes.count),
+                                  base, capacity, 0)
+            }
+        }
+        return count == capacity ? samples : nil
+    }
+}
+#endif
+
 #if os(iOS)
 enum RelayMicrophonePermission {
     case undetermined, denied, granted
@@ -46,10 +73,14 @@ final class CallAudio: @unchecked Sendable {
     let uplink: Bool
     let senderDtmf: Bool
     let calibrating: Bool
+    let downlinkCodec: String
     private let engine = AVAudioEngine()
     private let pcm: AVAudioFormat
     private let opus: AVAudioFormat
-    private let decoder: AVAudioConverter
+    private let decoder: AVAudioConverter?
+    #if EZCALL_LIBOPUS
+    private let libOpusDecoder: LibOpusDecoder?
+    #endif
     private let encoder: AVAudioConverter?
     private let maxPacket: Int
     private let payloadLimit: Int
@@ -82,6 +113,7 @@ final class CallAudio: @unchecked Sendable {
     }
 
     init(key: Data, uplink: Bool, payloadLimit: Int, pairFrames: Bool, lanPCM: Bool, senderDtmf: Bool, coc: Bool,
+         directOpus: Bool = false,
          routeChanged: @escaping @Sendable (UUID) -> Void,
          calibrationSpeech: (@Sendable () -> Void)? = nil,
          microphoneEvent: (@Sendable (Int?, ContinuousClock.Instant) -> Void)? = nil,
@@ -92,8 +124,21 @@ final class CallAudio: @unchecked Sendable {
             mSampleRate: Self.sampleRate, mFormatID: kAudioFormatOpus, mFormatFlags: 0, mBytesPerPacket: 0,
             mFramesPerPacket: UInt32(Self.frameLength), mBytesPerFrame: 0, mChannelsPerFrame: 1,
             mBitsPerChannel: 0, mReserved: 0)
-        guard let opus = AVAudioFormat(streamDescription: &description),
-              let decoder = AVAudioConverter(from: opus, to: pcm) else { throw CallAudioError.codec }
+        guard let opus = AVAudioFormat(streamDescription: &description) else { throw CallAudioError.codec }
+        #if EZCALL_LIBOPUS
+        let nativeDecoder = directOpus && coc && !pairFrames ? try? LibOpusDecoder() : nil
+        libOpusDecoder = nativeDecoder
+        let usesLibOpus = nativeDecoder != nil
+        #else
+        let usesLibOpus = false
+        #endif
+        if usesLibOpus {
+            decoder = nil
+        } else {
+            guard let converter = AVAudioConverter(from: opus, to: pcm) else { throw CallAudioError.codec }
+            decoder = converter
+        }
+        downlinkCodec = usesLibOpus ? "libopus" : "system"
         var encoder: AVAudioConverter?
         if uplink {
             guard let made = AVAudioConverter(from: pcm, to: opus) else { throw CallAudioError.codec }
@@ -106,7 +151,6 @@ final class CallAudio: @unchecked Sendable {
         let playback = OSAllocatedUnfairLock(uncheckedState: Jitter(coc: coc))
         self.pcm = pcm
         self.opus = opus
-        self.decoder = decoder
         self.encoder = encoder
         self.maxPacket = max(encoder?.maximumOutputPacketSize ?? 0, 1_500)
         self.payloadLimit = payloadLimit
@@ -252,6 +296,17 @@ final class CallAudio: @unchecked Sendable {
     }
 
     private func decode(_ payload: Data) -> Bool {
+        #if EZCALL_LIBOPUS
+        if let libOpusDecoder {
+            guard let frames = libOpusDecoder.decode(payload) else { return false }
+            playback.withLockUnchecked { buffer in
+                buffer.setLowLatency(false)
+                frames.withUnsafeBufferPointer { buffer.push($0) }
+            }
+            return true
+        }
+        #endif
+        guard let decoder else { return false }
         let input = AVAudioCompressedBuffer(format: opus, packetCapacity: 1, maximumPacketSize: payload.count)
         payload.withUnsafeBytes { bytes in
             guard let base = bytes.baseAddress else { return }
@@ -592,6 +647,9 @@ struct CallAudioReport {
 struct Jitter {
     private static let fadeLength = 240
     private static let stableLength = CallAudio.frameLength * 150
+    // Keep Bluetooth bursts from delaying live speech after the link recovers.
+    private static let cocStartFrames = 4
+    private static let cocMaxFrames = 7
 
     private var samples = [Float]()
     private var head = 0
@@ -609,14 +667,14 @@ struct Jitter {
 
     init(coc: Bool = false) {
         self.coc = coc
-        start = CallAudio.frameLength * (coc ? 6 : 3)
+        start = CallAudio.frameLength * (coc ? Self.cocStartFrames : 3)
     }
 
     private var count: Int { samples.count - head }
     private var frameLength: Int { lowLatency ? LANPCM.frameSamples : CallAudio.frameLength }
-    private var minimum: Int { frameLength * (lowLatency ? 2 : coc ? 6 : 3) }
-    private var maximum: Int { frameLength * (!lowLatency && coc ? 12 : 6) }
-    private var limit: Int { frameLength * (lowLatency ? 7 : coc ? 15 : 9) }
+    private var minimum: Int { frameLength * (lowLatency ? 2 : coc ? Self.cocStartFrames : 3) }
+    private var maximum: Int { frameLength * (!lowLatency && coc ? Self.cocMaxFrames : 6) }
+    private var limit: Int { frameLength * (lowLatency ? 7 : 9) }
 
     mutating func reset() { self = Jitter(coc: coc) }
 

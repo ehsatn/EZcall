@@ -1,4 +1,7 @@
 <resources>
+    <string name="s_shared_report_notice">I risultati tecnici dei test del mittente e dei ricevitori connessi vengono inviati a EZcall per migliorare l’app. Il report non contiene numeri di telefono, contatti, messaggi, chiavi di associazione o registrazioni delle chiamate.</string>
+    <string name="s_shared_report_hint">Mantieni connesso il ricevitore per includere entrambi i telefoni in un solo report.</string>
+    <string name="s_shared_report_sent_sender_only">Report del mittente inviato. Connetti il ricevitore e invia di nuovo il report per includere i suoi risultati.</string>
     <string name="s_guide_sharing">Scegli cosa può ricevere l’altro telefono. Android chiede l’autorizzazione quando attivi una funzione.</string>
     <string name="s_guide_link">Attiva il Bluetooth su entrambi i telefoni. Concedi l’autorizzazione «Dispositivi nelle vicinanze» su questo telefono, poi scansiona il suo codice QR dal telefono ricevente.</string>
     <string name="s_guide_audio">Usa il telefono ricevente per l’audio delle chiamate</string>

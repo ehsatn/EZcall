@@ -19,6 +19,63 @@ struct RelaySMS: Codable, Identifiable, Hashable, Sendable {
 
 }
 
+/// A read-only inbox snapshot. The message array shares storage with RelayData.
+struct SMSInbox: Sendable {
+    struct Thread: Identifiable, Sendable {
+        let id: String
+        var latest: RelaySMS
+        var unread: Bool
+        let pinned: Bool
+        let muted: Bool
+        let blocked: Bool
+    }
+
+    let id = UUID()
+    let threads: [Thread]
+    private let messages: [RelaySMS]
+
+    init?(messages: [RelaySMS], settings: SMSLocal?) {
+        self.messages = messages
+        var local = settings ?? SMSLocal()
+        local.normalizeThreadSettings()
+        var grouped: [String: Thread] = [:]
+        for sms in messages {
+            guard !Task.isCancelled else { return nil }
+            let key = smsThreadKey(sms.address)
+            if var thread = grouped[key] {
+                if sms.date > thread.latest.date { thread.latest = sms }
+                thread.unread = thread.unread || local.unread(sms)
+                grouped[key] = thread
+            } else {
+                grouped[key] = Thread(id: key, latest: sms, unread: local.unread(sms),
+                                      pinned: local.pinned?.contains(key) == true,
+                                      muted: local.muted.contains(key), blocked: local.blocked.contains(key))
+            }
+        }
+        threads = grouped.values.sorted { left, right in
+            if left.pinned != right.pinned { return left.pinned }
+            if left.latest.date == right.latest.date { return left.id < right.id }
+            return left.latest.date > right.latest.date
+        }
+    }
+
+    func matching(_ query: String, name: (String) -> String) -> Set<String> {
+        var matches: Set<String> = []
+        for thread in threads {
+            guard !Task.isCancelled else { return [] }
+            if thread.id.localizedCaseInsensitiveContains(query) ||
+                name(thread.latest.address).localizedCaseInsensitiveContains(query) {
+                matches.insert(thread.id)
+            }
+        }
+        for sms in messages {
+            guard !Task.isCancelled else { return [] }
+            if sms.body.localizedCaseInsensitiveContains(query) { matches.insert(smsThreadKey(sms.address)) }
+        }
+        return matches
+    }
+}
+
 struct RelayCall: Codable, Identifiable, Hashable, Sendable {
     static let historyLimit = 500
 
@@ -429,6 +486,10 @@ struct RelayData: Codable, Sendable {
 
     var missedCalls: [RelayCall] {
         recentCalls.filter { $0.state == .ended && $0.missed == true }
+    }
+
+    var notificationBadgeCount: Int {
+        unreadIncomingMessageCount + newIncomingCalls.filter { $0.missed == true }.count
     }
 
     var newIncomingCalls: [RelayCall] {

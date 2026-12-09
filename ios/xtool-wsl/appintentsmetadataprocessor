@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Adapt Swift's generated constants for SweetPad's App Intents extractor."""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+def normalize(records):
+    for record in records:
+        properties = record.get('properties', [])
+        static = {p['label']: p for p in properties if p.get('isStatic') == 'true'}
+        legacy = static.get('openAppWhenRun')
+        mode = static.get('supportedModes')
+        if not legacy or not mode:
+            continue
+        value = mode.get('value')
+        if not isinstance(value, dict):
+            continue
+        member = value.get('memberLabel')
+        foreground = member == 'foreground' and (
+            mode['valueKind'] == 'MemberReference'
+            or [a['value'].get('memberLabel') for a in value.get('arguments', [])] == ['immediate']
+        )
+        background = member == 'background' and mode['valueKind'] == 'MemberReference'
+        if (foreground and legacy['value'] == 'true') or (background and legacy['value'] == 'false'):
+            # Keep the iOS 16 fallback in Swift. The extractor already derives it from this mode.
+            properties.remove(legacy)
+
+
+def main(args):
+    sweetpad = Path.home() / '.local/opt/sweetpad-cli-0.1.36/sweetpad'
+    with TemporaryDirectory(prefix='ezcall-appintents-') as tmp:
+        directory = Path(tmp)
+        for index, flag in enumerate(args[:-1]):
+            if flag not in ('--swift-const-vals-list', '-scl'):
+                continue
+            copied = []
+            for entry in Path(args[index + 1]).read_text().splitlines():
+                if not entry.strip():
+                    continue
+                source = Path(entry.strip().replace('\\', ''))
+                output = directory / f'{index}-{len(copied)}.swiftconstvalues'
+                records = json.loads(source.read_bytes())
+                normalize(records)
+                output.write_text(json.dumps(records), encoding='utf-8')
+                copied.append(str(output))
+            file_list = directory / f'{index}.filelist'
+            file_list.write_text('\n'.join(copied), encoding='utf-8')
+            args[index + 1] = str(file_list)
+        return subprocess.run(['appintentsmetadataprocessor', *args], executable=sweetpad).returncode
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

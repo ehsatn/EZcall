@@ -1,4 +1,7 @@
 <resources>
+    <string name="s_shared_report_notice">Les résultats techniques des tests de l’émetteur et des récepteurs connectés sont envoyés à EZcall pour améliorer l’application. Le rapport ne contient ni numéros de téléphone, ni contacts, ni messages, ni clés de jumelage, ni enregistrements d’appels.</string>
+    <string name="s_shared_report_hint">Laissez le récepteur connecté pour regrouper les résultats des deux téléphones dans un seul rapport.</string>
+    <string name="s_shared_report_sent_sender_only">Rapport de l’émetteur envoyé. Connectez le récepteur et renvoyez le rapport pour inclure ses résultats.</string>
     <string name="s_guide_sharing">Choisissez ce que votre autre téléphone peut recevoir. Android vous demande l’autorisation lorsque vous activez une fonction.</string>
     <string name="s_guide_link">Activez le Bluetooth sur les deux téléphones. Accordez l’autorisation « Appareils à proximité » sur ce téléphone, puis scannez son code QR depuis le téléphone récepteur.</string>
     <string name="s_guide_audio">Utiliser le téléphone récepteur pour le son des appels</string>

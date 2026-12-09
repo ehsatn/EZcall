@@ -233,6 +233,9 @@
     <string name="s_remote_sms_delete_connect_failed">ایزی‌کال به اشکال‌زدایی بی‌سیم وصل نشد. بررسی کنید روشن باشد و ایزی‌کال در فهرست دستگاه‌های جفت‌شده باشد.</string>
     <string name="s_remote_sms_delete_unavailable">اندروید اجازهٔ حذف پیامک را نداد.</string>
     <string name="s_connection_report_notice">این گزارش اطلاعات فنی گوشی و اتصال را به سرور ایزی‌کال می‌فرستد. اطلاعات خصوصی مثل شمارهٔ تلفن، مخاطبان، متن پیام‌ها یا صدای تماس در آن نیست. ایزی‌کال از این گزارش فقط برای بهبود برنامه استفاده می‌کند.</string>
+    <string name="s_shared_report_notice">نتایج فنی تست از Sender و گیرنده‌های متصل، برای بهبود برنامه به ایزی‌کال فرستاده می‌شود. گزارش شامل شماره تلفن، مخاطبان، پیام‌ها، کلید جفت‌سازی یا فایل صوتی تماس نیست.</string>
+    <string name="s_shared_report_hint">برای ثبت نتیجهٔ هر دو گوشی در یک گزارش، گیرنده را متصل نگه دارید.</string>
+    <string name="s_shared_report_sent_sender_only">گزارش Sender ارسال شد. برای افزودن نتیجهٔ گیرنده، آن را متصل کنید و دوباره گزارش بفرستید.</string>
     <string name="s_connection_report_acknowledge">باشه قبوله</string>
     <string name="s_connection_report_sent">گزارش اتصال ارسال شد.</string>
     <string name="s_connection_report_send_failed">گزارش اتصال ارسال نشد. اتصال اینترنت را بررسی کنید و دوباره تلاش کنید.</string>

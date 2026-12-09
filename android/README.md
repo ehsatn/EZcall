@@ -63,7 +63,7 @@ The sender’s **Test report** shows the outgoing test tone and the microphone a
 
 Sender keeps a journal of connection and call audio events on the phone: relay starts and unclean restarts, Bluetooth links authenticated, dropped or timed out, Bluetooth server restarts, and call audio offers, active routes, failures, route switches and uplink checks. Each event has a fixed code and a short developer-written detail. Sender keeps the latest 400 events and includes only counts and recent event codes when the user sends a report.
 
-**Connection → Send connection report** sends a report to the EZcall server for compatibility analysis. The first upload starts after the user accepts the notice. The report includes the device model and Android build version, Bluetooth LE capabilities, SIM state, relay status, call audio setup and test results, battery and background restrictions, and a summary of connection events. The server keeps reports for 30 days.
+**Connection → Send connection report** on Sender collects the recent test results from connected, updated Receivers and sends them together with Sender diagnostics to the EZcall server. Keep Receiver connected to include both observations. After a drop, reconnect Receiver before sending. The first upload starts after the user accepts the notice. The report contains technical connection and audio evidence and no call recording. The server keeps reports for 30 days.
 
 On a test device or a cloud test lab with ADB, print the local diagnostic profile and journal as JSON without a call or a paired receiver:
 
@@ -72,6 +72,8 @@ adb shell am broadcast -a app.ezcall.android.PROBE -n app.ezcall.android/.ProbeR
 ```
 
 The output is in `data=` and in Logcat under `EzcallProbe`. The receiver requires the `DUMP` permission, which only ADB's shell user and the system hold. Firmware audio support appears once the call audio component is running, for example after USB setup.
+
+Sender firmware exceptions live in [SenderFirmware.kt](app/src/main/java/app/ezcall/android/SenderFirmware.kt). Each exception applies to an exact model and Android build. Other builds use runtime capability checks and the phone's own test results. Confirm both directions on a real call before promoting a guided audio workaround to regular calls. For route selection, a guided trial uses the requested mode even when the phone has a saved calibration. Regular calls apply a Normal-only setting or firmware rule before consulting the saved calibration.
 
 ### Compare Bluetooth audio packet sizes
 
@@ -110,7 +112,7 @@ Shizuku starts the same local call audio component as the USB and Wireless debug
 
 On a dual-SIM Sender, use **Sharing → Default SIM** to select EasyCall's preferred line for outgoing calls and SMS. Leave it on **Android default** to use the system defaults. The receiver can pick a different available line for an individual call or SMS.
 
-1. Enable **Call alerts**, then **Call control** to answer and place calls from the receiving phone. Android asks for the phone and answer-calls permissions. To decline or end a specific call remotely, set ezcall as the **Phone** app on the Sender. If you use another Phone app, decline or end the call on the Sender. On Android 8 through 12L, use the sending phone for call audio. Android versions below 11 use the system-selected SIM for calls. Two-way relayed SIM audio requires Android 13 or later and support from the sending phone's audio hardware. Shizuku and the other setup methods use the same audio route.
+1. Enable **Call alerts**, then **Call control** to answer and place calls from the receiving phone. Android asks for the phone and answer-calls permissions. With another **Phone** app, Android 9 and later can end an unambiguous foreground SIM call remotely when Telecom allows it. Android 9 through 11 require a single active SIM subscription for this check. Use the Sender to end emergency calls or if EZcall cannot verify the foreground call. Set ezcall as the **Phone** app to control a specific call when multiple calls are present. On Android 8 through 12L, use the sending phone for call audio. Android versions below 11 use the system-selected SIM for calls. Two-way relayed SIM audio requires Android 13 or later and support from the sending phone's audio hardware. Shizuku and the other setup methods use the same audio route.
 2. In **Settings → Call audio**, choose direct root, Shizuku, USB, or Wireless debugging. ezcall starts a local audio component and reports what this phone allows.
 3. **Two-way audio ready** means the receiver can take over both directions. **Audio stays on this phone** means the sender can still relay call controls while the conversation stays on the sender.
 4. Answer or place a call on the receiving phone. Calls answered on Android keep their audio on Android.
@@ -119,7 +121,7 @@ On phones that support PSTN call audio access, ezcall streams audio when the rec
 
 For direct call audio, connect both phones to the same Wi-Fi network or join the Sender's hotspot from the Receiver. ezcall checks the local path when call audio starts and moves the encrypted audio there once it confirms both directions. Bluetooth continues to carry call controls and takes over the audio if Wi-Fi is unavailable or drops. The call audio stays on the local network and requires no internet access. On iPhone, allow **Local Network** when prompted. The simulated audio comparisons use Bluetooth.
 
-During the first seconds the receiver talks in a relayed call, the call audio component compares that voice with the phone’s own call uplink capture. A match confirms that the voice reached the SIM call, and **Settings → Call audio** says so. No match proves nothing: some phones take that capture before the receiver’s voice is mixed in, as a Xiaomi 12 Lite (Snapdragon 778G) did while the other person heard the receiver. Every 5 seconds the component also logs how much of the receiver’s audio arrived and how loud it was.
+During guided audio tests and calibration, the call audio component compares the receiver’s voice with the phone’s own call uplink capture. A match confirms that the voice reached the SIM call. Some phones take that capture before the receiver’s voice is mixed in, so check both directions by listening during the guided test. Ordinary calls start relaying as soon as the required audio route and handset controls are ready.
 
 On Android 13, EasyCall uses Telecom’s normal call mode and leaves the Sender’s call volume and microphone state alone during the relay. On Android 14 and later, **Settings → Call audio → Call audio mode** chooses how the SIM call is handled while the receiver has it. **Automatic** reuses the last stable mode on the current Android build and starts in Normal when it has no saved mode. If Android reports a route failure, Automatic can try the other mode once. Quiet speech and temporary gaps in audio frames do not trigger a mode change. **Normal call mode** keeps Telecom’s in-call mode. The app mutes or lowers this phone’s call volume while the relay is active. The choice applies from the next call.
 

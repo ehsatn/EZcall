@@ -8,6 +8,14 @@ import SwiftUI
 import UIKit
 import UserNotifications
 
+extension SMSAlertTone {
+    var notificationSound: UNNotificationSound {
+        fileName.map { UNNotificationSound(named: UNNotificationSoundName(rawValue: $0)) } ?? .default
+    }
+
+    static var previewID: String { "sms-sound-preview" }
+}
+
 private struct RelaySceneID: EnvironmentKey {
     static let defaultValue: String? = nil
 }
@@ -75,7 +83,6 @@ struct EzcallApp: App {
     @State private var contactQuery = ""
     @State private var searchListID = UUID()
     @State private var messagePath: [MessageDestination] = []
-    @State private var showsMessagePreview = false
     @State private var messageSearch = ""
     @State private var selectingMessageThreads = false
     @State private var messageFilter = "inbox"
@@ -517,7 +524,6 @@ struct EzcallApp: App {
             }
             .onChange(of: tab) { selected in
                 if selected != .messages { lastCallTab = selected }
-                if selected == .messages { showsMessagePreview = false }
                 if selected != .contacts { choosingCallRecipient = false }
             }
             .task(id: visibleNewCallCount) {
@@ -656,34 +662,20 @@ struct EzcallApp: App {
         showRedialError = true
     }
 
-    @ViewBuilder
     private var homeTabs: some View {
-        HomeNavigation(selection: $tab) { selection in
-            homeContent(selection)
-        } compact: { landscape in
-            compactHomeTabs(landscape: landscape)
-        }
-    }
-
-    private var phoneSelection: Binding<HomeTab> {
-        Binding(get: { tab == .messages ? lastCallTab : tab }, set: { if tab != .messages { tab = $0 } })
-    }
-
-    private func compactHomeTabs(landscape: Bool) -> some View {
-        let preview = showsMessagePreview && tab != .messages
-        let landscapePreview = preview && landscape
-        return ZStack {
-            phoneAndMessagePanes(preview: preview, landscape: landscape, phone: phonePages(landscapePreview: landscapePreview))
+        ZStack {
+            // Keep the Calls navigation stack when switching to Messages.
+            phonePages
                 .opacity(tab == .messages ? 0 : 1)
                 .allowsHitTesting(tab != .messages)
                 .accessibilityHidden(tab == .messages)
 
-            if tab == .messages { homeContent(.messages, actionsInDock: true) }
+            if tab == .messages { homeContent(.messages) }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if tab == .messages {
                 if messagePath.isEmpty { messageDock }
-            } else if !landscapePreview {
+            } else {
                 if #available(iOS 26, *) {
                     nativePhoneDock
                 } else {
@@ -699,6 +691,10 @@ struct EzcallApp: App {
         }
     }
 
+    private var phoneSelection: Binding<HomeTab> {
+        Binding(get: { tab == .messages ? lastCallTab : tab }, set: { if tab != .messages { tab = $0 } })
+    }
+
     @available(iOS 26, *)
     private var nativePhoneDock: some View {
         nativeDock(
@@ -708,6 +704,7 @@ struct EzcallApp: App {
                 Tab("Keypad", systemImage: HomeTab.keypad.icon, value: .keypad) { Color.clear }
                 Tab("Search", systemImage: HomeTab.search.icon, value: .search) { Color.clear }
             }
+            .tabViewStyle(.tabBarOnly)
             .tabBarMinimizeBehavior(.never)
             .environment(\.layoutDirection, language.direction)
         )
@@ -729,47 +726,13 @@ struct EzcallApp: App {
         .environment(\.layoutDirection, .leftToRight)
     }
 
-    private func phoneAndMessagePanes<Phone: View>(preview: Bool, landscape: Bool, phone: Phone) -> some View {
-        GeometryReader { area in
-            let sideBySide = preview && landscape
-            let spacing: CGFloat = sideBySide ? 10 : 0
-            let layout = sideBySide ? AnyLayout(HStackLayout(spacing: spacing)) : AnyLayout(VStackLayout(spacing: spacing))
-            let paneWidth = sideBySide ? max(0, (area.size.width - spacing) / 2) : area.size.width
-            let paneHeight = preview && !sideBySide ? max(0, (area.size.height - spacing) / 2) : area.size.height
-            layout {
-                phone
-                    .frame(width: paneWidth, height: paneHeight)
-                if preview {
-                    homeContent(.messages, preview: true, landscapePreview: sideBySide)
-                        .frame(width: paneWidth, height: paneHeight)
-                        .transition(reduceMotion ? .opacity : .move(edge: sideBySide ? .trailing : .bottom).combined(with: .opacity))
-                }
-            }
-            .background { if preview { Color(uiColor: .systemBackground) } }
-            .animation(previewAnimation, value: preview)
-        }
-    }
-
-    private var previewAnimation: Animation {
-        reduceMotion ? .easeOut(duration: 0.18) : .spring(response: 0.36, dampingFraction: 0.86)
-    }
-
-    private func phonePages(landscapePreview: Bool) -> some View {
-        let combined = showsMessagePreview && tab != .messages
-        return TabView(selection: phoneSelection) {
+    private var phonePages: some View {
+        TabView(selection: phoneSelection) {
             ForEach(HomeTab.allCases.filter { $0 != .messages }, id: \.self) { item in
-                homeContent(item, combined: combined, dockVisible: !combined, landscapePreview: landscapePreview)
+                homeContent(item)
                     .toolbar(.hidden, for: .tabBar)
                     .tabItem { Label(LocalizedStringKey(item.rawValue), systemImage: item.icon) }
                     .tag(item)
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if landscapePreview {
-                callTabs(compact: true)
-                    .frame(maxWidth: 323)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 6)
             }
         }
     }
@@ -804,46 +767,31 @@ struct EzcallApp: App {
             .environment(\.layoutDirection, language.direction)
     }
 
-    @ViewBuilder private func messageSwitch(diameter: CGFloat = 50, inToolbar: Bool = false) -> some View {
-        let control = Image(systemName: tab == .messages || showsMessagePreview ? "message.fill" : "phone.fill")
-            .font(.title3.weight(.semibold))
-            .foregroundStyle(tab == .messages || showsMessagePreview ? Color.accentColor : .primary)
-            .frame(width: diameter, height: diameter)
-            .contentShape(Circle())
-            .gesture(
-                LongPressGesture(minimumDuration: 0.45, maximumDistance: 12)
-                    .exclusively(before: TapGesture())
-                    .onEnded { result in
-                        switch result {
-                        case .first: openMessagePreview()
-                        case .second: toggleMessages()
-                        }
-                    }
-            )
-            .accessibilityLabel(showsMessagePreview ? Text("Close Message Preview") :
-                                tab == .messages ? Text("Back to Calls") : Text("Messages"))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { toggleMessages() }
-            .accessibilityAction(named: Text("Preview Messages")) { openMessagePreview() }
-        if inToolbar { control }
-        else { control.capsuleGlass() }
+    private func messageSwitch(diameter: CGFloat = 50) -> some View {
+        Button(action: toggleMessages) {
+            Image(systemName: tab == .messages ? "message.fill" : "phone.fill")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(tab == .messages ? Color.accentColor : .primary)
+                .frame(width: diameter, height: diameter)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tab == .messages ? Text("Back to Calls") : Text("Messages"))
+        .capsuleGlass()
     }
 
-    private func callTabs(compact: Bool = false) -> some View {
-        let itemLayout = compact ? AnyLayout(HStackLayout(spacing: 6)) : AnyLayout(VStackLayout(spacing: 3))
-        return HStack(spacing: 0) {
+    private func callTabs() -> some View {
+        HStack(spacing: 0) {
             ForEach(HomeTab.allCases.filter { $0 != .messages }, id: \.self) { item in
                 Button { tab = item } label: {
-                    itemLayout {
+                    VStack(spacing: 3) {
                         Image(systemName: item.icon).font(.body.weight(.semibold))
-                        if !compact || tab == item {
-                            Text(LocalizedStringKey(item.rawValue))
-                                .font(.caption.weight(.medium))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.7)
-                        }
+                        Text(LocalizedStringKey(item.rawValue))
+                            .font(.caption.weight(.medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
-                    .frame(maxWidth: .infinity, minHeight: compact ? 44 : 50)
+                    .frame(maxWidth: .infinity, minHeight: 50)
                     .background {
                         if tab == item {
                             Capsule().fill(Color.accentColor.opacity(0.18))
@@ -858,40 +806,29 @@ struct EzcallApp: App {
                 .accessibilityAddTraits(tab == item ? .isSelected : [])
             }
         }
-        .padding(compact ? .horizontal : .all, 4)
+        .padding(4)
         .capsuleGlass()
         .environment(\.layoutDirection, language.direction)
         .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.83), value: tab)
     }
 
     private func toggleMessages() {
-        if showsMessagePreview { showsMessagePreview = false }
-        else { tab = tab == .messages ? lastCallTab : .messages }
-    }
-
-    private func openMessagePreview() {
-        if tab == .messages { tab = lastCallTab }
-        showsMessagePreview = true
+        tab = tab == .messages ? lastCallTab : .messages
     }
 
     @ViewBuilder
-    private func homeContent(_ item: HomeTab, preview: Bool = false, actionsInDock: Bool = false,
-                             combined: Bool = false, dockVisible: Bool = false, landscapePreview: Bool = false) -> some View {
-        let combinedTitle = combined && !landscapePreview
+    private func homeContent(_ item: HomeTab) -> some View {
         switch item {
         case .keypad:
             NavigationStack {
-                homeActions(KeypadView(relay: relay, bottomClearance: dockVisible ? nativeDockClearance : 0)
-                    .navigationTitle(LocalizedStringKey(combinedTitle ? "Calls & Messages" : "Keypad"))
-                    .navigationBarTitleDisplayMode(.inline), messages: combinedTitle, settings: combined,
-                    messageSwitchInToolbar: landscapePreview)
-                    .toolbar(combined ? .visible : .hidden, for: .navigationBar)
+                KeypadView(relay: relay, bottomClearance: nativeDockClearance)
+                    .navigationTitle("Keypad")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar(.hidden, for: .navigationBar)
             }
         case .recents:
             NavigationStack {
-                homeActions(RecentsView(relay: relay, showsMissedCalls: $showsMissedCalls, combinedMessages: combinedTitle,
-                                       openSettings: openSettings), messages: combinedTitle, dockVisible: dockVisible,
-                            messageSwitchInToolbar: landscapePreview)
+                homeActions(RecentsView(relay: relay, showsMissedCalls: $showsMissedCalls, openSettings: openSettings))
             }
                 .id(callListID)
         case .contacts:
@@ -902,56 +839,43 @@ struct EzcallApp: App {
                         if let number { relay.dial(number, sceneID: sceneID) }
                     }
                 } else {
-                    homeActions(ContactsView(relay: relay, combinedMessages: combinedTitle), messages: combinedTitle,
-                                dockVisible: dockVisible, messageSwitchInToolbar: landscapePreview)
+                    homeActions(ContactsView(relay: relay))
                 }
             }
         case .search:
             NavigationStack {
-                homeActions(ContactsView(relay: relay, searchesCalls: true, search: $contactQuery,
-                                         combinedMessages: combinedTitle), messages: combinedTitle, dockVisible: dockVisible,
-                            messageSwitchInToolbar: landscapePreview)
+                homeActions(ContactsView(relay: relay, searchesCalls: true, search: $contactQuery))
             }
                 .id(searchListID)
         case .messages:
             NavigationStack(path: $messagePath) {
-                homeActions(MessagesView(relay: relay, composing: $composingMessage, search: $messageSearch,
+                homeActions(MessagesView(relay: relay, search: $messageSearch,
                                          selectingThreads: $selectingMessageThreads, filter: $messageFilter,
-                                         showingScheduledSMS: $showingScheduledSMS, preview: preview,
-                                         actionsInDock: actionsInDock, landscapePreview: landscapePreview),
-                            messages: !preview || landscapePreview, settings: !preview,
-                            dockVisible: !landscapePreview && (preview || actionsInDock))
-                    .toolbar(preview && !landscapePreview ? .hidden : .automatic, for: .navigationBar)
+                                         showingScheduledSMS: $showingScheduledSMS), messages: true)
             }
         }
     }
 
     @ViewBuilder
-    private func homeScrollContent<Content: View>(_ content: Content, dockVisible: Bool) -> some View {
+    private func homeScrollContent<Content: View>(_ content: Content) -> some View {
         if #available(iOS 26, *) {
             // Give the final row room to scroll above the raised glass without shortening the list viewport.
-            content.contentMargins(.bottom, dockVisible ? nativeDockClearance : nil, for: .scrollContent)
+            content.contentMargins(.bottom, nativeDockClearance, for: .scrollContent)
         } else {
             content
         }
     }
 
-    private func homeActions<Content: View>(_ content: Content, messages: Bool = false, settings: Bool = true,
-                                            dockVisible: Bool = false, messageSwitchInToolbar: Bool = false) -> some View {
+    private func homeActions<Content: View>(_ content: Content, messages: Bool = false) -> some View {
         let rtl = language.direction == .rightToLeft
-        return homeScrollContent(content, dockVisible: dockVisible).toolbar {
-            if settings {
-                ToolbarItem(placement: rtl ? .navigationBarTrailing : .navigationBarLeading) {
-                    HStack(spacing: 0) {
-                        Button(action: openSettings) {
-                            Image(systemName: "gearshape").font(.title3.weight(.semibold))
-                                .frame(minWidth: 44, minHeight: 44)
-                        }
-                        .accessibilityLabel("Settings")
-                        .tint(Color.primary)
-                        if messageSwitchInToolbar { messageSwitch(diameter: 44, inToolbar: true) }
-                    }
+        return homeScrollContent(content).toolbar {
+            ToolbarItem(placement: rtl ? .navigationBarTrailing : .navigationBarLeading) {
+                Button(action: openSettings) {
+                    Image(systemName: "gearshape").font(.title3.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
                 }
+                .accessibilityLabel("Settings")
+                .tint(Color.primary)
             }
             if messages {
                 ToolbarItem(placement: rtl ? .navigationBarLeading : .navigationBarTrailing) {
@@ -963,10 +887,7 @@ struct EzcallApp: App {
 
     private var messageOptions: some View {
         Menu {
-            Picker("Filter Messages", selection: Binding(get: { messageFilter }, set: {
-                messageFilter = $0
-                if showsMessagePreview { messagePath.removeAll() }
-            })) {
+            Picker("Filter Messages", selection: $messageFilter) {
                 Text("Inbox").tag("inbox")
                 Text("Unread").tag("unread")
                 Text("Blocked").tag("blocked")
@@ -1010,36 +931,6 @@ struct EzcallApp: App {
         settings = true
     }
 
-    private struct HomeNavigation<Detail: View, Compact: View>: View {
-        @Environment(\.horizontalSizeClass) private var width
-        @Environment(\.verticalSizeClass) private var height
-        @Binding var selection: HomeTab
-        @ViewBuilder let detail: (HomeTab) -> Detail
-        @ViewBuilder let compact: (Bool) -> Compact
-
-        var body: some View {
-            if UIDevice.current.userInterfaceIdiom == .pad && width == .regular {
-                NavigationSplitView {
-                    List(selection: Binding<HomeTab?>(
-                        get: { selection },
-                        set: { if let item = $0 { selection = item } }
-                    )) {
-                        ForEach(HomeTab.allCases, id: \.self) { item in
-                            NavigationLink(value: item) {
-                                Label(LocalizedStringKey(item.rawValue), systemImage: item.icon)
-                            }
-                        }
-                    }
-                    .navigationTitle("EasyCall")
-                } detail: {
-                    detail(selection)
-                }
-                .navigationSplitViewStyle(.balanced)
-            } else {
-                compact(height == .compact)
-            }
-        }
-    }
 }
 
 @MainActor
@@ -1188,6 +1079,7 @@ private final class EzcallDelegate: NSObject, UIApplicationDelegate, UNUserNotif
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
         let request = notification.request
+        if request.identifier == SMSAlertTone.previewID { return [.sound] }
         if request.content.categoryIdentifier.hasPrefix("relay-sms") || request.identifier.hasPrefix("call-") {
             return [.banner, .list, .sound]
         }
@@ -1482,10 +1374,8 @@ private struct SetupPermissionsView: View {
 @MainActor
 private struct RecentsView: View {
     @Environment(\.relaySceneID) private var sceneID
-    @Environment(\.layoutDirection) private var layoutDirection
     @ObservedObject var relay: RelayController
     @Binding var showsMissedCalls: Bool
-    let combinedMessages: Bool
     let openSettings: () -> Void
     @State private var detail: CallDetail?
     @State private var showStatus = false
@@ -1533,20 +1423,15 @@ private struct RecentsView: View {
                     description: Text("Calls from your Android will appear here."))
             }
         }
-        .navigationTitle(LocalizedStringKey(combinedMessages ? "Calls & Messages" : showsMissedCalls ? "Missed Calls" : "Calls"))
+        .navigationTitle(LocalizedStringKey(showsMissedCalls ? "Missed Calls" : "Calls"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if showsMissedCalls {
-                ToolbarItem(placement: combinedMessages ?
-                            (layoutDirection == .rightToLeft ? .navigationBarTrailing : .navigationBarLeading) : .principal) {
+                ToolbarItem(placement: .principal) {
                     Menu {
                         Button("All Calls") { showsMissedCalls = false }
                     } label: {
-                        if combinedMessages {
-                            Label("Missed Calls", systemImage: "phone.arrow.down.left").labelStyle(.iconOnly)
-                        } else {
-                            Text("Missed Calls")
-                        }
+                        Text("Missed Calls")
                     }
                 }
             }
@@ -2294,7 +2179,6 @@ private struct ContactsView: View {
     @ObservedObject var relay: RelayController
     var searchesCalls = false
     @Binding var search: String
-    var combinedMessages: Bool
     @Environment(\.scenePhase) private var scenePhase
     @State private var phoneContacts: [RelayContact] = []
     @State private var selectedContact: ContactRoute?
@@ -2313,12 +2197,10 @@ private struct ContactsView: View {
         let id: String
     }
 
-    init(relay: RelayController, searchesCalls: Bool = false, search: Binding<String> = .constant(""),
-         combinedMessages: Bool = false) {
+    init(relay: RelayController, searchesCalls: Bool = false, search: Binding<String> = .constant("")) {
         self.relay = relay
         self.searchesCalls = searchesCalls
         self._search = search
-        self.combinedMessages = combinedMessages
     }
 
     private var contacts: [RelayContact] { relay.data.contactsIncludingDeviceSuggestions(phoneContacts) }
@@ -2443,7 +2325,7 @@ private struct ContactsView: View {
                 EzcallEmptyState.search(text: search)
             }
         }
-        .navigationTitle(LocalizedStringKey(combinedMessages ? "Calls & Messages" : searchesCalls ? "Search" : "Contacts"))
+        .navigationTitle(LocalizedStringKey(searchesCalls ? "Search" : "Contacts"))
         .navigationBarTitleDisplayMode(.inline)
         .ezcallDestination(item: $selectedContact) { route in
             if let contact = contacts.first(where: { $0.id == route.id }) {
@@ -2516,9 +2398,6 @@ private struct RelaySettings: View {
     @Environment(\.openURL) private var openURL
     @State private var confirmForget = false
     @State private var showLiveStatusError = false
-    @State private var confirmTestReport = false
-    @State private var sendingTestReport = false
-    @State private var testReportStatus: String?
     @State private var confirmBugReport = false
     @State private var sendingBugReport = false
     @State private var bugReportStatus: LocalizedStringKey?
@@ -2684,26 +2563,7 @@ private struct RelaySettings: View {
                         Label("Test Connection", systemImage: "checkmark.circle")
                     }
                 }
-                .disabled(relay.testing || sendingTestReport)
-                if !relay.testing, !relay.connectionTestAttempts.isEmpty || !relay.peerConnectionTestAttempts.isEmpty {
-                    Button { confirmTestReport = true } label: {
-                        Label("Send test report", systemImage: "paperplane")
-                    }
-                    .disabled(sendingTestReport)
-                    .alert("Send test report", isPresented: $confirmTestReport, presenting: relay.connectionTestReport()) { report in
-                        Button("Cancel", role: .cancel) {}
-                        Button("Send test report") {
-                            sendingTestReport = true
-                            Task { @MainActor in
-                                let sent = await relay.uploadDiagnosticReport(report)
-                                testReportStatus = sent ? "Test report sent." : "Could not send the test report. Please try again."
-                                sendingTestReport = false
-                            }
-                        }
-                    } message: { _ in
-                        Text("Send the phone model, app and system versions, Bluetooth and power settings, and test results to EZcall to improve connection reliability? The report contains no contacts, numbers, messages, Bluetooth addresses or pairing secrets.")
-                    }
-                }
+                .disabled(relay.testing)
             } footer: {
                 if relay.status != .connected, let feedback = relay.feedback {
                     Text(LocalizedStringKey(feedback))
@@ -2711,7 +2571,6 @@ private struct RelaySettings: View {
                 ForEach(relay.connectionTestAttempts.indices, id: \.self) { index in
                     Text(relay.connectionTestAttempts[index].summary(number: index + 1))
                 }
-                if let testReportStatus { Text(LocalizedStringKey(testReportStatus)) }
             }
 
             if RelayController.supportsLiveStatus {
@@ -2833,15 +2692,57 @@ private struct RelaySettings: View {
                 Text("SMS previews follow your iPhone’s Show Previews setting.")
             }
             Section {
-                Picker("SMS Alert Sound", selection: $smsAlertTone) {
-                    ForEach(SMSAlertTone.allCases, id: \.self) { tone in
-                        Text(LocalizedStringKey(tone.title)).tag(tone)
-                    }
+                NavigationLink {
+                    smsSoundSettings
+                } label: {
+                    LabeledContent("SMS Alert Sound", value: ezText(smsAlertTone.title))
                 }
-                .pickerStyle(.navigationLink)
             }
         }
         .navigationTitle("Notifications")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var smsSoundSettings: some View {
+        Form {
+            Section {
+                ForEach(SMSAlertTone.allCases, id: \.self) { tone in
+                    HStack {
+                        Button { smsAlertTone = tone } label: {
+                            HStack {
+                                Text(LocalizedStringKey(tone.title)).foregroundStyle(.primary)
+                                Spacer()
+                                if smsAlertTone == tone {
+                                    Image(systemName: "checkmark").accessibilityHidden(true)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityAddTraits(smsAlertTone == tone ? .isSelected : [])
+                        Button {
+                            let content = UNMutableNotificationContent()
+                            content.body = ezText(tone.title)
+                            content.sound = tone.notificationSound
+                            UNUserNotificationCenter.current().add(
+                                UNNotificationRequest(identifier: SMSAlertTone.previewID, content: content, trigger: nil)
+                            )
+                        } label: {
+                            Image(systemName: "play.circle").frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityLabel(Text("Preview Sound", tableName: "NotificationSettings"))
+                        .accessibilityValue(Text(LocalizedStringKey(tone.title)))
+                        .disabled(relay.alerts != .authorized || relay.phoneCall != nil)
+                    }
+                    .buttonStyle(.borderless)
+                }
+            } footer: {
+                if #available(iOS 17.2, *) {
+                    Text("To use Note, select System Default here and choose Note in iPhone Settings → Sounds & Haptics → Default Alerts.",
+                         tableName: "NotificationSettings")
+                }
+            }
+        }
+        .navigationTitle("SMS Alert Sound")
         .navigationBarTitleDisplayMode(.inline)
     }
 

@@ -19,6 +19,7 @@ The MIT license covers original ezcall code. Dependencies retain their upstream 
 | Apple mark | Identifies the iPhone downloads | [Apple website](https://www.apple.com/) |
 | Conscrypt | Android TLS provider | [Conscrypt notices](https://github.com/google/conscrypt/blob/master/NOTICE) |
 | Bouncy Castle | Cryptographic dependency on Android | [Bouncy Castle license](https://www.bouncycastle.org/about/license/) |
+| libopus 1.5.2 | Cellular call audio encoding in Sender and decoding on iPhone | [Xiph.Org license](ios/Vendor/Opus/libopus-license.txt) · [Source and build notes](ios/Vendor/Opus/README.md) |
 
 The build declares its direct Android dependencies in the [Sender](android/app/build.gradle.kts) and [Receiver](android/receiver/build.gradle.kts) Gradle files.
 

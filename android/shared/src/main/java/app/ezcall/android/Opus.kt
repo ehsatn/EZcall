@@ -26,7 +26,12 @@ internal object Opus {
     // Leave room for variable-size Opus frames and keep each encrypted frame in one BLE operation.
     fun bitRate(payloadLimit: Int) = minOf(MAX_BIT_RATE, payloadLimit * 400 * 2 / 3)
 
-    class Encoder(private val payloadLimit: Int) {
+    interface CallEncoder {
+        fun encode(pcm: ByteArray): List<ByteArray>
+        fun release()
+    }
+
+    class Encoder(private val payloadLimit: Int) : CallEncoder {
         private val codec = MediaCodec.createEncoderByType(MIME)
         private val info = MediaCodec.BufferInfo()
         private var timeUs = 0L
@@ -49,7 +54,7 @@ internal object Opus {
             }
         }
 
-        fun encode(pcm: ByteArray): List<ByteArray> {
+        override fun encode(pcm: ByteArray): List<ByteArray> {
             val index = codec.dequeueInputBuffer(WAIT_US)
             if (index >= 0) {
                 val buffer = checkNotNull(codec.getInputBuffer(index))
@@ -62,7 +67,7 @@ internal object Opus {
             return drain(codec, info, if (index >= 0) OUTPUT_WAIT_US else 0).filter { it.size <= payloadLimit }
         }
 
-        fun release() {
+        override fun release() {
             runCatching { codec.stop() }
             codec.release()
         }

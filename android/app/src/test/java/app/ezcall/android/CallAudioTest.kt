@@ -21,6 +21,80 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 class CallAudioTest {
+    @Test fun libOpusUsesSingleFrameCocWithAnUpdatedReceiver() {
+        assertTrue(NativeCallOpus.preferred(CallMedia.COC, receiverSupportsLibOpus = true, guided = false))
+        assertFalse(NativeCallOpus.preferred(CallMedia.COC, receiverSupportsLibOpus = false, guided = false))
+        assertFalse(NativeCallOpus.preferred(CallMedia.COC, receiverSupportsLibOpus = true, guided = true))
+        for (media in listOf(CallMedia.GATT, CallMedia.WIFI)) {
+            assertFalse(NativeCallOpus.preferred(media, receiverSupportsLibOpus = true, guided = false))
+        }
+        val downlink = CallAudio.DownlinkPackets(491, supportsPairs = false, CallMedia.COC)
+        assertFalse(downlink.paired)
+        assertEquals(25_600, Opus.bitRate(downlink.frameLimit))
+    }
+
+    @Test fun affectedA17UsesSingleFrameCocWithoutChangingOtherAudioRoutes() {
+        for (build in listOf("A175FXXU7DZJ7", "A175FXXU7DZJ7_OXM7DZJ7")) {
+            val firmware = SenderFirmware.profile("SM-A175F", build)
+            assertFalse(CallAudio.DownlinkPackets(491, firmware.allowsPairedDownlink(CallMedia.COC), CallMedia.COC).paired)
+            assertTrue(firmware.allowsPairedDownlink(CallMedia.GATT))
+            assertTrue(firmware.allowsPairedDownlink(CallMedia.WIFI))
+        }
+        assertTrue(SenderFirmware.profile("SM-A175F", "A175FXXU8").allowsPairedDownlink(CallMedia.COC))
+        assertTrue(SenderFirmware.profile("other", "A175FXXU7DZJ7").allowsPairedDownlink(CallMedia.COC))
+    }
+
+    @Test fun missingTelephonyOutputIsTerminalOnlyDuringANormalSimCallWithNoInterception() {
+        val mode = AudioBridge.MODE_IN_CALL
+        assertTrue(AudioBridge.telephonyAudioUnavailable(false, mode, false))
+        assertFalse(AudioBridge.telephonyAudioUnavailable(false, AudioBridge.MODE_REDIRECT, false))
+        assertFalse(AudioBridge.telephonyAudioUnavailable(false, null, false))
+        assertFalse(AudioBridge.telephonyAudioUnavailable(false, mode, null))
+        assertFalse(AudioBridge.telephonyAudioUnavailable(false, mode, true))
+        assertFalse(AudioBridge.telephonyAudioUnavailable(true, mode, false))
+
+        val budget = RelayService.AudioRetryBudget(2)
+        assertTrue(budget.start("unsupported"))
+        budget.stop("unsupported")
+        assertFalse(budget.start("unsupported"))
+        assertFalse(budget.reserve("unsupported"))
+        assertTrue(budget.start("next-call"))
+    }
+
+    @Test fun compatibilityRulesRequireBothTheModelAndAnExactFirmwareMatch() {
+        val rules = mapOf(
+            "SM-A055F" to (SenderFirmware.GALAXY_A05_NORMAL_AUDIO to listOf("A055FXXUJDZJ1")),
+            "SM-A175F" to (SenderFirmware.GALAXY_A17_CALL_DISCOVERY to listOf("A175FXXU7DZJ7", "A175FXXU7DZJ7_OXM7DZJ7")),
+            "SM-A576B" to (SenderFirmware.GALAXY_A57_NORMAL_TRIAL to listOf("A576BXXU1AZC2", "A576BXXU1AZC2_OJM1AZC2"))
+        )
+        for ((model, rule) in rules) {
+            val (profile, builds) = rule
+            for (build in builds) {
+                assertEquals(profile, SenderFirmware.profile(model, build))
+                assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile(model, "${build}_other"))
+                assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("unknown-model", build))
+            }
+        }
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("SM-A055F", "A055FXXS8CXL2"))
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("Infinix X6962", "150001"))
+    }
+
+    @Test fun callStartCarriesHandsetIsolationIndependentlyOfFastCapture() {
+        val normal = AudioBridge.MODE_IN_CALL
+        val redirect = AudioBridge.MODE_REDIRECT
+        for (mode in listOf(normal, redirect)) {
+            for (fast in listOf(false, true)) {
+                for (isolated in listOf(false, true)) {
+                    val start = AudioBridge.CallStart(mode, fast, isolated)
+                    assertEquals(start, AudioBridge.CallStart.decode(start.encode()))
+                }
+            }
+        }
+        assertEquals(AudioBridge.CallStart(normal, false, false), AudioBridge.CallStart.decode(byteArrayOf(normal.toByte())))
+        assertNull(AudioBridge.CallStart.decode(byteArrayOf(normal.toByte(), 4)))
+        assertNull(AudioBridge.CallStart.decode(byteArrayOf(-1)))
+    }
+
     @Test fun onlyAReceiverPauseCanRequestHandsetSilence() {
         val hold = byteArrayOf(AudioBridge.SILENCE_HANDSET_ON_PAUSE)
         assertTrue(AudioBridge.pauseKeepsHandsetSilent(0, hold))
@@ -105,14 +179,38 @@ class CallAudioTest {
 
     @Test fun galaxyA57KeepsHandsetMicStateOnlyDuringTheNormalTrialOnTheReportedFirmware() {
         val model = "SM-A576B"
-        val build = "A576BXXU1AZC2_OJM1AZC2"
-        assertTrue(CallAudioRoute.keepsHandsetMicState(model, build, redirect = false, guidedTrial = true))
-        assertFalse(CallAudioRoute.keepsHandsetMicState(model, build, redirect = false, guidedTrial = false))
-        assertFalse(CallAudioRoute.keepsHandsetMicState(model, build, redirect = true, guidedTrial = true))
-        assertFalse(CallAudioRoute.keepsHandsetMicState(model, "other", redirect = false, guidedTrial = true))
-        assertFalse(CallAudioRoute.keepsHandsetMicState("other", build, redirect = false, guidedTrial = true))
-        assertTrue(CallAudioRoute.keepsHandsetMicState("SM-A055F", "A055FXXUJDZJ1",
-            redirect = false, guidedTrial = false))
+        for (build in listOf("A576BXXU1AZC2", "A576BXXU1AZC2_OJM1AZC2")) {
+            val firmware = SenderFirmware.profile(model, build)
+            assertTrue(firmware.keepsHandsetMicState(redirect = false, guidedTrial = true))
+            assertFalse(firmware.keepsHandsetMicState(redirect = false, guidedTrial = false))
+            assertFalse(firmware.keepsHandsetMicState(redirect = true, guidedTrial = true))
+            assertFalse(SenderFirmware.profile("other", build).keepsHandsetMicState(redirect = false, guidedTrial = true))
+        }
+        assertFalse(SenderFirmware.profile(model, "other").keepsHandsetMicState(redirect = false, guidedTrial = true))
+        val a05 = SenderFirmware.profile("SM-A055F", "A055FXXUJDZJ1")
+        assertTrue(a05.keepsHandsetMicState(redirect = false, guidedTrial = false))
+        assertEquals(3, a05.normalUplinkExtraFrames)
+        assertEquals(0, SenderFirmware.STANDARD.normalUplinkExtraFrames)
+    }
+
+    @Test fun guidedRouteAndNormalOnlyTakePriorityOverSavedCalibration() {
+        val saved = CallAudioRoute.initial("call", false, null, "other", "other",
+            rememberedNormal = true, calibratedNormal = false)
+        assertFalse(saved.normal)
+        assertFalse(saved.canRemember)
+        assertNull(saved.alternate())
+
+        val a57Trial = CallAudioRoute.initial("call", false, RealCallAudioTest.Mode.NORMAL, "SM-A576B", "A576BXXU1AZC2",
+            calibratedNormal = false)
+        assertTrue(a57Trial.normal)
+        assertNull(a57Trial.alternate())
+        val a05Trial = CallAudioRoute.initial("call", false, RealCallAudioTest.Mode.REDIRECT, "SM-A055F", "A055FXXUJDZJ1",
+            calibratedNormal = true)
+        assertFalse(a05Trial.normal)
+        assertNull(a05Trial.alternate())
+
+        assertTrue(CallAudioRoute.initial("call", true, null, "other", "other", calibratedNormal = false).normal)
+        assertTrue(CallAudioRoute.initial("call", false, null, "SM-A055F", "A055FXXUJDZJ1", calibratedNormal = false).normal)
     }
 
     @Test fun automaticReusesRedirectAndCanFallBackToNormalOnlyOnce() {

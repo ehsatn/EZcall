@@ -1,0 +1,16 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "Preview Sound": {
+      "localizations": {
+        "fa": {"stringUnit": {"state": "translated", "value": "پخش نمونهٔ صدا"}}
+      }
+    },
+    "To use Note, select System Default here and choose Note in iPhone Settings → Sounds & Haptics → Default Alerts.": {
+      "localizations": {
+        "fa": {"stringUnit": {"state": "translated", "value": "برای استفاده از Note، اینجا «پیش‌فرض سیستم» را انتخاب کنید. سپس در تنظیمات آیفون، در بخش Sounds & Haptics و گزینهٔ Default Alerts، صدای Note را انتخاب کنید."}}
+      }
+    }
+  },
+  "version": "1.0"
+}

@@ -22,11 +22,11 @@ class SenderStabilityTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val device = UiDevice.getInstance(instrumentation)
         val uploads = LinkedBlockingQueue<JSONObject>()
-        fun upload(context: Context): Boolean {
-            uploads.add(JSONObject(DeviceProfile.cloudReport(context).toString(Charsets.UTF_8)))
+        fun upload(context: Context, test: JSONObject?, receivers: List<JSONObject>): Boolean {
+            uploads.add(JSONObject(DeviceProfile.cloudReport(context, test, receivers).toString(Charsets.UTF_8)))
             return true
         }
-        val key = "connection_report_upload_accepted"
+        val key = "shared_connection_report_upload_accepted"
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             lateinit var report: String
             lateinit var notice: String
@@ -46,7 +46,7 @@ class SenderStabilityTest {
                 preferences.edit().remove(key).commit()
                 activity.uploadConnectionReport = ::upload
                 report = activity.getString(R.string.s_connection_report)
-                notice = activity.getString(R.string.s_connection_report_notice)
+                notice = activity.getString(R.string.s_shared_report_notice)
             }
             try {
                 device.wait(Until.findObject(label(R.string.s_ui_skip_setup)), 3_000)?.click()

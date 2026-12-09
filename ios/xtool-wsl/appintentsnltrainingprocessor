@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Reuse verified Xcode language models when the Siri training inputs match."""
+
+import json
+import os
+import plistlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+from zipfile import ZipFile
+
+
+def action_inputs(metadata):
+    result = []
+    for shortcut in metadata['autoShortcuts']:
+        action = metadata['actions'][shortcut['actionIdentifier']]
+        parameters = []
+        for parameter in action.get('parameters', []):
+            parameter = dict(parameter)
+            # Apple and SweetPad enumerate equivalent resolvable input types in different orders.
+            if 'resolvableInputTypes' in parameter:
+                parameter['resolvableInputTypes'] = sorted(parameter['resolvableInputTypes'], key=json.dumps)
+            parameters.append(parameter)
+        result.append((action['title'], parameters, action.get('supportedModes')))
+    return result
+
+
+def main(args):
+    def path(flag, default):
+        return Path(args[args.index(flag) + 1]) if flag in args else default
+
+    product = path('--product-path', None)
+    metadata_dir = path('--extracted-metadata-path', product / 'Metadata.appintents')
+    metadata_file = metadata_dir / 'extract.actionsdata'
+    actual = json.loads(metadata_file.read_bytes()) if metadata_file.exists() else {}
+    if not actual.get('autoShortcuts'):
+        sweetpad = Path.home() / '.local/opt/sweetpad-cli-0.1.36/sweetpad'
+        return subprocess.run(['appintentsnltrainingprocessor', *args], executable=sweetpad).returncode
+
+    base = f'Payload/{product.name}/'
+    files = {}
+    with ZipFile(os.environ['EZCALL_XCODE_REFERENCE']) as reference:
+        expected = json.loads(reference.read(base + 'Metadata.appintents/extract.actionsdata'))
+        for key in ('autoShortcuts', 'autoShortcutProviderMangledName', 'negativePhrases', 'entities', 'enums', 'queries'):
+            if actual.get(key) != expected.get(key):
+                raise ValueError(f'App Shortcuts input changed ({key})')
+        if action_inputs(actual) != action_inputs(expected):
+            raise ValueError('App Shortcuts action inputs changed')
+
+        def verify_plist(relative, keys=None):
+            left = plistlib.loads((product / relative).read_bytes())
+            right = plistlib.loads(reference.read(base + relative))
+            if keys is not None:
+                left, right = ({key: data.get(key) for key in keys} for data in (left, right))
+            if left != right:
+                raise ValueError(f'App Shortcuts training input changed ({relative})')
+
+        verify_plist('Info.plist', ('CFBundleIdentifier', 'CFBundleName', 'CFBundleDisplayName', 'INAlternativeAppNames'))
+        expected_locales = {
+            name[len(base):].split('/', 1)[0] for name in reference.namelist()
+            if name.startswith(base) and name.endswith('/nlu.appintents/nlu.lzfse')
+        }
+        locales = {folder.name for folder in product.glob('*.lproj')}
+        if not locales or not locales <= expected_locales:
+            raise ValueError('App Shortcuts training locales are missing from the reference')
+        for locale in sorted(locales):
+            for name in ('AppShortcuts.strings', 'InfoPlist.strings', 'Localizable.strings'):
+                verify_plist(f'{locale}/{name}')
+            model_path = f'{locale}/nlu.appintents/'
+            version = [name for name in reference.namelist()
+                       if re.fullmatch(re.escape(base + model_path) + r'[0-9a-f]{32}\.version', name)]
+            if len(version) != 1:
+                raise ValueError(f'Missing Xcode model version for {locale}')
+            for name in (base + model_path + 'nlu.lzfse', version[0]):
+                files[product / name[len(base):]] = reference.read(name)
+        ssu = reference.read(base + 'Metadata.appintents/root.ssu.yaml')
+        if locales != expected_locales:
+            # Keep each retained Xcode locale block verbatim, including its nested utterances.
+            lines = []
+            skipped_indent = None
+            for line in ssu.decode('utf-8').splitlines(keepends=True):
+                indent = len(line) - len(line.lstrip(' '))
+                if skipped_indent is not None and (not line.strip() or indent > skipped_indent):
+                    continue
+                locale = re.fullmatch(r' *- locale: ([\w-]+)', line.rstrip('\r\n'))
+                if locale and f'{locale[1]}.lproj' not in locales:
+                    skipped_indent = indent
+                    continue
+                skipped_indent = None
+                lines.append(line)
+            ssu = ''.join(lines).encode('utf-8')
+        files[path('--temp-dir-path', metadata_dir) / 'root.ssu.yaml'] = ssu
+        if '--archive-ssu-assets' in args:
+            files[metadata_dir / 'root.ssu.yaml'] = ssu
+
+    for filename, data in files.items():
+        filename.parent.mkdir(parents=True, exist_ok=True)
+        filename.write_bytes(data)
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, KeyError, ValueError) as error:
+        sys.exit(f'App Shortcuts training: {error}. Provide a matching Xcode IPA in EZCALL_XCODE_REFERENCE.')

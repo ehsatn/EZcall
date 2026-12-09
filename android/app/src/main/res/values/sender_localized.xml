@@ -233,6 +233,9 @@
     <string name="s_remote_sms_delete_connect_failed">EZcall couldn’t connect to Wireless debugging. Check that it’s on and that EZcall appears under Paired devices.</string>
     <string name="s_remote_sms_delete_unavailable">Android did not grant access to delete SMS.</string>
     <string name="s_connection_report_notice">This report sends technical details about your phone and connection to the EZcall server. It doesn’t include private information such as phone numbers, contacts, message contents or call audio. EZcall uses it only to improve the app.</string>
+    <string name="s_shared_report_notice">This sends technical test results from Sender and connected Receivers to EZcall to improve the app. It contains no phone numbers, contacts, messages, pairing keys or call recordings.</string>
+    <string name="s_shared_report_hint">Keep Receiver connected to include both phones in one test report.</string>
+    <string name="s_shared_report_sent_sender_only">Sender report sent. Connect Receiver and send again to include its results.</string>
     <string name="s_connection_report_acknowledge">Got it</string>
     <string name="s_connection_report_sent">Connection report sent.</string>
     <string name="s_connection_report_send_failed">Couldn’t send the connection report. Check your internet connection and try again.</string>

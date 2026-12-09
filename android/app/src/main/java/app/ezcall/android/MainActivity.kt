@@ -1,5 +1,7 @@
 package app.ezcall.android
 
+import org.json.JSONObject
+
 import android.Manifest.permission
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -1997,12 +1999,8 @@ class MainActivity : AppCompatActivity() {
         panel.addView(settingsGroup(settingsRow(R.drawable.ic_bluetooth, getString(R.string.ez_link_check_title),
             compatibility?.let { "$detail\n${getString(it)}" } ?: detail,
             enabled = !ConnectionCheck.running, action = ::testConnection)), space(top = 16))
-        ConnectionCheck.report()?.let { report ->
-            panel.addView(textButton(getString(R.string.ez_link_check_send)) { confirmConnectionTestReport(report) },
-                space(top = 8))
-        }
         panel.addView(settingsGroup(settingsRow(R.drawable.ic_sender_audio_report, getString(R.string.s_connection_report),
-            getString(R.string.s_redesign_report_privacy),
+            getString(R.string.s_shared_report_hint),
             enabled = !connectionReporting, action = ::sendConnectionReport)), space(top = 16))
     }
 
@@ -2027,15 +2025,15 @@ class MainActivity : AppCompatActivity() {
     private fun sendConnectionReport() {
         if (connectionReporting) return
         val preferences = getPreferences(Context.MODE_PRIVATE)
-        if (preferences.getBoolean("connection_report_upload_accepted", false)) {
+        if (preferences.getBoolean("shared_connection_report_upload_accepted", false)) {
             uploadReport()
             return
         }
         ModalSheetBuilder(this).setTitle(R.string.s_connection_report)
-            .setMessage(R.string.s_connection_report_notice)
+            .setMessage(R.string.s_shared_report_notice)
             .setNegativeButton(R.string.ez_cancel, null)
             .setPositiveButton(R.string.s_connection_report_acknowledge) { _, _ ->
-                preferences.edit().putBoolean("connection_report_upload_accepted", true).apply()
+                preferences.edit().putBoolean("shared_connection_report_upload_accepted", true).apply()
                 uploadReport()
             }.show()
     }
@@ -2044,16 +2042,21 @@ class MainActivity : AppCompatActivity() {
         connectionReporting = true
         renderLink(RelayState.current)
         val context = applicationContext
-        Thread {
-            val sent = runCatching { uploadConnectionReport(context) }.getOrDefault(false)
-            runOnUiThread {
-                connectionReporting = false
-                if (isDestroyed) return@runOnUiThread
-                renderLink(RelayState.current)
-                val message = if (sent) R.string.s_connection_report_sent else R.string.s_connection_report_send_failed
-                android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
-            }
-        }.start()
+        RelayService.collectDiagnosticReports { receivers ->
+            val test = ConnectionCheck.latestReport(context)?.let { JSONObject(it.toString()) }
+            Thread {
+                val sent = runCatching { uploadConnectionReport(context, test, receivers) }.getOrDefault(false)
+                runOnUiThread {
+                    connectionReporting = false
+                    if (isDestroyed) return@runOnUiThread
+                    renderLink(RelayState.current)
+                    val message = if (sent) {
+                        if (receivers.isEmpty()) R.string.s_shared_report_sent_sender_only else R.string.s_connection_report_sent
+                    } else R.string.s_connection_report_send_failed
+                    android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }.start()
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

@@ -126,6 +126,7 @@ internal class BleReceiver(
         }
         val channel = if (writing?.uuid == Wire.audioIn) "audio" else "control"
         frames.firstOrNull()?.pongId?.let {
+            ConnectionCheck.pongInterrupted(it, timeout = true)
             Log.i(ConnectionCheck.PONG_LOG_TAG, "attempt=$it pong_gatt_callback_timeout channel=$channel offset=$frameOffset")
         }
         val detail = "GATT $channel write timed out; frame=${frames.firstOrNull()?.diagnostic ?: "other"}, queuedControl=${frames.size}"
@@ -425,6 +426,7 @@ internal class BleReceiver(
                     val frame = frames.first()
                     frame.pongId?.let {
                         val final = frameOffset == frame.bytes.size
+                        ConnectionCheck.pongCallback(it, status, final)
                         Log.i(ConnectionCheck.PONG_LOG_TAG, "attempt=$it pong_gatt_callback status=$status offset=$frameOffset/${frame.bytes.size} final=$final gatt_ms=$elapsed")
                     }
                     frame.diagnostic?.let {
@@ -550,6 +552,7 @@ internal class BleReceiver(
         writeStarted = SystemClock.elapsedRealtime()
         val status = write(gatt, target, frame.bytes.copyOfRange(frameOffset, end), BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
         frame.pongId?.let {
+            ConnectionCheck.pongSubmitted(it, status)
             Log.i(ConnectionCheck.PONG_LOG_TAG, "attempt=$it pong_gatt_submit status=$status offset=$frameOffset..$end/${frame.bytes.size} queue_ms=${writeStarted - frame.queuedAt}")
         }
         frame.diagnostic?.let {
@@ -587,6 +590,7 @@ internal class BleReceiver(
                 candidate = keys.next
             }
             val ready = JSONObject().put("type", "ready").put("unpair", "1").put("ping_reply", "1").put("sms_tombstones", "1")
+                .put("diagnostics", "android_receiver")
                 .put(BleAudioChannel.CAPABILITY, "1")
                 .put("audio_pairs", "1").put("call_progress", "1").put("audio_route_v2", "1")
                 .put("audio_calibration", "1")
@@ -694,7 +698,10 @@ internal class BleReceiver(
         maxWrite = 20
         maxAudioWrite = 20
         frames.forEach { frame ->
-            frame.pongId?.let { Log.i(ConnectionCheck.PONG_LOG_TAG, "attempt=$it pong_abandoned reason=link_closed") }
+            frame.pongId?.let {
+                ConnectionCheck.pongInterrupted(it)
+                Log.i(ConnectionCheck.PONG_LOG_TAG, "attempt=$it pong_abandoned reason=link_closed")
+            }
         }
         frames.clear()
         clearMicrophonePackets()

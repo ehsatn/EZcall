@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.telephony.TelephonyManager
 import androidx.core.content.pm.PackageInfoCompat
+import org.json.JSONObject
 import rikka.shizuku.Shizuku
 
 /**
@@ -72,7 +73,7 @@ internal object DeviceProfile {
     /** Profile, journal summary and recent events as one JSON object. [component] is the call audio component's text. */
     fun probe(context: Context, component: String?): String {
         val allEntries = ConnectionJournal.entries(context)
-        val entries = allEntries.filter { it.code != ConnectionJournal.Code.AUDIO_EVIDENCE }
+        val entries = allEntries.filter { it.code != ConnectionJournal.Code.AUDIO_EVIDENCE && it.code != ConnectionJournal.Code.AUDIO_CALIBRATION }
         val stats = ConnectionJournal.summarize(entries)
         return json(linkedMapOf(
             "schema" to SCHEMA,
@@ -86,9 +87,9 @@ internal object DeviceProfile {
     }
 
     /** The cloud report uses diagnostic fields and event codes without raw log lines or local timestamps. */
-    fun cloudReport(context: Context): ByteArray {
+    fun cloudReport(context: Context, test: JSONObject? = null, receiverReports: List<JSONObject> = emptyList()): ByteArray {
         val allEntries = ConnectionJournal.entries(context)
-        val entries = allEntries.filter { it.code != ConnectionJournal.Code.AUDIO_EVIDENCE }
+        val entries = allEntries.filter { it.code != ConnectionJournal.Code.AUDIO_EVIDENCE && it.code != ConnectionJournal.Code.AUDIO_CALIBRATION }
         val component = runCatching { CallAudio.Setup.diagnostics(context) }.getOrNull()
         val relay = RelayState.current
         val receivers = runCatching { PairedReceivers(context).records() }.getOrNull()
@@ -113,6 +114,10 @@ internal object DeviceProfile {
         AudioDiagnostics.component(component)?.let { report["audio_component"] = it }
         val attempts = ConnectionJournal.reportAudioAttempts(allEntries, since)
         if (attempts.isNotEmpty()) report["audio_attempts"] = attempts
+        val probes = ConnectionJournal.reportCalibration(allEntries)
+        if (probes.isNotEmpty()) report["audio_tests"] = probes
+        test?.let { report["connection_test"] = it }
+        if (receiverReports.isNotEmpty()) report["receiver_reports"] = receiverReports
         return encodeCloudReport(report, events, audio)
     }
 
@@ -131,6 +136,16 @@ internal object DeviceProfile {
             while (count > 0 && reduced.size > 16 * 1024) {
                 count /= 2
                 fields[key] = timeline.takeLast(count)
+                reduced = encode(fields)
+            }
+        }
+        val receivers = fields["receiver_reports"] as? List<*>
+        if (reduced.size > 16 * 1024 && receivers != null) {
+            fields.remove("audio_attempts")
+            reduced = encode(fields)
+            var count = receivers.size
+            while (count > 1 && reduced.size > 16 * 1024) {
+                fields["receiver_reports"] = receivers.take(--count)
                 reduced = encode(fields)
             }
         }
@@ -226,6 +241,7 @@ internal object DeviceProfile {
             "network" to linkedMapOf("wifi" to wifiConnected(context))
         ).apply {
             if (!forUpload) {
+                put("firmware_profile", SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL).name.lowercase())
                 put("permissions", info?.let { permissions(pm, it) })
                 put("recent_exits", recentExits(context, activity))
                 put("verdict", linkedMapOf(
@@ -280,6 +296,7 @@ internal object DeviceProfile {
             null -> out.append("null")
             is Boolean, is Int, is Long -> out.append(value)
             is Number -> out.append(value.toString())
+            is JSONObject -> out.append(value.toString())
             is Map<*, *> -> {
                 out.append('{')
                 value.entries.forEachIndexed { index, (key, item) ->
