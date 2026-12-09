@@ -890,6 +890,11 @@ final class RelayController: NSObject, ObservableObject {
         guard !initialized else { return }
         initialized = true
         calls.relay = self
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing-seed-keep-data") {
+            seedRetainedHistoryForUITests()
+        }
+        #endif
         restoreVault()
         #if !DEBUG
         let registry = PKPushRegistry(queue: .main)
@@ -901,6 +906,29 @@ final class RelayController: NSObject, ObservableObject {
         WidgetConnection.reloadHomeWidgetAfterUpdate()
         refreshAlerts()
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    private func seedRetainedHistoryForUITests() {
+        let key = Data(repeating: 93, count: 32)
+        let record = PairingRecord(secret: key, next: nil, cacheKey: key, peripheralID: UUID(), accessoryRegistered: nil)
+        let date = Date.now.timeIntervalSince1970 * 1_000 - 3_000
+        let number = "+15550102030"
+        let contact = RelayContact(id: "fixture-contact", name: "Dana Example", numbers: [number])
+        let message = RelaySMS(id: "fixture-message", address: number, body: "A retained message", date: date,
+                               direction: "in", row: 1, read: false)
+        let call = RelayCall(id: "fixture-call", address: number, date: date, state: .ended, simulated: nil,
+                             test_audio_confirmation: nil, missed: true, direction: "in")
+        let fixture = RelayData(messages: [message], calls: [call], contacts: [contact], callsViewedAt: .now)
+        do {
+            try LocalVault.removeInboxKey()
+            try LocalVault.savePairing(record)
+            try LocalVault.saveData(fixture, using: key)
+            connectionPaused = true
+        } catch {
+            preconditionFailure("Could not seed the retained-history UI test: \(error)")
+        }
+    }
+    #endif
 
     func becameActive() {
         start()
