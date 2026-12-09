@@ -77,6 +77,7 @@ struct EzcallApp: App {
     @State private var showRedialError = false
     @State private var defaultCallNumber: String?
     @State private var tab = HomeTab.recents
+    @State private var lastPhoneTab = HomeTab.recents
     @State private var callListID = UUID()
     @State private var showsMissedCalls = false
     @State private var contactQuery = ""
@@ -521,6 +522,7 @@ struct EzcallApp: App {
             }
             .onChange(of: tab) { selected in
                 if selected != .contacts { choosingCallRecipient = false }
+                if selected != .messages { lastPhoneTab = selected }
             }
             .task(id: visibleNewCallCount) {
                 guard !Task.isCancelled, visibleNewCallCount > 0 else { return }
@@ -660,19 +662,43 @@ struct EzcallApp: App {
 
     @ViewBuilder
     private var homeTabs: some View {
-        let tabs = TabView(selection: $tab) {
-            ForEach(HomeTab.allCases, id: \.self) { item in
-                homeContent(item)
-                    .tabItem { Label(LocalizedStringKey(item.rawValue), systemImage: item.icon) }
-                    .tag(item)
+        if #available(iOS 26, *) {
+            liquidGlassHomeTabs
+        } else {
+            TabView(selection: $tab) {
+                ForEach(HomeTab.allCases, id: \.self) { item in
+                    homeContent(item)
+                        .tabItem { Label(LocalizedStringKey(item.rawValue), systemImage: item.icon) }
+                        .tag(item)
+                }
+            }
+            .environment(\.layoutDirection, language.direction)
+        }
+    }
+
+    @available(iOS 26, *)
+    private var liquidGlassHomeTabs: some View {
+        let messagesRole: TabRole
+        if #available(iOS 27, *) {
+            messagesRole = .prominent
+        } else {
+            // iOS 26 uses the search role for the detached tab position.
+            messagesRole = .search
+        }
+        return TabView(selection: $tab) {
+            ForEach(HomeTab.allCases.filter { $0 != .messages }, id: \.self) { item in
+                Tab(LocalizedStringKey(item.rawValue), systemImage: item.icon, value: item) {
+                    homeContent(item).environment(\.layoutDirection, language.direction)
+                }
+            }
+            Tab("Messages", systemImage: HomeTab.messages.icon, value: HomeTab.messages, role: messagesRole) {
+                homeContent(.messages)
+                    .toolbar(.hidden, for: .tabBar)
+                    .environment(\.layoutDirection, language.direction)
             }
         }
-        .environment(\.layoutDirection, language.direction)
-        if #available(iOS 26, *) {
-            tabs.tabBarMinimizeBehavior(.never)
-        } else {
-            tabs
-        }
+        .tabBarMinimizeBehavior(.never)
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     @ViewBuilder
@@ -713,15 +739,37 @@ struct EzcallApp: App {
                                          showingScheduledSMS: $showingScheduledSMS), messages: true)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
                         if messagePath.isEmpty && !selectingMessageThreads {
-                            MessageInboxActions(search: $messageSearch, canCompose: relay.isPaired) {
-                                composingMessage = true
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 4)
+                            messageInboxDock
                         }
                     }
             }
         }
+    }
+
+    private var messageInboxDock: some View {
+        HStack(spacing: 8) {
+            MessageInboxActions(search: $messageSearch, canCompose: relay.isPaired) {
+                composingMessage = true
+            }
+            .environment(\.layoutDirection, language.direction)
+
+            if #available(iOS 26, *) {
+                Button {
+                    tab = lastPhoneTab
+                } label: {
+                    Image(systemName: HomeTab.messages.icon)
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 50, height: 50)
+                        .capsuleGlass()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Back to Calls")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     private func homeActions<Content: View>(_ content: Content, messages: Bool = false) -> some View {
