@@ -1,4 +1,5 @@
 <resources>
+    <string name="s_connection_report_sending">Invio del rapporto di connessione…</string>
     <string name="s_shared_report_notice">I risultati tecnici dei test del mittente e dei ricevitori connessi vengono inviati a EZcall per migliorare l’app. Il report non contiene numeri di telefono, contatti, messaggi, chiavi di associazione o registrazioni delle chiamate.</string>
     <string name="s_shared_report_hint">Mantieni connesso il ricevitore per includere entrambi i telefoni in un solo report.</string>
     <string name="s_shared_report_sent_sender_only">Report del mittente inviato. Connetti il ricevitore e invia di nuovo il report per includere i suoi risultati.</string>

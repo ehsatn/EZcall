@@ -1,4 +1,5 @@
 <resources>
+    <string name="s_connection_report_sending">Envoi du rapport de connexion…</string>
     <string name="s_shared_report_notice">Les résultats techniques des tests de l’émetteur et des récepteurs connectés sont envoyés à EZcall pour améliorer l’application. Le rapport ne contient ni numéros de téléphone, ni contacts, ni messages, ni clés de jumelage, ni enregistrements d’appels.</string>
     <string name="s_shared_report_hint">Laissez le récepteur connecté pour regrouper les résultats des deux téléphones dans un seul rapport.</string>
     <string name="s_shared_report_sent_sender_only">Rapport de l’émetteur envoyé. Connectez le récepteur et renvoyez le rapport pour inclure ses résultats.</string>

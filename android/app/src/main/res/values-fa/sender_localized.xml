@@ -1,4 +1,5 @@
 <resources>
+    <string name="s_connection_report_sending">در حال ارسال گزارش اتصال…</string>
     <string name="s_guide_sharing">انتخاب کنید گوشی دیگر چه چیزهایی دریافت کند. با روشن کردن هر قابلیت، اندروید دسترسی لازم را از شما می‌خواهد.</string>
     <string name="s_guide_link">بلوتوث هر دو گوشی را روشن کنید. روی این گوشی اجازهٔ «دستگاه‌های نزدیک» را بدهید، سپس با برنامهٔ گیرنده کد QR را اسکن کنید.</string>
     <string name="s_guide_audio">صدای تماس روی گوشی گیرنده</string>

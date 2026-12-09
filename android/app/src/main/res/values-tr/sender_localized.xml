@@ -1,4 +1,5 @@
 <resources>
+    <string name="s_connection_report_sending">Bağlantı raporu gönderiliyor…</string>
     <string name="s_shared_report_notice">Uygulamayı iyileştirmek için Gönderici ve bağlı Alıcılardan teknik test sonuçları EZcall’a gönderilir. Raporda telefon numarası, kişi, mesaj, eşleştirme anahtarı veya arama kaydı bulunmaz.</string>
     <string name="s_shared_report_hint">Her iki telefonun sonuçlarını tek rapora eklemek için Alıcıyı bağlı tutun.</string>
     <string name="s_shared_report_sent_sender_only">Gönderici raporu gönderildi. Alıcının sonuçlarını da eklemek için Alıcıyı bağlayıp raporu yeniden gönderin.</string>
