@@ -56,6 +56,9 @@ internal enum class SenderFirmware(
 
     fun allowsPairedDownlink(media: CallMedia) = pairCocDownlink || media != CallMedia.COC
 
+    fun requestsBalancedLink(receiverRole: String?) =
+        this == GALAXY_A17_CALL_DISCOVERY && receiverRole == "iphone_receiver"
+
     fun keepsHandsetMicState(redirect: Boolean, guidedTrial: Boolean) =
         !redirect && (keepNormalMic || (guidedTrial && keepGuidedNormalMic))
 

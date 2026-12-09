@@ -42,6 +42,14 @@ class BleSubscriptionTest {
         assertTrue(SenderFirmware.profile("SM-A055F", "A175FXXU7DZJ7").pauseDiscoveryForAudio)
     }
 
+    @Test fun longerLinkSupervisionIsRequestedOnlyForTheInvestigatedA17FirmwareWithAnIphone() {
+        val affected = SenderFirmware.profile("SM-A175F", "A175FXXU7DZJ7")
+        assertTrue(affected.requestsBalancedLink("iphone_receiver"))
+        assertFalse(affected.requestsBalancedLink("android_receiver"))
+        assertFalse(affected.requestsBalancedLink(null))
+        assertFalse(SenderFirmware.profile("SM-A175F", "A175FXXU8").requestsBalancedLink("iphone_receiver"))
+    }
+
     @Test fun onlyTheReportedNothingBuildDefersOtherPeersAndSkipsThePhyRequest() {
         val affected = SenderFirmware.profile("A142", "2611121938")
         val otherBuild = SenderFirmware.profile("A142", "2612031127")

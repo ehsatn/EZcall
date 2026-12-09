@@ -234,6 +234,8 @@ internal class Peripheral(
         var retryingSend = false
         var busyRetries = 0
         var endReason: String? = null
+        var linkPriority: BleLinkPriority? = null
+        var linkPriorityScheduled = false
     }
 
     private val callback = object : BluetoothGattServerCallback() {
@@ -524,6 +526,7 @@ internal class Peripheral(
         val old = peers.keys.toList()
         peers.values.forEach {
             closeCoC(it)
+            it.linkPriority?.close()
             handler.removeCallbacks(it.setupDeadline)
             it.credential?.key?.fill(0)
         }
@@ -736,6 +739,7 @@ internal class Peripheral(
             }
             audioDelivery = if (active) AudioDelivery(audioPeer?.mtu) else null
             audioActive = active
+            if (!active && resumeDiscovery) audioPeer?.let(::scheduleBalancedLink)
             // Avoid toggling advertising at the call boundary on the affected A17 firmware.
             if (active && firmware.pauseDiscoveryForAudio) {
                 pauseAdvertisingSet()
@@ -852,6 +856,7 @@ internal class Peripheral(
             trace(if (compact) "Secure link authenticated with compact ready" else "Secure link authenticated")
             journal(ConnectionJournal.Code.BLE_AUTHENTICATED,
                 "mtu=${connection.mtu}, links=${peers.values.count { it.ready }}, audio=${connection.audioAvailable}")
+            scheduleBalancedLink(connection)
             if (firmware.requestFasterPhy && manager.adapter?.isLe2MPhySupported == true) {
                 // A faster PHY reduces airtime for the same audio packet when both phones support it.
                 runCatching {
@@ -949,6 +954,18 @@ internal class Peripheral(
                 }).also { it.start(token, initiator = false) }
             }
         }
+    }
+
+    private fun scheduleBalancedLink(connection: Peer) {
+        if (!firmware.requestsBalancedLink(connection.link?.diagnosticRole) ||
+            connection.linkPriority != null || connection.linkPriorityScheduled) return
+        connection.linkPriorityScheduled = true
+        handler.postDelayed({
+            connection.linkPriorityScheduled = false
+            if (peers[connection.device] === connection && !connection.closing && !audioActive) {
+                connection.linkPriority = BleLinkPriority(appContext, connection.device)
+            }
+        }, 6_000L)
     }
 
     private fun closeCoC(connection: Peer) {
@@ -1124,6 +1141,7 @@ internal class Peripheral(
         connection.outputPongId?.let { ConnectionCheck.pongInterrupted(it) }
         connection.urgent.forEach { it.pongId?.let { id -> ConnectionCheck.pongInterrupted(id) } }
         peers.remove(connection.device)
+        connection.linkPriority?.close()
         closeCoC(connection)
         if (connection.ready || connection.endReason != null) {
             val reason = connection.endReason ?: "unspecified"
