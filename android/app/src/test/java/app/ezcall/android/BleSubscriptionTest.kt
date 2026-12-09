@@ -3,10 +3,23 @@ package app.ezcall.android
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BleSubscriptionTest {
+    @Test fun anOldSendCannotCompleteOrTimeOutTheNewLinksSend() {
+        val slot = BleTransmitSlot<String>()
+        val retired = slot.reserve("receiver")
+        assertTrue(slot.release(retired))
+
+        val replacement = slot.reserve("receiver")
+        assertFalse(slot.release(retired))
+        assertSame(replacement, slot.pending)
+        assertTrue(slot.release(replacement))
+        assertNull(slot.pending)
+    }
+
     @Test fun accessoryScanResponseKeepsTheMarkerWhenTheNameDoesNotFit() {
         assertTrue(fitsAccessoryAdvertisementName("123456789"))
         assertFalse(fitsAccessoryAdvertisementName("1234567890"))

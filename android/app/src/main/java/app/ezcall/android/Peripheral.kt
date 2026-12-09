@@ -97,7 +97,7 @@ internal class Peripheral(
     private val peers = linkedMapOf<BluetoothDevice, Peer>()
     private val accessoryBondAttempts = mutableSetOf<String>()
     private val disconnecting = mutableMapOf<BluetoothDevice, Peer>()
-    @Volatile private var outstanding: Transmission? = null
+    private val transmitSlot = BleTransmitSlot<Peer>()
     @Volatile private var audioPeer: Peer? = null
     private var audioReceiver: String? = null
     @Volatile private var audioActive = false
@@ -183,8 +183,6 @@ internal class Peripheral(
     private data class ControlTrace(val log: AudioTestLog, val label: String, val queuedAt: Long)
     private data class ControlFrame(val bytes: ByteArray, val trace: ControlTrace?, val isSms: Boolean = false,
                                     val pongId: String? = null)
-    private class Transmission(val peer: Peer)
-
     private class Peer(val device: BluetoothDevice, var mtu: Int) {
         val input = Wire.Reader()
         lateinit var setupDeadline: Runnable
@@ -261,6 +259,7 @@ internal class Peripheral(
                     // Legacy advertising stops on connection. Keep its identity for the next scan.
                     refreshAdvertisingSet()
                     if (device in peers || device in disconnecting) return@post
+                    if (retireDisconnectedTransmission(device)) pumpAvailable(null)
                     if (peers.size >= MAX_LINKS) {
                         active.cancelConnection(device)
                         return@post
@@ -278,8 +277,10 @@ internal class Peripheral(
                             manager.getConnectionState(device, BluetoothProfile.GATT) == BluetoothProfile.STATE_CONNECTED
                         }.getOrDefault(false)) return@post
                     disconnecting.remove(device)
+                    val released = retireDisconnectedTransmission(device)
                     val connection = peers[device]
                     if (connection == null) {
+                        if (released) pumpAvailable(null)
                         if (peers.isEmpty()) refreshAdvertisingSet()
                         return@post
                     }
@@ -449,10 +450,10 @@ internal class Peripheral(
 
         override fun onNotificationSent(device: BluetoothDevice, status: Int) {
             val callbackAt = SystemClock.elapsedRealtime()
-            val submitted = outstanding
+            val submitted = transmitSlot.pending
             handler.post {
-                val connection = submitted?.takeIf { it.peer.device == device && it === outstanding }?.peer ?: return@post
-                outstanding = null
+                val connection = submitted?.peer?.takeIf { it.device == device } ?: return@post
+                if (!transmitSlot.release(submitted)) return@post
                 if (peers[device] !== connection) {
                     pumpAvailable(connection)
                     return@post
@@ -528,7 +529,7 @@ internal class Peripheral(
         }
         peers.clear()
         disconnecting.clear()
-        outstanding = null
+        transmitSlot.release(transmitSlot.pending)
         audioPeer = null
         old.forEach { runCatching { server?.cancelConnection(it) } }
         runCatching { server?.close() }
@@ -537,18 +538,20 @@ internal class Peripheral(
     }
 
     fun onAclDisconnected(device: BluetoothDevice, transport: Int) {
-        val disconnected = leLinkDisconnected(transport) {
+        val gattConnected by lazy {
             runCatching { manager.getConnectionState(device, BluetoothProfile.GATT) == BluetoothProfile.STATE_CONNECTED }
                 .getOrDefault(true)
         }
-        if (!disconnected) return
+        if (!leLinkDisconnected(transport) { gattConnected }) return
         carriedLinks.remove(device)
         linkMtu.remove(device)
         disconnecting.remove(device)
-        peers[device]?.let {
-            it.endReason = "Bluetooth link lost"
-            remove(it)
-        }
+        val released = !gattConnected && retireDisconnectedTransmission(device)
+        val connection = peers[device]
+        if (connection != null) {
+            connection.endReason = "Bluetooth link lost"
+            remove(connection)
+        } else if (released) pumpAvailable(null)
     }
 
     fun links(): List<ReceiverLink> = peers.values.mapNotNull { it.link?.takeIf { _ -> it.ready && !it.closing } }
@@ -1138,8 +1141,16 @@ internal class Peripheral(
         advertise()
     }
 
+    private fun retireDisconnectedTransmission(device: BluetoothDevice): Boolean {
+        val ticket = transmitSlot.pending?.takeIf { it.peer.device == device } ?: return false
+        // Once the stack removes this connection, its completion may never reach the app.
+        if (!transmitSlot.release(ticket)) return false
+        trace("Released GATT send after confirmed disconnect")
+        return true
+    }
+
     private fun pumpAvailable(last: Peer?, afterAudio: Boolean = false) {
-        if (outstanding != null) return
+        if (transmitSlot.pending != null) return
         if (peers.size == 1) {
             val only = peers.values.first()
             pump(only, afterAudio = afterAudio && only === last)
@@ -1149,12 +1160,12 @@ internal class Peripheral(
         val start = order.indexOf(last) + 1
         for (connection in order.drop(start) + order.take(start)) {
             pump(connection, afterAudio = afterAudio && connection === last)
-            if (outstanding != null) return
+            if (transmitSlot.pending != null) return
         }
     }
 
     private fun pump(connection: Peer, retryAudio: Boolean = true, afterAudio: Boolean = false) {
-        if (clearingBulk || peers[connection.device] !== connection || outstanding != null || connection.retryingSend) return
+        if (clearingBulk || peers[connection.device] !== connection || transmitSlot.pending != null || connection.retryingSend) return
         val controlIsSms = if (connection.output != null) connection.outputIsSms else connection.urgent.peekFirst()?.isSms
         // Audio uses a separate characteristic and can go between SMS fragments.
         if (connection.audioSubscribed && audioBeforeControl(controlIsSms, afterAudio, connection.audio.size)) {
@@ -1264,13 +1275,12 @@ internal class Peripheral(
     }
 
     private fun watch(connection: Peer, reason: String) {
-        val submitted = outstanding
+        val submitted = transmitSlot.pending
         handler.postDelayed({
-            if (submitted != null && outstanding === submitted) {
+            if (transmitSlot.release(submitted)) {
                 connection.outputPongId?.takeUnless { connection.audioInFlight }?.let {
                     ConnectionCheck.pongInterrupted(it, timeout = true)
                 }
-                outstanding = null
                 if (peers[connection.device] !== connection) {
                     pumpAvailable(connection)
                 } else if (peers.size == 1) {
@@ -1287,14 +1297,14 @@ internal class Peripheral(
 
     private fun submit(connection: Peer, characteristic: BluetoothGattCharacteristic, value: ByteArray,
                        confirm: Boolean): Int {
-        outstanding = Transmission(connection)
+        val ticket = transmitSlot.reserve(connection)
         var submitted = false
         try {
             val status = notify(connection.device, characteristic, value, confirm)
             submitted = status == BluetoothStatusCodes.SUCCESS
             return status
         } finally {
-            if (!submitted) outstanding = null
+            if (!submitted) transmitSlot.release(ticket)
         }
     }
 
