@@ -1609,7 +1609,11 @@ final class RelayController: NSObject, ObservableObject {
         } catch { return false }
     }
 
-    private var callTrafficHasPriority: Bool { phoneCall != nil || audioCallID != nil || callReconnecting }
+    private var callTrafficHasPriority: Bool {
+        phoneCall != nil || audioCallID != nil || callReconnecting || !pushRings.isEmpty ||
+            (activeCall?.state == .ringing && activeCall?.call_control != false &&
+                (callControl || activeCall?.simulated == true))
+    }
 
     var canSync: Bool {
         vaultRead && status == .connected && receivedCapabilities && !callTrafficHasPriority && !syncing && smsReadRequest == nil
@@ -2355,6 +2359,7 @@ final class RelayController: NSObject, ObservableObject {
             pendingPushDecline = (id, ContinuousClock.now.advanced(by: .seconds(15)), false)
             clearCallPresentation(id)
             tryConnect()
+            resumeSyncAfterCall()
             return
         }
         if takeoverID == id {
@@ -3740,6 +3745,7 @@ final class RelayController: NSObject, ObservableObject {
                     phoneCall = PhoneCall(id: pushedID, address: call.address)
                     sendQueuedAnswer(pushedID)
                 }
+                if call.state == .ended || call.call_control == false { resumeSyncAfterCall() }
             }
             if call.state != .ringing && callReplyNotifications.remove(call.id) != nil {
                 let center = UNUserNotificationCenter.current()
@@ -4155,6 +4161,7 @@ final class RelayController: NSObject, ObservableObject {
         case .ringing:
             if let id, sentOutgoingCall?.id == id { return }
             if isNew { logger.info("Authenticated ringing event received") }
+            if callTrafficHasPriority { armSyncDeadline() }
             if isNew && (call.simulated == true || (callControl && audioMode == .twoWay)) {
                 requestMicrophone()
             }
@@ -5097,10 +5104,13 @@ extension RelayController: @preconcurrency PKPushRegistryDelegate {
                 guard let self, self.pushRings.remove(id) != nil else { return }
                 if self.queuedAnswer == id { self.queuedAnswer = nil }
                 self.calls.ended(id, reason: .failed)
+                self.resumeSyncAfterCall()
             }
         }
         logger.notice("Authenticated PushKit call wake-up received")
-        tryConnect()
+        armSyncDeadline()
+        if manager == nil { prepareBluetooth() }
+        else { tryConnect() }
     }
 }
 

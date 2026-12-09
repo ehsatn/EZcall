@@ -124,6 +124,7 @@ internal data class RelayState(
 @SuppressLint("MissingPermission")
 internal class RelayService : Service() {
     private val handler = Handler(Looper.getMainLooper())
+    private val callAudioBubble by lazy { CallAudioBubble(this, handler) { useHandsetAudio(it, answerRinging = true) } }
     private val worker = Executors.newSingleThreadExecutor()
     private val networkWorker = Executors.newSingleThreadExecutor()
     private val phoneToolsWorker = Executors.newSingleThreadExecutor()
@@ -608,6 +609,8 @@ internal class RelayService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 Intent.ACTION_BATTERY_CHANGED -> publishSenderStatus()
+                Intent.ACTION_SCREEN_OFF -> callAudioBubble.hide()
+                Intent.ACTION_USER_PRESENT -> updateCallAudioBubble(RelayState.current.connected)
                 BluetoothAdapter.ACTION_STATE_CHANGED -> openTransport()
                 BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                     val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
@@ -664,7 +667,7 @@ internal class RelayService : Service() {
                 refreshNetwork()
             }
             RelayState.refreshSharing = ::refreshSharing
-            RelayState.useHandsetAudio = ::useHandsetAudio
+            RelayState.useHandsetAudio = { useHandsetAudio(it) }
             snapshotSharing = readableData()
             snapshotLiveSms = liveSmsAllowed()
             snapshotCallHistory = readableCallHistory()
@@ -769,6 +772,8 @@ internal class RelayService : Service() {
     private fun listen() {
         val actions = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
             addAction(BluetoothAdapter.ACTION_STATE_CHANGED)
             addAction(BluetoothDevice.ACTION_ACL_DISCONNECTED)
             addAction(Telephony.Sms.Intents.SMS_RECEIVED_ACTION)
@@ -826,6 +831,7 @@ internal class RelayService : Service() {
         channel.lockscreenVisibility = Notification.VISIBILITY_SECRET
         notifications.createNotificationChannel(channel)
         val control = callAudioControl(connected)
+        updateCallAudioBubble(connected)
         RelayState.handsetAudioCallId = control?.id
         val target = if (control == null) {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -861,28 +867,52 @@ internal class RelayService : Service() {
         startForeground(17, notification, types)
     }
 
-    private fun callAudioControl(connected: Boolean) = call?.takeIf {
-        handsetAudioCall != it.id && Feature.CONTROL.active(this) && supportsPstnCallAudio() && CallAudio.Setup.enabled(this) &&
-            (it.id == silentRecoveryCall && it.state == "active" || connected &&
-                it.canShowHandsetAudio(relayedCall?.takeIf { id -> owner.claim?.call == id }, legacyRinging = !usingNativeCalls))
+    private fun updateCallAudioBubble(connected: Boolean) {
+        val control = callAudioControl(connected, floating = true)
+        callAudioBubble.update(control?.id, control?.state == "ringing")
     }
 
-    private fun useHandsetAudio(id: String) {
-        val current = callAudioControl(RelayState.current.connected)?.takeIf { it.id == id } ?: return
+    private fun callAudioControl(connected: Boolean, floating: Boolean = false) = call?.takeIf {
+        !stopped && handsetAudioCall != it.id && Feature.CONTROL.active(this) && supportsPstnCallAudio() && CallAudio.Setup.enabled(this) &&
+            (it.id == silentRecoveryCall && it.state == "active" || (connected || floating && it.state == "active") &&
+                it.canShowHandsetAudio(relayedCall?.takeIf { id -> owner.claim?.call == id },
+                    legacyRinging = !usingNativeCalls || floating))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun useHandsetAudio(id: String, answerRinging: Boolean = false): Boolean {
+        val current = callAudioControl(RelayState.current.connected, floating = answerRinging)
+            ?.takeIf { it.id == id } ?: return false
+        if (answerRinging && current.state == "ringing") {
+            if (!controlAllowed(permission.ANSWER_PHONE_CALLS)) return false
+            if (usingNativeCalls) {
+                if (!nativeCalls.answerOnHandset(id)) return false
+                handsetAudioCall = id
+                refreshNativeCalls()
+                return true
+            }
+            if (answeringCall != id && (!current.matchesLegacyForeground(id, legacyCallStates()) ||
+                    SenderInCallService.emergency(this, current.address) || runCatching {
+                        getSystemService(TelecomManager::class.java).acceptRingingCall(VideoProfile.STATE_AUDIO_ONLY)
+                    }.isFailure)) return false
+        }
         if (silentRecoveryCall == id) {
             silentRecoveryCall = null
             callAudio?.end(restoreHandset = true)
         }
         if (usingNativeCalls) {
-            if (owner.claim?.receiver?.let { nativeCalls.release(id, it) } == true) refreshNativeCalls()
-            return
+            val released = owner.claim?.receiver?.let { nativeCalls.release(id, it) } == true
+            if (released) refreshNativeCalls()
+            return released
         }
         handsetAudioCall = id
+        if (answeringCall == id) answeringCall = null
         relayedCall = null
         if (recoveringCall?.id == id) recoveringCall = null
         stopAudio(reason = HANDSET_AUDIO_MESSAGE)
         publishCall(current.copy(state = "ended"))
         startVisible(RelayState.current.connected)
+        return true
     }
 
     private fun reloadCredentials() {
@@ -1713,6 +1743,10 @@ internal class RelayService : Service() {
 
     @Suppress("DEPRECATION")
     private fun answer(id: String, receiver: String) {
+        if (handsetAudioCall == id) {
+            sendCallError(id, "This call is unavailable on this device.", receiver)
+            return
+        }
         simulatedCall?.takeIf { it.id == id && it.state == "ringing" }?.let {
             if (acquireCall(id, receiver)) answerSimulation(it)
             return
@@ -1734,10 +1768,6 @@ internal class RelayService : Service() {
             return
         }
         val current = call
-        if (handsetAudioCall == id) {
-            sendCallError(id, "This call is unavailable on this device.", receiver)
-            return
-        }
         if (current?.id == id && answeringCall == id && owner.owns(id, receiver)) {
             if (recoveringCall?.id == id) recoveringCall = null
             return
@@ -1917,6 +1947,7 @@ internal class RelayService : Service() {
                     sendCallError(id, "Android couldn't place the call.", receiver)
                     releaseCall(id)
                 } else {
+                    prepareCallConnection(receiver)
                     handler.postDelayed({
                         if (pendingDial === pending) {
                             pendingDial = null
@@ -2959,6 +2990,11 @@ internal class RelayService : Service() {
                 receiver?.let { pending.id to it }
             }
         }
+        handsetAudioCall?.let { handset ->
+            if (rows.any { it.call.id == handset && it.call.state == "ringing" }) {
+                rows = rows.filterNot { it.call.id == handset }
+            } else handsetAudioCall = null
+        }
         canceledNativeDial?.let { canceled ->
             val dial = canceled.dial
             val lateCall = rows.any { it.call.id == dial.id }
@@ -3219,6 +3255,13 @@ internal class RelayService : Service() {
         if (!Feature.CALLS.active(this) || !controlAllowed(permission.ANSWER_PHONE_CALLS)) return
         val connected = transport?.links()?.mapTo(mutableSetOf()) { it.id }.orEmpty()
         VoipPush.ring(id, pairings.credentials(), connected)
+        prepareCallConnection()
+    }
+
+    private fun prepareCallConnection(receiver: String? = null) {
+        if (!supportsPstnCallAudio() || !CallAudio.Setup.enabled(this)) return
+        transport?.preparePreferredCallMedia(receiver)
+        callAudio?.connect(launch = true)
     }
 
     private fun startAudioTest(paired: Boolean): Boolean {
@@ -3560,6 +3603,7 @@ internal class RelayService : Service() {
         else calibration.callId?.let(calibration::fail)
         if (instance === this) instance = null
         stopped = true
+        callAudioBubble.hide()
         SenderInCallService.listeners.remove(nativeCallListener)
         stopOutgoingAnswerMonitor()
         RelayState.handsetAudioCallId = null

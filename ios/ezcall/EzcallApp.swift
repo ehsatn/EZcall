@@ -77,7 +77,6 @@ struct EzcallApp: App {
     @State private var showRedialError = false
     @State private var defaultCallNumber: String?
     @State private var tab = HomeTab.recents
-    @State private var lastCallTab = HomeTab.recents
     @State private var callListID = UUID()
     @State private var showsMissedCalls = false
     @State private var contactQuery = ""
@@ -87,7 +86,6 @@ struct EzcallApp: App {
     @State private var selectingMessageThreads = false
     @State private var messageFilter = "inbox"
     @State private var showingScheduledSMS = false
-    @Namespace private var legacyTabSelection
     @State private var composingMessage = false
     @State private var decliningCall: RelayCall?
     @State private var declineText = ""
@@ -103,7 +101,6 @@ struct EzcallApp: App {
     @AppStorage(EzcallLanguage.preference) private var language = EzcallLanguage.en
     @AppStorage(EzcallAppearance.preference) private var appearance = EzcallAppearance.system
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private struct PendingRedial: Equatable {
         let number: String
@@ -523,7 +520,6 @@ struct EzcallApp: App {
                 homeTabs
             }
             .onChange(of: tab) { selected in
-                if selected != .messages { lastCallTab = selected }
                 if selected != .contacts { choosingCallRecipient = false }
             }
             .task(id: visibleNewCallCount) {
@@ -662,158 +658,21 @@ struct EzcallApp: App {
         showRedialError = true
     }
 
+    @ViewBuilder
     private var homeTabs: some View {
-        ZStack {
-            // Keep the Calls navigation stack when switching to Messages.
-            phonePages
-                .opacity(tab == .messages ? 0 : 1)
-                .allowsHitTesting(tab != .messages)
-                .accessibilityHidden(tab == .messages)
-
-            if tab == .messages { homeContent(.messages) }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if tab == .messages {
-                if messagePath.isEmpty { messageDock }
-            } else {
-                if #available(iOS 26, *) {
-                    nativePhoneDock
-                } else {
-                    HStack(spacing: 8) {
-                        messageSwitch()
-                        callTabs()
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .environment(\.layoutDirection, .leftToRight)
-                }
-            }
-        }
-    }
-
-    private var phoneSelection: Binding<HomeTab> {
-        Binding(get: { tab == .messages ? lastCallTab : tab }, set: { if tab != .messages { tab = $0 } })
-    }
-
-    @available(iOS 26, *)
-    private var nativePhoneDock: some View {
-        nativeDock(
-            TabView(selection: phoneSelection) {
-                Tab("Calls", systemImage: HomeTab.recents.icon, value: .recents) { Color.clear }
-                Tab("Contacts", systemImage: HomeTab.contacts.icon, value: .contacts) { Color.clear }
-                Tab("Keypad", systemImage: HomeTab.keypad.icon, value: .keypad) { Color.clear }
-                Tab("Search", systemImage: HomeTab.search.icon, value: .search) { Color.clear }
-            }
-            .tabViewStyle(.tabBarOnly)
-            .tabBarMinimizeBehavior(.never)
-            .environment(\.layoutDirection, language.direction)
-        )
-    }
-
-    private let nativeDockHeight: CGFloat = 62
-    private let nativeDockVerticalOffset: CGFloat = 13
-    private var nativeDockClearance: CGFloat {
-        if #available(iOS 26, *) { nativeDockHeight - nativeDockVerticalOffset } else { 0 }
-    }
-
-    private func nativeDock<Content: View>(_ content: Content) -> some View {
-        HStack(spacing: 2) {
-            messageSwitch(diameter: nativeDockHeight).offset(y: nativeDockVerticalOffset)
-            content.frame(maxWidth: .infinity).frame(height: nativeDockHeight)
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 2)
-        .environment(\.layoutDirection, .leftToRight)
-    }
-
-    private var phonePages: some View {
-        TabView(selection: phoneSelection) {
-            ForEach(HomeTab.allCases.filter { $0 != .messages }, id: \.self) { item in
+        let tabs = TabView(selection: $tab) {
+            ForEach(HomeTab.allCases, id: \.self) { item in
                 homeContent(item)
-                    .toolbar(.hidden, for: .tabBar)
                     .tabItem { Label(LocalizedStringKey(item.rawValue), systemImage: item.icon) }
                     .tag(item)
             }
         }
-    }
-
-    @ViewBuilder
-    private var messageDock: some View {
-        if #available(iOS 26, *) {
-            nativeDock(
-                Group {
-                    if !selectingMessageThreads {
-                        messageDockActions(height: nativeDockHeight)
-                            // The floating system tab bar places a pill inside the tab view bounds.
-                            .padding(.horizontal, 21)
-                            .offset(y: nativeDockVerticalOffset)
-                    }
-                }
-            )
-        } else {
-            HStack(spacing: 8) {
-                messageSwitch()
-                if !selectingMessageThreads { messageDockActions(height: 50) }
-                else { Spacer(minLength: 0) }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-            .environment(\.layoutDirection, .leftToRight)
-        }
-    }
-
-    private func messageDockActions(height: CGFloat) -> some View {
-        MessageInboxActions(search: $messageSearch, canCompose: relay.isPaired, height: height) { composingMessage = true }
-            .environment(\.layoutDirection, language.direction)
-    }
-
-    private func messageSwitch(diameter: CGFloat = 50) -> some View {
-        Button(action: toggleMessages) {
-            Image(systemName: tab == .messages ? "message.fill" : "phone.fill")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(tab == .messages ? Color.accentColor : .primary)
-                .frame(width: diameter, height: diameter)
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(tab == .messages ? Text("Back to Calls") : Text("Messages"))
-        .capsuleGlass()
-    }
-
-    private func callTabs() -> some View {
-        HStack(spacing: 0) {
-            ForEach(HomeTab.allCases.filter { $0 != .messages }, id: \.self) { item in
-                Button { tab = item } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: item.icon).font(.body.weight(.semibold))
-                        Text(LocalizedStringKey(item.rawValue))
-                            .font(.caption.weight(.medium))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 50)
-                    .background {
-                        if tab == item {
-                            Capsule().fill(Color.accentColor.opacity(0.18))
-                                .matchedGeometryEffect(id: "selected-phone-tab", in: legacyTabSelection)
-                        }
-                    }
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(tab == item ? Color.accentColor : .primary)
-                .accessibilityLabel(LocalizedStringKey(item.rawValue))
-                .accessibilityAddTraits(tab == item ? .isSelected : [])
-            }
-        }
-        .padding(4)
-        .capsuleGlass()
         .environment(\.layoutDirection, language.direction)
-        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.83), value: tab)
-    }
-
-    private func toggleMessages() {
-        tab = tab == .messages ? lastCallTab : .messages
+        if #available(iOS 26, *) {
+            tabs.tabBarMinimizeBehavior(.never)
+        } else {
+            tabs
+        }
     }
 
     @ViewBuilder
@@ -821,7 +680,7 @@ struct EzcallApp: App {
         switch item {
         case .keypad:
             NavigationStack {
-                KeypadView(relay: relay, bottomClearance: nativeDockClearance)
+                KeypadView(relay: relay)
                     .navigationTitle("Keypad")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar(.hidden, for: .navigationBar)
@@ -852,23 +711,22 @@ struct EzcallApp: App {
                 homeActions(MessagesView(relay: relay, search: $messageSearch,
                                          selectingThreads: $selectingMessageThreads, filter: $messageFilter,
                                          showingScheduledSMS: $showingScheduledSMS), messages: true)
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        if messagePath.isEmpty && !selectingMessageThreads {
+                            MessageInboxActions(search: $messageSearch, canCompose: relay.isPaired) {
+                                composingMessage = true
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 4)
+                        }
+                    }
             }
-        }
-    }
-
-    @ViewBuilder
-    private func homeScrollContent<Content: View>(_ content: Content) -> some View {
-        if #available(iOS 26, *) {
-            // Give the final row room to scroll above the raised glass without shortening the list viewport.
-            content.contentMargins(.bottom, nativeDockClearance, for: .scrollContent)
-        } else {
-            content
         }
     }
 
     private func homeActions<Content: View>(_ content: Content, messages: Bool = false) -> some View {
         let rtl = language.direction == .rightToLeft
-        return homeScrollContent(content).toolbar {
+        return content.toolbar {
             ToolbarItem(placement: rtl ? .navigationBarTrailing : .navigationBarLeading) {
                 Button(action: openSettings) {
                     Image(systemName: "gearshape").font(.title3.weight(.semibold))
@@ -1667,7 +1525,6 @@ private struct KeypadView: View {
     @Environment(\.relaySceneID) private var sceneID
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     @ObservedObject var relay: RelayController
-    let bottomClearance: CGFloat
     @Environment(\.scenePhase) private var scenePhase
     @State private var phoneContacts: [RelayContact] = []
     @State private var contactRevision = 0
@@ -1718,7 +1575,7 @@ private struct KeypadView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let keypadSpace = CGSize(width: proxy.size.width, height: max(0, proxy.size.height - bottomClearance))
+            let keypadSpace = proxy.size
             let landscape = verticalSizeClass == .compact && keypadSpace.width >= 320
             ScrollView {
                 Group {
@@ -1740,7 +1597,6 @@ private struct KeypadView: View {
                         .frame(maxWidth: 540)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 4)
-                        .padding(.bottom, bottomClearance)
                     } else {
                         let key = Self.keySize(for: keypadSpace)
                         VStack(spacing: 0) {
@@ -1753,7 +1609,7 @@ private struct KeypadView: View {
                             Spacer(minLength: 16)
                             digitGrid(size: key, landscape: false)
                         }
-                        .padding(.bottom, 24 + bottomClearance)
+                        .padding(.bottom, 24)
                     }
                 }
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height)

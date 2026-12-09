@@ -15,6 +15,9 @@ android {
     bundle {
         language { enableSplit = false }
     }
+    androidResources {
+        localeFilters += listOf("en", "fa")
+    }
 
     defaultConfig {
         applicationId = "app.ezcall.android"

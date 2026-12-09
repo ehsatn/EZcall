@@ -599,7 +599,10 @@ open class ReceiverActivity : AppCompatActivity() {
                 intArrayOf(color(androidx.appcompat.R.attr.colorPrimary), color(MaterialR.attr.colorOnSurfaceVariant))
             )
             itemIconTintList = ColorStateList.valueOf(color(MaterialR.attr.colorOnSurface))
-            Destination.entries.forEach { tab -> menu.add(0, tab.ordinal + 1, 0, tab.title).setIcon(tab.icon) }
+            Destination.entries.forEach { tab ->
+                menu.add(0, tab.ordinal + 1, 0, tab.title).setIcon(tab.icon)
+                    .setContentDescription(getString(tab.title))
+            }
             selectedItemId = activeTab.ordinal + 1
             setOnItemSelectedListener { target ->
                 storeScrollPosition()

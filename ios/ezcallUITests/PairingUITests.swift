@@ -91,11 +91,16 @@ final class SettingsPreviewTests: XCTestCase {
         contacts.tap()
         XCTAssertTrue(app.navigationBars["Contacts"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Dana Example"].exists)
-        app.tabBars.buttons["Calls"].tap()
-        app.buttons["Messages"].firstMatch.tap()
+        let messages = app.tabBars.buttons["Messages"]
+        XCTAssertTrue(messages.isHittable)
+        messages.tap()
         XCTAssertTrue(app.navigationBars["Messages"].waitForExistence(timeout: 5))
+        XCTAssertTrue(messages.isSelected)
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "A retained message")).firstMatch.exists)
-        app.buttons["Back to Calls"].tap()
+        XCTAssertTrue(app.textFields["Search messages"].exists)
+        contacts.tap()
+        XCTAssertTrue(app.navigationBars["Contacts"].waitForExistence(timeout: 5))
+        app.tabBars.buttons["Calls"].tap()
         XCTAssertTrue(calls.waitForExistence(timeout: 5))
     }
 

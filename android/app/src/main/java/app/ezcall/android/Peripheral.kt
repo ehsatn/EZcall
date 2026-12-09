@@ -602,6 +602,16 @@ internal class Peripheral(
         }
     }
 
+    fun preparePreferredCallMedia(receiver: String?) {
+        links().filter { (receiver == null || it.id == receiver) &&
+            UplinkHealth.mediaPreference(appContext, it.id).usesCoC }.forEach { link ->
+            readyPeer(link.id)?.let { connection ->
+                link.cocRetryAfter = 0L
+                offerCoC(connection)
+            }
+        }
+    }
+
     fun selectMedia(media: CallMedia) {
         if (audioMedia != media) audioPeer?.let(::clearAudio)
         audioMedia = media

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="s_floating_call_controls">Floating call controls</string>
+    <string name="s_floating_call_description">Keep call audio controls within reach during calls</string>
+    <string name="s_floating_call_permission">Allow display over other apps</string>
+    <string name="s_floating_call_failed">Couldn\'t move call audio to this phone.</string>
+    <string name="s_floating_call_expanded">Expanded</string>
+    <string name="s_floating_call_collapsed">Collapsed</string>
+</resources>

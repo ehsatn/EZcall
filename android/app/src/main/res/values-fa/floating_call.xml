@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="s_floating_call_controls">کنترل شناور تماس</string>
+    <string name="s_floating_call_description">دسترسی به کنترل صدا در طول تماس</string>
+    <string name="s_floating_call_permission">اجازهٔ نمایش روی برنامه‌های دیگر</string>
+    <string name="s_floating_call_failed">انتقال صدای تماس به این گوشی انجام نشد.</string>
+    <string name="s_floating_call_expanded">باز</string>
+    <string name="s_floating_call_collapsed">بسته</string>
+</resources>

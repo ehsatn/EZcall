@@ -303,6 +303,7 @@ class MainActivity : AppCompatActivity() {
         navigation = BottomNavigationView(this).apply {
             for (destination in Page.entries) {
                 menu.add(0, destination.menuId, 0, destination.title).setIcon(destination.icon)
+                    .setContentDescription(getString(destination.title))
             }
             labelVisibilityMode = com.google.android.material.navigation.NavigationBarView.LABEL_VISIBILITY_LABELED
             setLabelMaxLines(2)
@@ -553,6 +554,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        shownAudio = null
         RelayState.refreshSharing?.invoke()
         renderSharing()
         lastState = null
@@ -608,6 +610,7 @@ class MainActivity : AppCompatActivity() {
             stopReconnectSpin()
             connectionTab.setIcon(if (reconnecting) R.drawable.ic_sender_update else Page.CONNECTION.icon)
             connectionTab.title = tabTitle
+            connectionTab.contentDescription = tabTitle
         }
         if (reconnecting && navigation.isShown && ValueAnimator.areAnimatorsEnabled()) {
             val icon = navigation.findViewById<View>(Page.CONNECTION.menuId)
@@ -1959,7 +1962,12 @@ class MainActivity : AppCompatActivity() {
             display.testPanel?.let { addAudioTestPanel(panel, it, ready, calibrating) }
             if (supportsPstn && (twoWayAudio || display.configured && display.method != null)) {
                 panel.addView(settingsGroup(settingsRow(R.drawable.ic_settings, getString(R.string.s_ui_ready_methods),
-                    getString(R.string.s_ui_ready_methods_detail), enabled = !display.busy, action = ::openAudioSetup)),
+                    getString(R.string.s_ui_ready_methods_detail), enabled = !display.busy, action = ::openAudioSetup),
+                    settingsRow(R.drawable.ic_headset, getString(R.string.s_floating_call_controls),
+                        getString(if (Settings.canDrawOverlays(this)) R.string.s_floating_call_description
+                            else R.string.s_floating_call_permission)) {
+                        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri()))
+                    }),
                     space(top = 12))
             }
             if (display.calibratedRoute != null && display.calibratedReceiver != null) {
