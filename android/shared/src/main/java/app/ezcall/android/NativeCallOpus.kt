@@ -24,11 +24,33 @@ internal class NativeCallOpus(packetLimit: Int) : Opus.CallEncoder {
     private external fun encodeFrame(state: Long, pcm: ByteArray, packet: ByteArray): Int
     private external fun close(state: Long)
 
+    class Decoder private constructor() : Opus.CallDecoder {
+        private val state = open().also { check(it != 0L) }
+
+        override fun decode(packet: ByteArray, outputWaitUs: Long): ByteArray? {
+            val pcm = ByteArray(Opus.FRAME_BYTES)
+            return pcm.takeIf { decodeFrame(state, packet, it) }
+        }
+
+        override fun release() = close(state)
+
+        private external fun open(): Long
+        private external fun decodeFrame(state: Long, packet: ByteArray, pcm: ByteArray): Boolean
+        private external fun close(state: Long)
+
+        companion object {
+            fun openOrNull(): Decoder? = if (available) runCatching { Decoder() }.getOrNull() else null
+        }
+    }
+
     companion object {
         const val CAPABILITY = "libopus_downlink"
 
         fun preferred(media: CallMedia, receiverSupportsLibOpus: Boolean, guided: Boolean) =
             media == CallMedia.COC && receiverSupportsLibOpus && !guided
+
+        fun acceptsDownlink(media: CallMedia?, offered: Boolean, paired: Boolean) =
+            media == CallMedia.COC && offered && !paired
 
         val available by lazy {
             try {

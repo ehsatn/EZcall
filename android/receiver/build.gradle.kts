@@ -7,6 +7,8 @@ android {
     compileSdk = 36
     sourceSets["main"].kotlin.srcDir("../shared/src/main/java")
     sourceSets["main"].res.srcDir("../shared/src/main/res")
+    sourceSets["main"].assets.directories.add("../shared/src/main/assets")
+    sourceSets["main"].jniLibs.directories.add("../shared/src/main/jniLibs")
     sourceSets["test"].resources.directories.add("../../tests")
     sourceSets["androidTest"].kotlin.directories.add("../shared/src/androidTest/java")
 
@@ -18,8 +20,8 @@ android {
         applicationId = "app.ezcall.receiver"
         minSdk = 29
         targetSdk = 36
-        versionCode = 48
-        versionName = "0.1.47"
+        versionCode = 49
+        versionName = "0.1.48"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "PLAY_DISTRIBUTION", "false")
     }

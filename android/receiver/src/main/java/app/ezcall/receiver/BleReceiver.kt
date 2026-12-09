@@ -30,6 +30,7 @@ import app.ezcall.android.AudioTestMetric
 import app.ezcall.android.BleAudioChannel
 import app.ezcall.android.CallMedia
 import app.ezcall.android.LanAudio
+import app.ezcall.android.NativeCallOpus
 import app.ezcall.android.Wire
 import app.ezcall.android.bleWriteRetryDelay
 import org.json.JSONObject
@@ -597,7 +598,10 @@ internal class BleReceiver(
                 .put("call_controls", "1").put("call_ownership", "1").put("device_name", Build.MODEL).put("lan_audio", "1")
                 .put(LanAudio.REFRESH_CAPABILITY, "1")
                 .put(SmsLanSync.CAPABILITY, "1")
-                .apply { if (rotated) put("rekey", "1") }
+                .apply {
+                    if (NativeCallOpus.available) put(NativeCallOpus.CAPABILITY, "1")
+                    if (rotated) put("rekey", "1")
+                }
             enqueue(keys.seal(ready.toString().toByteArray()))
             return
         }
