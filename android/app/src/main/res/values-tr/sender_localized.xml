@@ -1,4 +1,7 @@
 <resources>
+    <string name="s_shared_report_notice">Uygulamayı iyileştirmek için Gönderici ve bağlı Alıcılardan teknik test sonuçları EZcall’a gönderilir. Raporda telefon numarası, kişi, mesaj, eşleştirme anahtarı veya arama kaydı bulunmaz.</string>
+    <string name="s_shared_report_hint">Her iki telefonun sonuçlarını tek rapora eklemek için Alıcıyı bağlı tutun.</string>
+    <string name="s_shared_report_sent_sender_only">Gönderici raporu gönderildi. Alıcının sonuçlarını da eklemek için Alıcıyı bağlayıp raporu yeniden gönderin.</string>
     <string name="s_guide_sharing">Diğer telefonunuzun neleri alabileceğini seçin. Bir özelliği açtığınızda Android izin ister.</string>
     <string name="s_guide_link">Her iki telefonda Bluetooth’u açın. Bu telefonda «Yakındaki cihazlar» iznini verin, ardından alıcı telefondan QR kodunu tarayın.</string>
     <string name="s_guide_audio">Arama sesi için alıcı telefonu kullan</string>
