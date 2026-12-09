@@ -142,6 +142,7 @@
     <string name="s_wireless_allow_notice">Kablosuz hata ayıklama eşleştirme kodunu girmek için bildirimlere izin verin.</string>
     <string name="s_permission_denied">Android bu izin vermedi.</string>
     <string name="s_connection">Bağlantı</string>
+    <string name="s_connection_reconnecting">Yeniden bağlanıyor</string>
     <string name="s_call_alerts">Arama bildirimleri</string>
     <string name="s_caller_number">Çağrı Sayısı</string>
     <string name="s_call_control">Arama kontrolü</string>

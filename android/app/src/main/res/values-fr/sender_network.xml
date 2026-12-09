@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="s_sender_network_group">Réseau</string>
+    <string name="s_sender_network_group">Téléphone et réseau</string>
     <string name="s_sender_network_allow">Internet</string>
     <string name="s_sender_network_help">Le téléphone associé peut gérer les données mobiles, le point d’accès et désactiver le Wi-Fi. Configurez les commandes réseau pour autoriser l’accès.</string>
     <string name="s_tools_allow">Outils du téléphone</string>

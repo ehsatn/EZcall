@@ -1,0 +1,8 @@
+Google Material Design Icons — Android icon
+Source: https://github.com/google/material-design-icons/blob/master/src/action/android/materialicons/24px.svg
+License: Apache License, Version 2.0. The full license text is included in libadb-android-Apache-2.0.txt.
+The icon has been adapted to Android VectorDrawable format.
+
+The Android robot is reproduced or modified from work created and shared by Google
+and used according to terms described in the Creative Commons 3.0 Attribution License.
+https://creativecommons.org/licenses/by/3.0/

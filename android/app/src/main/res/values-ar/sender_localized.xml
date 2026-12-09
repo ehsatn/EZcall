@@ -142,6 +142,7 @@
     <string name="s_wireless_allow_notice">اسمح بالإشعارات لإدخال رمز الاقتران لتصحيح الأخطاء اللاسلكي.</string>
     <string name="s_permission_denied">لم يمنح أندرويد هذا الإذن.</string>
     <string name="s_connection">الاتصال</string>
+    <string name="s_connection_reconnecting">جارٍ إعادة الاتصال</string>
     <string name="s_call_alerts">تنبيهات المكالمات</string>
     <string name="s_caller_number">رقم المكالمة</string>
     <string name="s_call_control">التحكم في المكالمات</string>

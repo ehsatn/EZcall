@@ -1,5 +1,7 @@
 package app.ezcall.receiver
 
+import android.os.Handler
+import android.os.Looper
 import androidx.test.platform.app.InstrumentationRegistry
 import app.ezcall.android.ConnectionCheck
 import app.ezcall.android.DiagnosticReportWire
@@ -12,6 +14,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class ConnectionCheckTest {
     @Test
@@ -58,6 +62,37 @@ class ConnectionCheckTest {
             } finally {
                 ConnectionCheck.reset()
             }
+        }
+    }
+
+    @Test
+    fun optionalPingRetryKeepsTheOriginalAttemptAndAcceptsItsReply() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val finished = CountDownLatch(1)
+        val sent = mutableListOf<String>()
+        try {
+            instrumentation.runOnMainSync {
+                ConnectionCheck.reset(context)
+                ConnectionCheck.start(context, "android_receiver", true, null, ping = { id ->
+                    sent += id
+                    if (sent.size == 2) Handler(Looper.getMainLooper()).post { ConnectionCheck.reply(id) }
+                    true
+                }, reconnect = {}, retryPing = true, serviceRunning = { true },
+                    changed = { if (!ConnectionCheck.running) finished.countDown() })
+            }
+            assertTrue(finished.await(8, TimeUnit.SECONDS))
+            instrumentation.runOnMainSync {
+                assertEquals(2, sent.size)
+                assertEquals(sent[0], sent[1])
+                val attempts = checkNotNull(ConnectionCheck.report()).getJSONArray("attempts")
+                assertEquals(1, attempts.length())
+                val attempt = attempts.getJSONObject(0)
+                assertTrue(attempt.isNull("error"))
+                assertEquals(sent[0], attempt.getString("attempt_id"))
+            }
+        } finally {
+            instrumentation.runOnMainSync { ConnectionCheck.reset(context) }
         }
     }
 

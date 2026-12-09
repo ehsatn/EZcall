@@ -54,6 +54,7 @@ internal object ConnectionCheck {
     const val PONG_LOG_TAG = "EzcallPong"
     private val handler = Handler(Looper.getMainLooper())
     private var send: ((String) -> Boolean)? = null
+    private var retryPing = false
     private var authenticatedOnly: (() -> Boolean)? = null
     private var reconnect: (() -> Unit)? = null
     private var changed: (() -> Unit)? = null
@@ -97,7 +98,8 @@ internal object ConnectionCheck {
 
     fun start(context: Context, role: String, nearby: Boolean, blocked: LinkIssue?,
               ping: (String) -> Boolean, reconnect: () -> Unit,
-              authenticatedOnly: (() -> Boolean)? = null, serviceRunning: () -> Boolean, changed: () -> Unit) {
+              authenticatedOnly: (() -> Boolean)? = null, retryPing: Boolean = false,
+              serviceRunning: () -> Boolean, changed: () -> Unit) {
         if (running) return
         results.clear()
         this.context = context.applicationContext
@@ -106,6 +108,7 @@ internal object ConnectionCheck {
         profile = profile(context, role, nearby, serviceRunning())
         this.changed = changed
         send = ping
+        this.retryPing = retryPing
         this.authenticatedOnly = authenticatedOnly
         this.reconnect = reconnect
         begin(if (blocked == null) last.stage else LinkStage.PREREQUISITES)
@@ -256,10 +259,19 @@ internal object ConnectionCheck {
             }
             val waitSince = if (request == null) started else sentAt
             val waitFor = if (request == null) 16_000 else 6_000
-            if (SystemClock.elapsedRealtime() - waitSince >= waitFor) {
+            val waiting = SystemClock.elapsedRealtime() - waitSince
+            if (waiting >= waitFor) {
                 val timeout = failure ?: LinkSignal(stage, LinkIssue.TIMEOUT)
                 finish(timeout, retry = results.isEmpty())
             } else {
+                val id = request
+                if (retryPing && id != null && waiting >= 3_000 && failure == null) {
+                    retryPing = false
+                    if (runCatching { ping(id) }.getOrDefault(false)) {
+                        record("ping_sent")
+                        Log.i(PONG_LOG_TAG, "attempt=$id ping_retry_queued")
+                    }
+                }
                 handler.postDelayed(this, 250)
             }
         }
@@ -303,6 +315,7 @@ internal object ConnectionCheck {
     private fun clearPending() {
         request = null
         send = null
+        retryPing = false
         authenticatedOnly = null
         reconnect = null
         serviceRunning = null

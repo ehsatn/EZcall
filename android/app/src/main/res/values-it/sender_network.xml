@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="s_sender_network_group">Rete</string>
+    <string name="s_sender_network_group">Telefono e rete</string>
     <string name="s_sender_network_allow">Internet</string>
     <string name="s_sender_network_help">Il telefono abbinato può gestire i dati mobili e l’hotspot e spegnere il Wi-Fi. Configura i controlli di rete per concedere l’accesso.</string>
     <string name="s_tools_allow">Strumenti del telefono</string>

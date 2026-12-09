@@ -11,7 +11,7 @@
     <string name="s_ui_new_qr">Mostrar un código QR nuevo</string>
     <string name="s_ui_bluetooth_off">Activa Bluetooth para continuar.</string>
     <string name="s_ui_test_connect">Conecta un teléfono receptor para probar el audio.</string>
-    <string name="s_ui_start_test">Iniciar prueba</string>
+    <string name="s_ui_automatic_setup">Configuración automática</string>
     <string name="s_ui_no_test">Todavía no hay ninguna prueba</string>
     <string name="s_ui_back_to_audio">Volver a Audio</string>
     <string name="s_ui_audio_setup_choices">Shizuku, depuración inalámbrica o USB</string>
@@ -42,7 +42,6 @@
     <string name="s_audio_two_way_required">Las llamadas requieren audio bidireccional.</string>
     <string name="s_audio_restart">Reiniciar audio</string>
     <string name="s_audio_handset_only">Audio solo en este teléfono</string>
-    <string name="s_sharing_advanced">Avanzado</string>
     <string name="s_permission_needed_short">Permiso necesario</string>
     <string name="s_phone_app_optional">Espera, retención y transferencia</string>
     <string name="s_call_alerts_required">Activa los avisos de llamadas</string>

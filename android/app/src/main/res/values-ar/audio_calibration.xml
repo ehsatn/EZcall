@@ -1,4 +1,7 @@
 <resources>
+    <string name="s_calibration_make_call">أجرِ مكالمة تجريبية</string>
+    <string name="s_calibration_waiting_call">بانتظار مكالمتك</string>
+    <string name="s_calibration_call_steps">١. اتصل من هاتف ثالث برقم شريحة هذا الهاتف الذي يعمل بنظام Android.\n\n٢. أجب عن المكالمة في ezcall على الهاتف المستقبِل.\n\n٣. أبقِ المكالمة مفتوحة واتبع تعليمات الاستماع والتحدث على الهاتف المستقبِل.</string>
     <string name="s_calibration_intro">اضبط الصوت في الاتجاهين عبر مكالمة حقيقية مع هاتف ثالث.</string>
     <string name="s_calibration_start">بدء الإعداد التلقائي</string>
     <string name="s_calibration_help">%1$s\n\nأبعد هاتف الإرسال عن مكان المحادثة. اتبع إرشادات الاستماع والتحدث على الهاتف المستقبِل. أبقِ المكالمة مفتوحة أثناء فحص المسارات.</string>
@@ -7,8 +10,7 @@
     <string name="s_calibration_speak">تحدث الآن على الهاتف المستقبِل. توقف قليلاً بين الجمل، ثم اطلب من الطرف الآخر الرد.</string>
     <string name="s_calibration_passed">تم تأكيد الصوت في الاتجاهين. حُفظ المسار لهذين الهاتفين. يمكنك إنهاء المكالمة.</string>
     <string name="s_calibration_failed">تعذّر تأكيد الصوت في الاتجاهين تلقائيًا على هذا الهاتف. أرسل تقرير تشخيص أو أعد المحاولة.</string>
-    <string name="s_calibration_saved">مسار صوت المكالمة المحفوظ</string>
-    <string name="s_calibration_saved_detail">%1$s · %2$s. اضغط لإعادة الإعداد.</string>
+    <string name="s_calibration_saved">الإعداد المفضّل</string>
     <string name="s_calibration_gatt">بلوتوث GATT</string>
     <string name="s_calibration_update_receiver">حدّث تطبيق ezcall على الهاتف المستقبِل لاستخدام الإعداد التلقائي. لا تزال المكالمات العادية متاحة.</string>
     <string name="s_calibration_audio_unavailable">لا يتيح أندرويد مسار صوت المكالمة على هذا الهاتف. يمكنك إرسال تقرير تشخيص.</string>

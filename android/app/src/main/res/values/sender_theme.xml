@@ -3,6 +3,7 @@
         <item name="android:windowBackground">@color/sender_surface</item>
         <item name="colorSurface">@color/sender_surface</item>
         <item name="colorSurfaceContainerLow">@color/sender_card</item>
+        <item name="materialCardViewFilledStyle">@style/Widget.ezcall.SenderCard</item>
     </style>
     <color name="sender_surface">#F5F6FA</color>
     <color name="sender_card">#EEF1F8</color>
@@ -10,24 +11,15 @@
     <color name="sender_welcome_description">#E0E9FF</color>
     <color name="sender_welcome_button_ink">#15398B</color>
     <color name="sender_hero_blue">#174AC0</color>
-    <color name="sender_forget_ink">#B42318</color>
     <color name="sender_qr_border">#C9D2E3</color>
-    <style name="TextAppearance.ezcall.SenderHeadline" parent="TextAppearance.ezcall.HeadlineLarge">
-        <item name="android:textSize">39sp</item>
-        <item name="android:lineHeight" tools:targetApi="28">46sp</item>
-        <item name="android:textFontWeight" tools:targetApi="28">700</item>
-        <item name="android:letterSpacing">-0.025</item>
+    <style name="Widget.ezcall.SenderCard" parent="Widget.Material3.CardView.Filled">
+        <item name="cardBackgroundColor">?attr/colorSurfaceContainerLow</item>
     </style>
-    <style name="TextAppearance.ezcall.SenderStatus" parent="TextAppearance.ezcall.TitleLarge">
-        <item name="android:textSize">28sp</item>
-        <item name="android:textFontWeight" tools:targetApi="28">700</item>
-    </style>
-    <style name="Widget.ezcall.SenderWallet" parent="Widget.ezcall.SupportCard">
+    <style name="Widget.ezcall.SenderWallet" parent="Widget.ezcall.SenderCard">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="strokeWidth">0dp</item>
     </style>
-    <style name="TextAppearance.ezcall.SenderWelcome" parent="TextAppearance.ezcall.SenderHeadline">
+    <style name="TextAppearance.ezcall.SenderWelcome" parent="TextAppearance.ezcall.HeadlineLarge">
         <item name="android:textSize">44sp</item>
         <item name="android:lineHeight" tools:targetApi="28">48sp</item>
         <item name="android:textFontWeight" tools:targetApi="28">500</item>
@@ -36,8 +28,8 @@
         <item name="android:textSize">24sp</item>
         <item name="android:textFontWeight" tools:targetApi="28">500</item>
     </style>
-    <style name="ThemeOverlay.ezcall.SenderOutlinedButton" parent="">
-        <item name="materialButtonStyle">@style/Widget.Material3.Button.OutlinedButton</item>
+    <style name="ThemeOverlay.ezcall.SenderSettingChip" parent="">
+        <item name="chipStyle">@style/Widget.Material3.Chip.Assist</item>
     </style>
     <style name="Theme.ezcall.CallAudioOverlay" parent="Theme.ezcall.Sender">
         <item name="materialButtonStyle">@style/Widget.Material3.Button.ElevatedButton</item>

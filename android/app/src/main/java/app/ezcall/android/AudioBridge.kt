@@ -98,8 +98,8 @@ internal object AudioBridge {
         return id to ByteArray(buffer.remaining()).also { buffer.get(it) }
     }
 
-    internal fun telephonyAudioUnavailable(interceptable: Boolean, mode: Int?, hasOutput: Boolean?) =
-        !interceptable && mode == MODE_IN_CALL && hasOutput == false
+    internal fun telephonyAudioUnavailable(interceptable: Boolean?, mode: Int?, hasOutput: Boolean?) =
+        interceptable == false && mode == MODE_IN_CALL && hasOutput == false
 
     internal data class CallStart(val mode: Int, val fastCapture: Boolean, val isolateHandset: Boolean) {
         fun encode(): ByteArray {

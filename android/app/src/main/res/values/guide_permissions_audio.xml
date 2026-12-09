@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="s_setup_device_permissions">Device permissions</string>
-    <string name="s_sharing_permissions">Apply permissions</string>
+    <string name="s_sharing_permissions">Apply all permissions</string>
     <string name="s_sharing_permissions_continue">Allow permissions and continue</string>
     <string name="s_sharing_permissions_detail">Android will ask you to confirm the selected changes and any nearby-device access needed for setup.</string>
     <string name="s_guide_audio_test_intro">Test both audio modes with a third phone. Your results will guide the choice of call audio mode.</string>

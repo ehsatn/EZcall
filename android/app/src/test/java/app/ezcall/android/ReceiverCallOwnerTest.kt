@@ -7,13 +7,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReceiverCallOwnerTest {
-    @Test fun connectionTestSkipsLegacyLinksEvenWhenTheyComeFirst() {
+    @Test fun receiverPlatformFollowsAuthenticatedRoleAndRecognizesLegacyDeviceNames() {
+        assertEquals(ReceiverPlatform.ANDROID, ReceiverPlatform.detect("android_receiver", "iPhone"))
+        assertEquals(ReceiverPlatform.IOS, ReceiverPlatform.detect("iphone_receiver", "Living room"))
+        assertEquals(ReceiverPlatform.IOS, ReceiverPlatform.detect(null, "Maryam’s iPhone 15"))
+        assertEquals(ReceiverPlatform.ANDROID, ReceiverPlatform.detect(null, "Android Receiver"))
+        assertNull(ReceiverPlatform.detect(null, "Living room"))
+    }
+
+    @Test fun connectionTestTargetsOnlyTheSelectedReceiver() {
         val legacy = ReceiverLink("old")
         val updated = ReceiverLink("new", supportsPingReply = true)
-        assertNull(connectionTestTarget(emptyList()))
-        assertNull(connectionTestTarget(listOf(legacy)))
-        assertEquals(updated, connectionTestTarget(listOf(legacy, updated)))
-        assertNull(connectionTestTarget(listOf(ReceiverLink(updated.id))))
+        val other = ReceiverLink("other", supportsPingReply = true)
+        assertNull(connectionTestTarget(emptyList(), updated.id))
+        assertNull(connectionTestTarget(listOf(legacy, updated), legacy.id))
+        assertEquals(updated, connectionTestTarget(listOf(legacy, other, updated), updated.id))
+        assertNull(connectionTestTarget(listOf(other), updated.id))
     }
 
     @Test fun onlyAnOptedInConnectionGetsAudioRetryNotices() {

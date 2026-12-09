@@ -29,6 +29,29 @@ class BleSubscriptionTest {
         assertTrue(SenderFirmware.profile("SM-A055F", "A175FXXU7DZJ7").pauseDiscoveryForAudio)
     }
 
+    @Test fun onlyTheReportedNothingBuildDefersOtherPeersAndSkipsThePhyRequest() {
+        val affected = SenderFirmware.profile("A142", "2611121938")
+        val otherBuild = SenderFirmware.profile("A142", "2612031127")
+        assertFalse(affected.requestFasterPhy)
+        assertFalse(affected.allowsBulkSync(audioActive = true, audioPeer = false))
+        assertTrue(affected.allowsBulkSync(audioActive = false, audioPeer = false))
+        assertTrue(otherBuild.requestFasterPhy)
+        assertTrue(otherBuild.allowsBulkSync(audioActive = true, audioPeer = false))
+        assertFalse(otherBuild.allowsBulkSync(audioActive = true, audioPeer = true))
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("other", "2611121938"))
+    }
+
+    @Test fun redmi14cOnlyPacesContinuingBulkIndicationsOutsideCallAudio() {
+        val affected = SenderFirmware.profile("2409BRN2CY", "OS3.0.307.0.WGTMIXM")
+        val otherBuild = SenderFirmware.profile("2409BRN2CY", "OS3.0.308.0.WGTMIXM")
+        assertEquals(0L, affected.bulkIndicationDelayMs(900, 180, audioActive = false))
+        assertEquals(15L, affected.bulkIndicationDelayMs(1_080, 180, audioActive = false))
+        assertEquals(0L, affected.bulkIndicationDelayMs(1_260, 180, audioActive = false))
+        assertEquals(15L, affected.bulkIndicationDelayMs(1_040, 20, audioActive = false))
+        assertEquals(0L, affected.bulkIndicationDelayMs(1_080, 180, audioActive = true))
+        assertEquals(0L, otherBuild.bulkIndicationDelayMs(1_080, 180, audioActive = false))
+    }
+
     @Test fun audioRequiresBothSubscriptionAndAUsableMtu() {
         assertFalse(bleAudioAvailable(subscribed = true, mtu = 23))
         assertFalse(bleAudioAvailable(subscribed = false, mtu = 293))

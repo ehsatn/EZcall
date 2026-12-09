@@ -84,7 +84,7 @@ internal class Peripheral(
     private val appContext = context.applicationContext
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val mtuStore = context.getSharedPreferences("ble_link", Context.MODE_PRIVATE)
-    private val pauseDiscoveryForAudio = SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL).pauseDiscoveryForAudio
+    private val firmware = SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL)
     private val linkMtu = mutableMapOf<BluetoothDevice, Int>()
     private val carriedLinks = mutableSetOf<BluetoothDevice>()
     private val advertiser = manager.adapter?.bluetoothLeAdvertiser
@@ -489,7 +489,9 @@ internal class Peripheral(
                         connection.outputTrace = null
                         connection.outputPongId = null
                     }
-                    pumpAvailable(connection)
+                    val gap = if (connection.outputIsSnapshot && connection.output != null)
+                        firmware.bulkIndicationDelayMs(connection.offset, connection.capacity, audioActive) else 0L
+                    if (gap > 0) deferControlSend(connection, gap) else pumpAvailable(connection)
                 } else disconnect(connection, "Gatt indication completion failed, status=$status")
             }
         }
@@ -722,12 +724,12 @@ internal class Peripheral(
             audioDelivery = if (active) AudioDelivery(audioPeer?.mtu) else null
             audioActive = active
             // Avoid toggling advertising at the call boundary on the affected A17 firmware.
-            if (active && pauseDiscoveryForAudio) {
+            if (active && firmware.pauseDiscoveryForAudio) {
                 pauseAdvertisingSet()
                 trace("GATT discovery paused during call audio")
             } else if (active) {
                 trace("GATT discovery stays active during call audio")
-            } else if (resumeDiscovery && pauseDiscoveryForAudio) {
+            } else if (resumeDiscovery && firmware.pauseDiscoveryForAudio) {
                 if (advertisement == null) advertise() else handler.post(resumeAdvertising)
                 trace("GATT discovery resumed after call audio")
             }
@@ -837,7 +839,7 @@ internal class Peripheral(
             trace(if (compact) "Secure link authenticated with compact ready" else "Secure link authenticated")
             journal(ConnectionJournal.Code.BLE_AUTHENTICATED,
                 "mtu=${connection.mtu}, links=${peers.values.count { it.ready }}, audio=${connection.audioAvailable}")
-            if (manager.adapter?.isLe2MPhySupported == true) {
+            if (firmware.requestFasterPhy && manager.adapter?.isLe2MPhySupported == true) {
                 // A faster PHY reduces airtime for the same audio packet when both phones support it.
                 runCatching {
                     server?.setPreferredPhy(connection.device, BluetoothDevice.PHY_LE_2M_MASK,
@@ -857,7 +859,7 @@ internal class Peripheral(
                     }
                 }, 1_000)
             }
-            if (CallAudio.Setup.mediaPreference(appContext) != CallMediaPreference.WIFI) offerCoC(connection)
+            if (UplinkHealth.mediaPreference(appContext, link.id).usesCoC) offerCoC(connection)
             return
         }
         if (message.optString("type") == BleAudioChannel.BOUND) {
@@ -980,7 +982,7 @@ internal class Peripheral(
         disconnect(connection, "Handshake timed out, subscribed=${connection.subscribed}, hello=${connection.session != null}")
     }
 
-    private fun canAdvertise() = serviceAdded && !(audioActive && pauseDiscoveryForAudio)
+    private fun canAdvertise() = serviceAdded && !(audioActive && firmware.pauseDiscoveryForAudio)
 
     private inner class AccessoryAdvertisement(private val includeName: Boolean) : AdvertisingSetCallback() {
         var set: AdvertisingSet? = null
@@ -1195,7 +1197,8 @@ internal class Peripheral(
         try {
             if (connection.output == null) {
                 val urgent = connection.urgent.pollFirst()
-                val next = urgent ?: (if (audioActive && connection === audioPeer) null else connection.normal.pollFirst())
+                val next = urgent ?: (if (firmware.allowsBulkSync(audioActive, connection === audioPeer))
+                    connection.normal.pollFirst() else null)
                     ?: return
                 connection.outputIsSnapshot = urgent == null
                 connection.queuedBytes -= next.bytes.size
@@ -1214,15 +1217,12 @@ internal class Peripheral(
             connection.outputTrace?.let { (log, label, queuedAt) ->
                 log.add("BLE TX $label indication submit: offset=${connection.offset}..$end/${packet.size} status=$status queued=${connection.submittedAt - queuedAt}ms")
             }
-            val delay = bleWriteRetryDelay(status, Build.VERSION.SDK_INT < 33, connection.busyRetries)
+            // Only retry a rejected submission. An error in the later callback leaves fragment delivery ambiguous.
+            val delay = bleWriteRetryDelay(status, Build.VERSION.SDK_INT < 33, connection.busyRetries,
+                retryDisconnected = connection.ready)
             if (delay != null) {
                 connection.busyRetries++
-                connection.retryingSend = true
-                handler.postDelayed({
-                    connection.retryingSend = false
-                    pump(connection, afterAudio = afterAudio)
-                }, delay)
-                pumpAvailable(connection)
+                deferControlSend(connection, delay, afterAudio)
                 return
             }
             if (status != BluetoothStatusCodes.SUCCESS) {
@@ -1238,10 +1238,19 @@ internal class Peripheral(
             }
             connection.busyRetries = 0
             connection.offset = end
-            watch(connection, "Gatt indication timed out at offset $end")
+            watch(connection, "Gatt indication timed out at offset $end, bulk=${connection.outputIsSnapshot}")
         } catch (error: Exception) {
             disconnect(connection, "Outgoing frame failed: ${error.javaClass.simpleName}")
         }
+    }
+
+    private fun deferControlSend(connection: Peer, delay: Long, afterAudio: Boolean = false) {
+        connection.retryingSend = true
+        handler.postDelayed({
+            connection.retryingSend = false
+            pump(connection, afterAudio = afterAudio)
+        }, delay)
+        pumpAvailable(connection)
     }
 
     private fun watch(connection: Peer, reason: String) {

@@ -11,7 +11,8 @@ internal class ReceiverLink(val id: String, val supportsPingReply: Boolean = fal
         if (!retrying) "audio_stop" else "audio_retry".takeIf { supportsAudioRetry }
 }
 
-internal fun connectionTestTarget(links: List<ReceiverLink>) = links.firstOrNull { it.supportsPingReply }
+internal fun connectionTestTarget(links: List<ReceiverLink>, receiverId: String) =
+    links.firstOrNull { it.id == receiverId && it.supportsPingReply }
 
 internal fun selectReceiverCredential(request: ByteArray, saved: List<ReceiverCredential>,
                                       enrollment: ReceiverCredential?, legacyReserved: Boolean): ReceiverCredential? {

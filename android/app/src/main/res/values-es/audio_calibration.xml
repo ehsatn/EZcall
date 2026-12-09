@@ -1,4 +1,7 @@
 <resources>
+    <string name="s_calibration_make_call">Haz una llamada de prueba</string>
+    <string name="s_calibration_waiting_call">Esperando tu llamada</string>
+    <string name="s_calibration_call_steps">1. Desde un tercer teléfono, llama al número de la SIM de este teléfono Android.\n\n2. Contesta en ezcall en el teléfono receptor.\n\n3. Mantén la llamada abierta y sigue las indicaciones para escuchar y hablar en el teléfono receptor.</string>
     <string name="s_calibration_intro">Configura el audio en ambos sentidos con una llamada real a un tercer teléfono.</string>
     <string name="s_calibration_start">Iniciar configuración automática</string>
     <string name="s_calibration_help">%1$s\n\nMantén el teléfono emisor lejos de la conversación. Sigue las instrucciones para escuchar y hablar en el receptor. Mantén la llamada abierta mientras se comprueban las rutas.</string>
@@ -7,8 +10,7 @@
     <string name="s_calibration_speak">Habla ahora en el receptor. Haz pausas entre frases y pide a la otra persona que responda.</string>
     <string name="s_calibration_passed">Se confirmó el audio en ambos sentidos. La ruta se guardó para este par de teléfonos. Ya puedes colgar.</string>
     <string name="s_calibration_failed">La configuración automática no pudo verificar el audio en ambos sentidos. Envía un informe de diagnóstico o vuelve a intentarlo.</string>
-    <string name="s_calibration_saved">Ruta de audio guardada</string>
-    <string name="s_calibration_saved_detail">%1$s · %2$s. Toca para volver a configurar.</string>
+    <string name="s_calibration_saved">Ajuste preferido</string>
     <string name="s_calibration_gatt">Bluetooth GATT</string>
     <string name="s_calibration_update_receiver">Actualiza ezcall en el teléfono receptor para usar la configuración automática. Las llamadas habituales siguen disponibles.</string>
     <string name="s_calibration_audio_unavailable">Android no ofrece una ruta de audio de llamada en este teléfono. Puedes enviar un informe de diagnóstico.</string>

@@ -35,6 +35,7 @@ class DeviceProfileTest {
         assertEquals(false, DeviceProfile.interceptable("Interceptable: false mode=0"))
         assertNull(DeviceProfile.interceptable(null))
         assertNull(DeviceProfile.interceptable("no component line"))
+        assertNull(DeviceProfile.interceptable("Interceptable: null mode=2 telephony tx=false rx=true"))
     }
 
     @Test fun namesExitReasons() {

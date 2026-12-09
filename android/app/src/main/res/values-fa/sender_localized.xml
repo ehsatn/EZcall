@@ -141,6 +141,7 @@
     <string name="s_wireless_allow_notice">برای وارد کردن کد اشکال‌زدایی بی‌سیم، اعلان‌ها را مجاز کنید.</string>
     <string name="s_permission_denied">اندروید این دسترسی را تأیید نکرد.</string>
     <string name="s_connection">اتصال</string>
+    <string name="s_connection_reconnecting">در حال اتصال مجدد</string>
     <string name="s_call_alerts">اعلان تماس</string>
     <string name="s_caller_number">شمارهٔ تماس‌گیرنده</string>
     <string name="s_call_control">کنترل تماس</string>

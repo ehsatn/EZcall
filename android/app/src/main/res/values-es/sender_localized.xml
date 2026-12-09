@@ -142,6 +142,7 @@
     <string name="s_wireless_allow_notice">Permite las notificaciones para introducir el código de vinculación de la depuración inalámbrica.</string>
     <string name="s_permission_denied">Android no concedió esta autorización.</string>
     <string name="s_connection">Conexión</string>
+    <string name="s_connection_reconnecting">Reconectando</string>
     <string name="s_call_alerts">Avisos de llamadas</string>
     <string name="s_caller_number">Número de llamadas</string>
     <string name="s_call_control">Control de llamadas</string>

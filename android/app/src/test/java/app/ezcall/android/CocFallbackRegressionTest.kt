@@ -92,6 +92,13 @@ class CocFallbackRegressionTest {
         assertEquals(CallMedia.COC, select(hybrid, CallMedia.COC, true, 96, false, true))
     }
 
+    @Test fun forcedGattIgnoresAStaleCoCPinAndWaitsForGatt() {
+        val select = RelayService.CoCGattRecovery.Companion::selectForAttempt
+        val gatt = CallMediaPreference.only(CallMedia.GATT)
+        assertEquals(CallMedia.GATT, select(gatt, CallMedia.COC, true, 96, true, true))
+        assertNull(select(gatt, CallMedia.COC, true, 0, true, true))
+    }
+
     @Test fun aCoCCloseDuringStreamTeardownCanDowngradeAtTheNextAttempt() {
         val select = RelayService.CoCGattRecovery.Companion::selectForAttempt
         val hybrid = CallMediaPreference.HYBRID

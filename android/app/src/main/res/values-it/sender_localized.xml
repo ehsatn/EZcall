@@ -142,6 +142,7 @@
     <string name="s_wireless_allow_notice">Consenti le notifiche per inserire il codice di abbinamento del debug wireless.</string>
     <string name="s_permission_denied">Android non ha dato il permesso.</string>
     <string name="s_connection">Connessione</string>
+    <string name="s_connection_reconnecting">Riconnessione</string>
     <string name="s_call_alerts">Avvisi di chiamata</string>
     <string name="s_caller_number">Numero di chiamata</string>
     <string name="s_call_control">Controllo chiamate</string>

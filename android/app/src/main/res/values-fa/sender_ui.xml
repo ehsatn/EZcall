@@ -11,7 +11,7 @@
     <string name="s_ui_new_qr">نمایش کد QR جدید</string>
     <string name="s_ui_bluetooth_off">برای ادامه، بلوتوث را روشن کنید.</string>
     <string name="s_ui_test_connect">برای آزمایش صدا، یک گوشی گیرنده را وصل کنید.</string>
-    <string name="s_ui_start_test">شروع آزمایش</string>
+    <string name="s_ui_automatic_setup">تنظیم خودکار</string>
     <string name="s_ui_no_test">هنوز آزمایشی انجام نشده</string>
     <string name="s_ui_back_to_audio">بازگشت به صدا</string>
     <string name="s_ui_audio_setup_choices">Shizuku، اشکال‌زدایی بی‌سیم یا USB</string>
@@ -37,7 +37,6 @@
     <string name="s_audio_two_way_required">تماس به صدای دوطرفه نیاز دارد.</string>
     <string name="s_audio_restart">راه‌اندازی دوبارهٔ صدا</string>
     <string name="s_audio_handset_only">صدا فقط روی این گوشی</string>
-    <string name="s_sharing_advanced">پیشرفته</string>
     <string name="s_permission_needed_short">مجوز لازم است</string>
     <string name="s_phone_app_optional">نگه‌داشتن، انتظار و انتقال تماس</string>
     <string name="s_call_alerts_required">اعلان تماس لازم است</string>

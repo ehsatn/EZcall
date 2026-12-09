@@ -11,7 +11,7 @@
     <string name="s_ui_new_qr">Show a new QR code</string>
     <string name="s_ui_bluetooth_off">Turn on Bluetooth to continue.</string>
     <string name="s_ui_test_connect">Connect a receiving phone to run the audio test.</string>
-    <string name="s_ui_start_test">Start test</string>
+    <string name="s_ui_automatic_setup">Automatic setup</string>
     <string name="s_ui_no_test">No test yet</string>
     <string name="s_ui_back_to_audio">Back to audio</string>
     <string name="s_ui_audio_setup_choices">Shizuku, Wireless debugging, or USB</string>
@@ -37,7 +37,6 @@
     <string name="s_audio_two_way_required">Calls need two-way audio.</string>
     <string name="s_audio_restart">Restart audio</string>
     <string name="s_audio_handset_only">Phone audio only</string>
-    <string name="s_sharing_advanced">Advanced</string>
     <string name="s_permission_needed_short">Permission needed</string>
     <string name="s_phone_app_optional">Hold, waiting &amp; transfer</string>
     <string name="s_call_alerts_required">Call alerts required</string>

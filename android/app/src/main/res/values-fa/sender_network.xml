@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="s_sender_network_group">شبکه</string>
+    <string name="s_sender_network_group">تلفن و شبکه</string>
     <string name="s_sender_network_allow">اینترنت</string>
     <string name="s_sender_network_help">گوشی جفت‌شده می‌تواند دادهٔ همراه، هات‌اسپات و شبکهٔ وای‌فای را کنترل کند. برای دادن دسترسی اندروید، کنترل‌های شبکه را راه‌اندازی کنید.</string>
     <string name="s_sender_network_setup">راه‌اندازی کنترل‌های شبکه</string>

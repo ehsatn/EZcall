@@ -142,6 +142,7 @@
     <string name="s_wireless_allow_notice">Autorisez les notifications pour saisir le code de jumelage du débogage sans fil.</string>
     <string name="s_permission_denied">Android n’a pas donné cette autorisation.</string>
     <string name="s_connection">Connexion</string>
+    <string name="s_connection_reconnecting">Reconnexion</string>
     <string name="s_call_alerts">Alertes d’appel</string>
     <string name="s_caller_number">Numéro d\'appel</string>
     <string name="s_call_control">Contrôle des appels</string>

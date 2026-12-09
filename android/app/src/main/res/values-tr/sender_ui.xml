@@ -11,7 +11,7 @@
     <string name="s_ui_new_qr">Yeni QR kodu göster</string>
     <string name="s_ui_bluetooth_off">Devam etmek için Bluetooth’u aç.</string>
     <string name="s_ui_test_connect">Ses testi için bir alıcı telefon bağla.</string>
-    <string name="s_ui_start_test">Testi başlat</string>
+    <string name="s_ui_automatic_setup">Otomatik kurulum</string>
     <string name="s_ui_no_test">Henüz test yapılmadı</string>
     <string name="s_ui_back_to_audio">Ses ekranına dön</string>
     <string name="s_ui_audio_setup_choices">Shizuku, kablosuz hata ayıklama veya USB</string>
@@ -42,7 +42,6 @@
     <string name="s_audio_two_way_required">Aramalar çift yönlü ses gerektirir.</string>
     <string name="s_audio_restart">Sesi yeniden başlat</string>
     <string name="s_audio_handset_only">Ses yalnızca bu telefonda</string>
-    <string name="s_sharing_advanced">Gelişmiş</string>
     <string name="s_permission_needed_short">İzin gerekli</string>
     <string name="s_phone_app_optional">Bekletme, çağrı bekletme ve aktarma</string>
     <string name="s_call_alerts_required">Arama bildirimleri gerekli</string>

@@ -141,6 +141,7 @@
     <string name="s_wireless_allow_notice">Allow notifications to enter the Wireless debugging pairing code.</string>
     <string name="s_permission_denied">Android did not grant this permission.</string>
     <string name="s_connection">Connection</string>
+    <string name="s_connection_reconnecting">Reconnecting</string>
     <string name="s_call_alerts">Call alerts</string>
     <string name="s_caller_number">Caller number</string>
     <string name="s_call_control">Call control</string>

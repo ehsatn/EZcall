@@ -8,6 +8,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RelayRecoveryTest {
+    @Test fun reconnectingRequiresAnUnpausedPairedReceiverAndBluetooth() {
+        val receiver = ReceiverDevice("receiver", "iPhone", connected = false, paused = false)
+        val waiting = RelayState(running = true, receivers = listOf(receiver))
+        assertTrue(waiting.reconnectingReceiver)
+        assertFalse(waiting.copy(connected = true).reconnectingReceiver)
+        assertFalse(waiting.copy(running = false).reconnectingReceiver)
+        assertFalse(waiting.copy(qr = "pairing").reconnectingReceiver)
+        assertFalse(waiting.copy(detail = "Waiting for Bluetooth to turn on.").reconnectingReceiver)
+        assertFalse(waiting.copy(receivers = listOf(receiver.copy(paused = true))).reconnectingReceiver)
+        assertFalse(waiting.copy(receivers = emptyList()).reconnectingReceiver)
+    }
+
     @Test fun endedCallReceiptOnlyReplaysToItsReceiverWithinTheRecoveryWindow() {
         val receipt = RelayService.LegacyEnd("ended", "iphone", 30_000L)
         assertTrue(receipt.matches("iphone", "ended", 29_999L))
@@ -115,6 +127,14 @@ class RelayRecoveryTest {
         assertEquals(listOf(40L, 80L, 160L, 320L, 320L, 320L, 320L, 320L, null), delays)
         assertEquals(40L, bleWriteRetryDelay(unknown, legacy = true, attempts = 0))
         assertNull(bleWriteRetryDelay(unknown, legacy = false, attempts = 0))
+    }
+
+    @Test fun authenticatedGattIndicationCanWaitForATransientDisconnectStatus() {
+        val disconnected = GATT_SUBMIT_DEVICE_NOT_CONNECTED
+        assertNull(bleWriteRetryDelay(disconnected, legacy = false, attempts = 0))
+        assertEquals(listOf(40L, 80L, 160L, null), (0..3).map {
+            bleWriteRetryDelay(disconnected, legacy = false, attempts = it, retryDisconnected = true)
+        })
     }
 
     @Test fun retriesBackOffAndKeepTryingAtTheLimit() {

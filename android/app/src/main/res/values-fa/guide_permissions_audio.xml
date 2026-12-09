@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="s_setup_device_permissions">دسترسی‌های دستگاه</string>
-    <string name="s_sharing_permissions">اعمال دسترسی‌ها</string>
+    <string name="s_sharing_permissions">اعمال همهٔ دسترسی‌ها</string>
     <string name="s_sharing_permissions_continue">اجازه بدهید و ادامه دهید</string>
     <string name="s_sharing_permissions_detail">اندروید برای تأیید تغییرهای انتخاب‌شده و دسترسی لازم به دستگاه‌های نزدیک از شما اجازه می‌گیرد.</string>
     <string name="s_guide_audio_test_intro">با یک گوشی سوم، هر دو حالت صدا را امتحان کنید. حالت صدا بر اساس چیزی که دو طرف شنیدند انتخاب می‌شود.</string>

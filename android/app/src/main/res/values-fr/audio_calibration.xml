@@ -1,4 +1,7 @@
 <resources>
+    <string name="s_calibration_make_call">Passez un appel de test</string>
+    <string name="s_calibration_waiting_call">En attente de votre appel</string>
+    <string name="s_calibration_call_steps">1. Depuis un troisième téléphone, appelez le numéro de la carte SIM de ce téléphone Android.\n\n2. Répondez dans ezcall sur le téléphone récepteur.\n\n3. Restez en ligne et suivez les consignes pour écouter et parler sur le téléphone récepteur.</string>
     <string name="s_calibration_intro">Configurez le son dans les deux sens avec un appel réel vers un troisième téléphone.</string>
     <string name="s_calibration_start">Lancer la configuration automatique</string>
     <string name="s_calibration_help">%1$s\n\nÉloignez le téléphone émetteur de la conversation. Suivez les consignes sur le téléphone récepteur. Gardez l’appel ouvert pendant la vérification des itinéraires audio.</string>
@@ -7,8 +10,7 @@
     <string name="s_calibration_speak">Parlez maintenant sur le récepteur. Marquez des pauses entre les phrases, puis demandez à votre interlocuteur de répondre.</string>
     <string name="s_calibration_passed">Le son a été confirmé dans les deux sens. L’itinéraire a été enregistré pour ces deux téléphones. Vous pouvez raccrocher.</string>
     <string name="s_calibration_failed">La configuration automatique n’a pas pu vérifier le son dans les deux sens. Envoyez un rapport de diagnostic ou réessayez.</string>
-    <string name="s_calibration_saved">Itinéraire audio enregistré</string>
-    <string name="s_calibration_saved_detail">%1$s · %2$s. Touchez pour relancer la configuration.</string>
+    <string name="s_calibration_saved">Réglage préféré</string>
     <string name="s_calibration_gatt">Bluetooth GATT</string>
     <string name="s_calibration_update_receiver">Mettez ezcall à jour sur le téléphone récepteur pour utiliser la configuration automatique. Les appels habituels restent disponibles.</string>
     <string name="s_calibration_audio_unavailable">Android ne fournit pas de chemin audio d’appel sur ce téléphone. Vous pouvez envoyer un rapport de diagnostic.</string>
