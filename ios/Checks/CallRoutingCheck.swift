@@ -170,8 +170,11 @@ let events = method(relay, "func handle(_ header:")
 expect(events, "if matchesOutgoing, callReconnecting, call.state == .active")
 expect(events, "!outgoingCallIDs.contains(id) || sentOutgoingCall?.id == id")
 expect(events, "sentOutgoingCall?.id == id || queuedAnswer == id || calls.has(id) else { return }")
-expect(events, #"if !receivedCapabilities, capabilities.audio_retry == true"#)
-expect(events, #"send(type: "audio_retry_support", id:"#)
+let capabilities = events.components(separatedBy: #"case "capabilities":"#)[1]
+    .components(separatedBy: #"case "sms_result":"#)[0]
+expectOrder(capabilities, "capabilities.active_call_id", "requestCallRecovery()")
+expectOrder(capabilities, "requestCallRecovery()", "if firstCapabilities, capabilities.audio_retry == true")
+expect(capabilities, #"send(type: "audio_retry_support", id:"#)
 let audioOffer = method(relay, "private func startAudio(_ start:")
 expectOrder(audioOffer, "acceptsCallAudio(id)", "stopAudio()")
 expectOrder(audioOffer, "session <= latestAudioSession", "stopAudio()")

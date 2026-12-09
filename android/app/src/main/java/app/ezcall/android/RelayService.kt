@@ -487,9 +487,9 @@ internal class RelayService : Service() {
                 }
                 cocRecovery?.takeIf { it.call == callId }?.let { recovery ->
                     val channel = transport
-                    val eligible = canRetryAudio(callId) &&
-                        CallAudio.Setup.mediaPreference(this@RelayService) == CallMediaPreference.HYBRID &&
-                        mediaPayloadLimit(channel, CallMedia.GATT) > 0
+                    val eligible = canRetryAudio(callId) && CoCGattRecovery.allowed(
+                        UplinkHealth.mediaPreference(this@RelayService, recovery.peer.id),
+                        mediaPayloadLimit(channel, CallMedia.GATT), sessionAware = audioRouteV2)
                     when (recovery.afterStop(channel?.audioLink(), owner.owns(callId, recovery.peer.id),
                         attempt, SystemClock.elapsedRealtime(), eligible)) {
                         CoCGattRecovery.AfterStop.TRY_GATT -> {

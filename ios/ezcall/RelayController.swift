@@ -3825,9 +3825,6 @@ final class RelayController: NSObject, ObservableObject {
             canResumeCall = capabilities.resume_call == true
             supportsAudioRedirect = capabilities.audio_route == true
             supportsAudioRouteV2 = capabilities.audio_route_v2 == true
-            if !receivedCapabilities, capabilities.audio_retry == true {
-                send(type: "audio_retry_support", id: UUID().uuidString.lowercased())
-            }
             if !enhancedCalls, managedCalls.isEmpty, let currentID = capabilities.active_call_id {
                 if let outgoing = sentOutgoingCall {
                     if callReconnecting, outgoing.connectedAt != nil, UUID(uuidString: currentID) != outgoing.id {
@@ -3846,6 +3843,9 @@ final class RelayController: NSObject, ObservableObject {
                 if data.endCalls(except: currentID) { persistLiveCalls() }
             }
             if callReconnecting { requestCallRecovery() }
+            if firstCapabilities, capabilities.audio_retry == true {
+                send(type: "audio_retry_support", id: UUID().uuidString.lowercased())
+            }
             audioMode = AudioMode(rawValue: capabilities.audio) ?? .off
             canSendSMS = capabilities.send_sms ?? false
             canDeleteSMS = capabilities.texts == true && capabilities.sms_delete == true
