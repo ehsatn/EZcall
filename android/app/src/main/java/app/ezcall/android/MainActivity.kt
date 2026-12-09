@@ -3,6 +3,7 @@ package app.ezcall.android
 import org.json.JSONObject
 
 import android.Manifest.permission
+import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -30,7 +31,6 @@ import android.telecom.TelecomManager
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
-import android.view.MenuItem
 import android.view.View
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
@@ -76,13 +76,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var support: Support
     private lateinit var screen: LinearLayout
     private lateinit var toolbar: MaterialToolbar
-    private lateinit var toolbarBrand: View
+    private lateinit var toolbarHome: View
+    private lateinit var toolbarConnectionTitle: View
     private lateinit var guideHeader: FrameLayout
     private lateinit var guideHelp: MaterialButton
     private lateinit var scroll: ScrollView
     private lateinit var content: LinearLayout
     private lateinit var guideAction: LinearLayout
     private lateinit var navigation: BottomNavigationView
+    private val reconnectSpin = ObjectAnimator.ofFloat(null, View.ROTATION, 0f, 360f).apply {
+        duration = 1_200
+        repeatCount = ValueAnimator.INFINITE
+        interpolator = LinearInterpolator()
+    }
     private lateinit var back: OnBackPressedCallback
     private var page = Page.CONNECTION
     private var detail: Detail? = null
@@ -254,17 +260,24 @@ class MainActivity : AppCompatActivity() {
             contentInsetStartWithNavigation = dp(48)
             setTitleTextAppearance(this@MainActivity, R.style.TextAppearance_ezcall_TitleLarge)
             setNavigationOnClickListener { navigateBack() }
-            menu.add(getString(R.string.ez_settings)).apply {
-                actionView = headerButton(R.drawable.ic_settings, getString(R.string.ez_settings), filled = true) {
-                    showDetail(Detail.SETTINGS)
-                }.apply {
-                    layoutParams = android.view.ViewGroup.LayoutParams(dp(48), dp(48))
-                }
-                setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-            }
         }
-        toolbarBrand = brandLockup(welcome = false)
-        toolbar.addView(toolbarBrand, Toolbar.LayoutParams(-2, -2, Gravity.START or Gravity.CENTER_VERTICAL))
+        toolbarHome = row().apply {
+            addView(brandLockup(welcome = false), LinearLayout.LayoutParams(-2, -2))
+            toolbarConnectionTitle = sectionTitle(getString(R.string.s_connection),
+                R.style.TextAppearance_ezcall_TitleLarge).apply {
+                gravity = Gravity.CENTER
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            addView(toolbarConnectionTitle, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                marginStart = dp(8)
+                marginEnd = dp(8)
+            })
+            addView(headerButton(R.drawable.ic_settings, getString(R.string.ez_settings), filled = true) {
+                showDetail(Detail.SETTINGS)
+            }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        }
+        toolbar.addView(toolbarHome, Toolbar.LayoutParams(-1, -2, Gravity.START or Gravity.CENTER_VERTICAL))
         guideHeader = FrameLayout(this).apply {
             minimumHeight = dp(64)
             addView(text(getString(R.string.s_guide), R.style.TextAppearance_ezcall_TitleMedium).apply {
@@ -438,13 +451,9 @@ class MainActivity : AppCompatActivity() {
             isAppearanceLightNavigationBars = lightBars
         }
         toolbar.visibility = if (welcome || guide) View.GONE else View.VISIBLE
-        toolbarBrand.visibility = if (detail == null) View.VISIBLE else View.GONE
-        val connectionHome = detail == null && page == Page.CONNECTION
-        toolbar.isTitleCentered = connectionHome
-        toolbar.title = when {
-            connectionHome -> getString(R.string.s_connection)
-            else -> detail?.let { getString(it.title) }
-        }
+        toolbarHome.visibility = if (detail == null) View.VISIBLE else View.GONE
+        toolbarConnectionTitle.visibility = if (page == Page.CONNECTION) View.VISIBLE else View.INVISIBLE
+        toolbar.title = detail?.let { getString(it.title) }
         guideHeader.visibility = if (guide) View.VISIBLE else View.GONE
         content.clipToPadding = !welcome
         toolbar.navigationIcon = detail?.let { tinted(R.drawable.ic_sender_back) }
@@ -455,7 +464,6 @@ class MainActivity : AppCompatActivity() {
         }
         guideHeader.getChildAt(1).contentDescription = getString(backLabel)
         toolbar.setNavigationContentDescription(backLabel)
-        toolbar.menu.setGroupVisible(0, detail == null)
         val gutter = dp(if (welcome || guide) 24 else 16)
         content.setPaddingRelative(gutter, dp(if (guide) 0 else 12), gutter, dp(24))
 
@@ -552,6 +560,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        stopReconnectSpin()
         if (RelayState.listener == ::render) RelayState.listener = null
         RelayState.callAudioListeners.remove(callAudioNavigation)
         super.onStop()
@@ -592,10 +601,36 @@ class MainActivity : AppCompatActivity() {
     }
 
 
-    private fun renderLink(state: RelayState) {
+    private fun updateConnectionTab(reconnecting: Boolean) {
         val connectionTab = navigation.menu.findItem(Page.CONNECTION.menuId)
-        val tabTitle = getString(if (state.reconnectingReceiver) R.string.s_connection_reconnecting else R.string.s_connection)
-        if (connectionTab.title != tabTitle) connectionTab.title = tabTitle
+        val tabTitle = getString(if (reconnecting) R.string.s_connection_reconnecting else R.string.s_connection)
+        if (connectionTab.title != tabTitle) {
+            stopReconnectSpin()
+            connectionTab.setIcon(if (reconnecting) R.drawable.ic_sender_update else Page.CONNECTION.icon)
+            connectionTab.title = tabTitle
+        }
+        if (reconnecting && navigation.isShown && ValueAnimator.areAnimatorsEnabled()) {
+            val icon = navigation.findViewById<View>(Page.CONNECTION.menuId)
+                ?.findViewById<ImageView>(MaterialR.id.navigation_bar_item_icon_view)
+            if (icon != null && reconnectSpin.target !== icon) {
+                stopReconnectSpin()
+                reconnectSpin.target = icon
+                reconnectSpin.start()
+            }
+        } else {
+            stopReconnectSpin()
+        }
+    }
+
+    private fun stopReconnectSpin() {
+        val icon = reconnectSpin.target as? View ?: return
+        reconnectSpin.cancel()
+        icon.rotation = 0f
+        reconnectSpin.target = null
+    }
+
+    private fun renderLink(state: RelayState) {
+        updateConnectionTab(state.reconnectingReceiver)
         val panel = connectionPanel ?: return
         val inGuide = detail == Detail.GUIDE
         val paired = PairedReceivers.exists(this)
