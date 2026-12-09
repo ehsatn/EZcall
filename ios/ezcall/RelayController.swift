@@ -734,6 +734,33 @@ final class RelayController: NSObject, ObservableObject {
     private var pairingAccessoryID: UUID?
     private var rejectedAccessories = Set<UUID>()
     private var accessoryConnectDeadline: Timer?
+    enum AccessoryAccess: String {
+        case checking = "Checking…"
+        case authorized = "Allowed by iOS"
+        case legacy = "Not set up"
+        case needsRepair = "Access needs to be restored"
+        case unavailable = "Couldn’t check access"
+    }
+    enum AccessoryOperation {
+        case migrating, repairing, verifying, forgetting
+    }
+    @Published private(set) var accessoryAccess: AccessoryAccess = .checking
+    @Published private(set) var accessoryOperation: AccessoryOperation?
+    @Published private(set) var accessoryFeedback: String?
+    private var linkedAccessorySession: AnyObject?
+    private var linkedAccessorySessionID: UUID?
+    private var linkedAccessoryDeadline: Timer?
+    private var linkedAccessoryRequest: UUID?
+    private var repairAccessoryID: UUID?
+    private var offerAccessoryDiscovery = false
+    static var supportsAccessoryManagement: Bool {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        if #available(iOS 18, *) { return true }
+        return false
+        #endif
+    }
     private var namedContacts = [String: String]()
     private var manager: CBCentralManager?
     private var peripheral: CBPeripheral?
@@ -933,6 +960,7 @@ final class RelayController: NSObject, ObservableObject {
     func becameActive() {
         start()
         protectedDataBecameAvailable()
+        if #available(iOS 18, *) { checkLinkedAccessory() }
         Task { await removeExpiredSMSCodeNotifications() }
         refreshAlerts()
         refreshLiveStatus()
@@ -1165,7 +1193,7 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     func setConnectionPaused(_ paused: Bool) {
-        guard isPaired, paused != connectionPaused else { return }
+        guard isPaired, accessoryOperation == nil, paused != connectionPaused else { return }
         connectionPaused = paused
         UserDefaults.standard.set(paused, forKey: "ezcall.connectionPaused")
         syncPushRoutes()
@@ -1180,7 +1208,7 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     func reconnectAndroid() {
-        guard isPaired, !connectionPaused, status.inProgress else { return }
+        guard isPaired, accessoryOperation == nil, !connectionPaused, status.inProgress else { return }
         feedback = nil
         stopBluetooth(allowCallRecovery: true)
         if manager?.state == .poweredOn {
@@ -1259,7 +1287,45 @@ final class RelayController: NSObject, ObservableObject {
         }
     }
 
-    func forgetPhone(keepingData: Bool = false, acknowledging id: String? = nil) {
+    func userForgetPhone(keepingData: Bool) {
+        guard accessoryOperation == nil, let id = pairing?.peripheralID else { return }
+        if #available(iOS 18, *), Self.supportsAccessoryManagement {
+            guard let session = linkedAccessorySession as? ASAccessorySession,
+                  accessoryAccess != .checking, accessoryAccess != .unavailable else {
+                accessoryFeedback = "Check accessory access before forgetting Android."
+                checkLinkedAccessory()
+                return
+            }
+            if let accessory = session.accessories.first(where: { $0.bluetoothIdentifier == id }) {
+                accessoryOperation = .forgetting
+                accessoryFeedback = nil
+                stopBluetooth()
+                status = connectionPaused ? .paused : .waiting
+                let request = linkedAccessorySessionID
+                Task { @MainActor in
+                    do {
+                        try await session.removeAccessory(accessory)
+                        guard linkedAccessorySessionID == request, pairing?.peripheralID == id else { return }
+                        accessoryOperation = nil
+                        forgetPhone(keepingData: keepingData)
+                    } catch {
+                        guard linkedAccessorySessionID == request, pairing?.peripheralID == id else { return }
+                        accessoryOperation = nil
+                        if !session.accessories.contains(where: { $0.bluetoothIdentifier == id }) {
+                            forgetPhone(keepingData: keepingData)
+                        } else {
+                            accessoryFeedback = "iOS couldn’t remove the accessory. Try Forget again."
+                            prepareBluetooth()
+                        }
+                    }
+                }
+                return
+            }
+        }
+        forgetPhone(keepingData: keepingData)
+    }
+
+    private func forgetPhone(keepingData: Bool = false, acknowledging id: String? = nil) {
         guard vaultRead else { return }
         if id == nil { stopBluetooth() }
         do {
@@ -1283,6 +1349,8 @@ final class RelayController: NSObject, ObservableObject {
             }
             try LocalVault.removePairing(keepingInbox: keepInbox)
             pairing = nil
+            resetLinkedAccessory()
+            accessoryFeedback = nil
             compactReadyPeer = nil
             syncPushRoutes()
             isPaired = false
@@ -2803,6 +2871,7 @@ final class RelayController: NSObject, ObservableObject {
             if needsCallBaseline { data.callsViewedAt = .now }
             if endedCalls || needsCallBaseline || reconciledSMS { persist() }
             status = connectionPaused ? .paused : .waiting
+            if #available(iOS 18, *) { checkLinkedAccessory() }
             if !connectionPaused { prepareBluetooth() }
             if #available(iOS 16.2, *), Self.supportsLiveStatus,
                let activity = Activity<RelayActivityAttributes>.activities.first(where: {
@@ -2830,7 +2899,184 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private var shouldConnect: Bool {
-        (isPairing && !awaitingAccessorySetup) || (pairing != nil && !connectionPaused)
+        guard accessoryOperation != .migrating, accessoryOperation != .repairing, accessoryOperation != .forgetting else { return false }
+        return (isPairing && !awaitingAccessorySetup) || (pairing != nil && !connectionPaused)
+    }
+
+    var canSetUpLinkedAccessory: Bool {
+        accessoryOperation == nil && !connectionPaused && activeCall == nil && sentOutgoingCall == nil &&
+            audioCallID == nil && !callReconnecting
+    }
+
+    @available(iOS 18, *)
+    func checkLinkedAccessory() {
+        guard Self.supportsAccessoryManagement, pairing != nil else { return }
+        if let session = linkedAccessorySession as? ASAccessorySession {
+            if accessoryAccess != .checking { refreshLinkedAccessory(in: session) }
+            return
+        }
+        let session = ASAccessorySession()
+        let request = UUID()
+        linkedAccessorySession = session
+        linkedAccessorySessionID = request
+        accessoryAccess = .checking
+        linkedAccessoryDeadline = after(8) { relay in
+            relay.resetLinkedAccessory()
+            relay.accessoryAccess = .unavailable
+        }
+        session.activate(on: .main) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, self.linkedAccessorySessionID == request,
+                      let session = self.linkedAccessorySession as? ASAccessorySession else { return }
+                switch event.eventType {
+                case .activated:
+                    self.linkedAccessoryDeadline?.invalidate()
+                    self.linkedAccessoryDeadline = nil
+                    self.refreshLinkedAccessory(in: session)
+                case .accessoryAdded, .accessoryChanged, .accessoryRemoved, .migrationComplete:
+                    if self.accessoryOperation == .repairing, event.eventType == .accessoryAdded {
+                        self.repairAccessoryID = event.accessory?.bluetoothIdentifier
+                    }
+                    self.refreshLinkedAccessory(in: session)
+                    if event.eventType == .migrationComplete, self.accessoryOperation == .migrating,
+                       self.accessoryAccess == .authorized {
+                        self.finishLinkedAccessorySetup()
+                    }
+                case .pickerDidDismiss:
+                    self.linkedAccessoryPickerDismissed(in: session)
+                case .invalidated:
+                    if let operation = self.accessoryOperation {
+                        let message = operation == .forgetting ? "iOS couldn’t remove the accessory. Try Forget again." :
+                            "Couldn’t set up accessory access. Try again."
+                        self.finishLinkedAccessorySetup(error: message)
+                    }
+                    self.resetLinkedAccessory()
+                    self.accessoryAccess = .unavailable
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    @available(iOS 18, *)
+    private func refreshLinkedAccessory(in session: ASAccessorySession) {
+        guard let record = pairing else { return }
+        let accessory = session.accessories.first { $0.bluetoothIdentifier == record.peripheralID }
+        if accessory?.state == .authorized {
+            accessoryAccess = .authorized
+            offerAccessoryDiscovery = false
+            if record.accessoryRegistered != true {
+                let updated = PairingRecord(secret: record.secret, next: record.next, cacheKey: record.cacheKey,
+                                            peripheralID: record.peripheralID, accessoryRegistered: true)
+                do {
+                    try LocalVault.savePairing(updated)
+                    pairing = updated
+                } catch {
+                    logger.warning("Could not save the iOS accessory registration flag")
+                }
+            }
+        } else {
+            accessoryAccess = accessory != nil || record.accessoryRegistered == true ? .needsRepair : .legacy
+        }
+    }
+
+    @available(iOS 18, *)
+    func setUpLinkedAccessory() {
+        guard canSetUpLinkedAccessory, let id = pairing?.peripheralID,
+              let session = linkedAccessorySession as? ASAccessorySession,
+              let image = UIImage(named: "CallProviderIcon"),
+              accessoryAccess == .legacy || accessoryAccess == .needsRepair else { return }
+        let migration = accessoryAccess == .legacy && !offerAccessoryDiscovery
+        let request = UUID()
+        linkedAccessoryRequest = request
+        accessoryOperation = migration ? .migrating : .repairing
+        accessoryFeedback = nil
+        // AccessorySetupKit requires migration to run before Core Bluetooth starts.
+        releaseBluetoothManager()
+        status = .waiting
+        let item: ASPickerDisplayItem
+        if migration {
+            let existing = ASMigrationDisplayItem(name: ezText("Android"), productImage: image, descriptor: accessoryDescriptor())
+            existing.peripheralIdentifier = id
+            item = existing
+        } else {
+            item = ASPickerDisplayItem(name: ezText("Android"), productImage: image, descriptor: accessoryDescriptor())
+        }
+        session.showPicker(for: [item]) { [weak self] error in
+            guard let error else { return }
+            let cancelled = (error as? ASError)?.code == .userCancelled
+            Task { @MainActor in
+                guard let self, self.linkedAccessoryRequest == request,
+                      self.accessoryOperation != .verifying else { return }
+                if migration, !cancelled { self.offerAccessoryDiscovery = true }
+                self.finishLinkedAccessorySetup(error: cancelled ? nil : self.accessorySetupRetryMessage)
+            }
+        }
+    }
+
+    @available(iOS 18, *)
+    private func linkedAccessoryPickerDismissed(in session: ASAccessorySession) {
+        guard pairing != nil, accessoryOperation == .migrating || accessoryOperation == .repairing else { return }
+        refreshLinkedAccessory(in: session)
+        if accessoryAccess == .authorized {
+            finishLinkedAccessorySetup()
+        } else if accessoryOperation == .repairing, let id = repairAccessoryID,
+                  session.accessories.contains(where: { $0.bluetoothIdentifier == id && $0.state == .authorized }) {
+            // iOS can issue a new identifier after reauthorization. Verify it with the saved pairing keys.
+            pairingAccessoryID = id
+            rejected.removeValue(forKey: id)
+            accessoryOperation = .verifying
+            linkedAccessoryDeadline = after(20) {
+                $0.finishLinkedAccessorySetup(error: "Couldn’t verify this Android. Try again with the linked phone nearby.")
+            }
+            prepareBluetooth()
+        } else if accessoryOperation == .migrating {
+            linkedAccessoryDeadline = after(1) { relay in
+                relay.refreshLinkedAccessory(in: session)
+                let needsDiscovery = relay.accessoryAccess != .authorized
+                if needsDiscovery { relay.offerAccessoryDiscovery = true }
+                relay.finishLinkedAccessorySetup(error: needsDiscovery ? relay.accessorySetupRetryMessage : nil)
+            }
+        } else {
+            finishLinkedAccessorySetup(error: repairAccessoryID == nil ? nil : "Couldn’t set up accessory access. Try again.")
+        }
+    }
+
+    private var accessorySetupRetryMessage: String {
+        offerAccessoryDiscovery ? "Try again and select your linked Android in the iOS picker." :
+            "Couldn’t set up accessory access. Try again."
+    }
+
+    private func finishLinkedAccessorySetup(error: String? = nil) {
+        let operation = accessoryOperation
+        linkedAccessoryDeadline?.invalidate()
+        linkedAccessoryDeadline = nil
+        linkedAccessoryRequest = nil
+        repairAccessoryID = nil
+        accessoryOperation = nil
+        accessoryFeedback = error
+        if operation == .verifying { pairingAccessoryID = nil }
+        if operation == .verifying, error != nil { stopBluetooth() }
+        if operation == .migrating || operation == .repairing || (operation != nil && error != nil) {
+            prepareBluetooth()
+        }
+    }
+
+    private func resetLinkedAccessory() {
+        linkedAccessoryDeadline?.invalidate()
+        linkedAccessoryDeadline = nil
+        linkedAccessorySessionID = nil
+        linkedAccessoryRequest = nil
+        repairAccessoryID = nil
+        if accessoryOperation == .verifying { pairingAccessoryID = nil }
+        accessoryOperation = nil
+        accessoryAccess = .checking
+        offerAccessoryDiscovery = false
+        if #available(iOS 18, *), let session = linkedAccessorySession as? ASAccessorySession {
+            linkedAccessorySession = nil
+            session.invalidate()
+        }
     }
 
     func continueWithoutAccessorySetup() {
@@ -2843,10 +3089,7 @@ final class RelayController: NSObject, ObservableObject {
 
     @available(iOS 18, *)
     private func activateAccessorySession() {
-        stopBluetooth()
-        manager?.delegate = nil
-        manager = nil
-        restoredPeripheral = nil
+        releaseBluetoothManager()
         let session = ASAccessorySession()
         let request = UUID()
         accessorySession = session
@@ -2885,6 +3128,22 @@ final class RelayController: NSObject, ObservableObject {
         }
     }
 
+    private func releaseBluetoothManager() {
+        stopBluetooth()
+        manager?.delegate = nil
+        manager = nil
+        restoredPeripheral = nil
+    }
+
+    @available(iOS 18, *)
+    private func accessoryDescriptor() -> ASDiscoveryDescriptor {
+        let descriptor = ASDiscoveryDescriptor()
+        descriptor.bluetoothServiceUUID = service
+        descriptor.bluetoothServiceDataBlob = Data("EZ".utf8)
+        descriptor.bluetoothServiceDataMask = Data([0xff, 0xff])
+        return descriptor
+    }
+
     @available(iOS 18, *)
     func chooseBluetoothAccessory() {
         guard isPairing, awaitingAccessorySetup, accessorySessionReady, !choosingBluetoothAccessory,
@@ -2912,11 +3171,7 @@ final class RelayController: NSObject, ObservableObject {
         accessoryPickerRequest = request
         choosingBluetoothAccessory = true
         feedback = nil
-        let descriptor = ASDiscoveryDescriptor()
-        descriptor.bluetoothServiceUUID = service
-        descriptor.bluetoothServiceDataBlob = Data("EZ".utf8)
-        descriptor.bluetoothServiceDataMask = Data([0xff, 0xff])
-        let item = ASPickerDisplayItem(name: ezText("Android"), productImage: image, descriptor: descriptor)
+        let item = ASPickerDisplayItem(name: ezText("Android"), productImage: image, descriptor: accessoryDescriptor())
         session.showPicker(for: [item]) { [weak self] error in
             guard let error else { return }
             let cancelled = (error as? ASError)?.code == .userCancelled
@@ -3597,16 +3852,26 @@ final class RelayController: NSObject, ObservableObject {
             return
         }
         let cacheKey = pairing?.cacheKey ?? SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
-        let isAccessory = pairingAccessoryID == peripheral.identifier ||
-            (pairing?.peripheralID == peripheral.identifier && pairing?.accessoryRegistered == true)
+        let wasRegistered = pairing?.accessoryRegistered == true
+        var isAccessory = pairingAccessoryID == peripheral.identifier || (wasRegistered && pairing?.peripheralID == peripheral.identifier)
+        if #available(iOS 18, *), let session = linkedAccessorySession as? ASAccessorySession,
+           accessoryAccess != .checking {
+            isAccessory = session.accessories.contains { $0.bluetoothIdentifier == peripheral.identifier && $0.state == .authorized }
+        }
+        if accessoryOperation == .verifying, !isAccessory {
+            finishLinkedAccessorySetup(error: "Couldn’t set up accessory access. Try again.")
+            return
+        }
         let record = PairingRecord(secret: used, next: next, cacheKey: cacheKey, peripheralID: peripheral.identifier,
-                                   accessoryRegistered: isAccessory ? true : nil)
+                                   accessoryRegistered: isAccessory || wasRegistered ? true : nil)
         do {
             try LocalVault.savePairing(record)
         } catch {
             if isPairing {
                 cancelPairing()
                 feedback = "Couldn’t save the link securely. Unlock this iPhone and try again."
+            } else if accessoryOperation == .verifying {
+                finishLinkedAccessorySetup(error: "Couldn’t save the link securely. Unlock this iPhone and try again.")
             } else {
                 send(RelayWire.readyCapabilities)
             }
@@ -3630,6 +3895,8 @@ final class RelayController: NSObject, ObservableObject {
             indexContacts()
             outgoingSMS = nil
         }
+        if accessoryOperation == .verifying { finishLinkedAccessorySetup() }
+        if #available(iOS 18, *) { checkLinkedAccessory() }
         var ready = RelayWire.readyCapabilities
         ready["rekey"] = "1"
         ready["device_name"] = UIDevice.current.model

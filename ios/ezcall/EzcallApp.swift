@@ -2429,6 +2429,11 @@ private struct RelaySettings: View {
                     Text(relay.connectionTestAttempts[index].summary(number: index + 1))
                 }
             }
+            .disabled(relay.accessoryOperation != nil)
+
+            if #available(iOS 18, *), RelayController.supportsAccessoryManagement, relay.isPaired {
+                accessorySettings
+            }
 
             if RelayController.supportsLiveStatus {
                 Section {
@@ -2454,18 +2459,81 @@ private struct RelaySettings: View {
 
             Section {
                 Button(role: .destructive) { confirmForget = true } label: {
-                    Label("Forget Android", systemImage: "link.badge.minus")
+                    if relay.accessoryOperation == .forgetting {
+                        ProgressView { Text("Removing Bluetooth accessory…", tableName: "AccessorySettings") }
+                    } else {
+                        Label("Forget Android", systemImage: "link.badge.minus")
+                    }
                 }
+                .disabled(relay.accessoryOperation != nil)
             }
         }
         .navigationTitle("Android")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Forget this Android?", isPresented: $confirmForget, titleVisibility: .visible) {
-            Button("Forget and Keep Data") { relay.forgetPhone(keepingData: true) }
-            Button("Forget and Delete Data", role: .destructive) { relay.forgetPhone() }
+            Button("Forget and Keep Data") { relay.userForgetPhone(keepingData: true) }
+            Button("Forget and Delete Data", role: .destructive) { relay.userForgetPhone(keepingData: false) }
         } message: {
-            Text("Choose whether to keep calls, messages and contacts on this iPhone.")
+            if RelayController.supportsAccessoryManagement {
+                Text("Android will also be removed from Bluetooth Accessories. Choose whether to keep its calls, messages and contacts on this iPhone.",
+                     tableName: "AccessorySettings")
+            } else {
+                Text("Choose whether to keep calls, messages and contacts on this iPhone.")
+            }
         }
+    }
+
+    @available(iOS 18, *)
+    private var accessorySettings: some View {
+        Section {
+            LabeledContent {
+                Text(LocalizedStringKey(relay.accessoryAccess.rawValue), tableName: "AccessorySettings")
+                    .accessibilityAddTraits(.updatesFrequently)
+            } label: {
+                Text("iOS Access", tableName: "AccessorySettings")
+            }
+            switch relay.accessoryOperation {
+            case .migrating, .repairing:
+                ProgressView { Text("Setting up Bluetooth accessory…", tableName: "AccessorySettings") }
+            case .verifying:
+                ProgressView { Text("Verifying your Android…", tableName: "AccessorySettings") }
+            case .forgetting:
+                EmptyView()
+            case nil:
+                if relay.accessoryAccess == .legacy || relay.accessoryAccess == .needsRepair {
+                    Button(action: relay.setUpLinkedAccessory) {
+                        Label {
+                            Text(relay.accessoryAccess == .legacy ? LocalizedStringKey("Set Up Bluetooth Accessory") :
+                                 LocalizedStringKey("Restore Accessory Access"), tableName: "AccessorySettings")
+                        } icon: {
+                            Image(systemName: "link.badge.plus")
+                        }
+                    }
+                    .disabled(!relay.canSetUpLinkedAccessory)
+                } else if relay.accessoryAccess == .unavailable {
+                    Button(action: relay.checkLinkedAccessory) {
+                        Label {
+                            Text("Check Accessory Access", tableName: "AccessorySettings")
+                        } icon: {
+                            Image(systemName: "arrow.clockwise")
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("Bluetooth Accessory", tableName: "AccessorySettings")
+        } footer: {
+            if let feedback = relay.accessoryFeedback {
+                Text(LocalizedStringKey(feedback), tableName: "AccessorySettings")
+            } else if relay.accessoryAccess == .needsRepair || relay.accessoryAccess == .legacy {
+                if relay.connectionPaused {
+                    Text("Reconnect Android to set up accessory access.", tableName: "AccessorySettings")
+                } else {
+                    Text("Keep the linked Android nearby. Setting up access keeps your call and message history.", tableName: "AccessorySettings")
+                }
+            }
+        }
+        .task { relay.checkLinkedAccessory() }
     }
 
     private var callSettings: some View {
