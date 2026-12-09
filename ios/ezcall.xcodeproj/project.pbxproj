@@ -567,7 +567,7 @@
                 ENABLE_TESTABILITY = YES;
                 CURRENT_PROJECT_VERSION = 144;
                 EZCALL_BUNDLE_IDENTIFIER = app.xcall.relay;
-                MARKETING_VERSION = 0.1.40;
+                MARKETING_VERSION = 0.1.38;
                 SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
                 SWIFT_OPTIMIZATION_LEVEL = "-Onone";
             };
@@ -580,7 +580,7 @@
                 DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
                 CURRENT_PROJECT_VERSION = 144;
                 EZCALL_BUNDLE_IDENTIFIER = app.xcall.relay;
-                MARKETING_VERSION = 0.1.40;
+                MARKETING_VERSION = 0.1.38;
                 SWIFT_COMPILATION_MODE = wholemodule;
                 VALIDATE_PRODUCT = YES;
             };
