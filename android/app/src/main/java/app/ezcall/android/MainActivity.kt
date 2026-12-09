@@ -262,7 +262,7 @@ class MainActivity : AppCompatActivity() {
             setNavigationOnClickListener { navigateBack() }
         }
         toolbarHome = row().apply {
-            addView(brandLockup(welcome = false), LinearLayout.LayoutParams(-2, -2))
+            addView(toolbarSenderMark(), LinearLayout.LayoutParams(dp(48), dp(44)))
             toolbarConnectionTitle = sectionTitle(getString(R.string.s_connection),
                 R.style.TextAppearance_ezcall_TitleLarge).apply {
                 gravity = Gravity.CENTER
@@ -340,6 +340,7 @@ class MainActivity : AppCompatActivity() {
     private fun navigateBack() {
         when {
             pendingForgetReceiver != null -> showForgetReceiverConfirmation(null)
+            detail == null && page == Page.CONNECTION && RelayState.current.qr != null -> cancelPairing()
             detail == Detail.WELCOME -> skipSetup()
             detail == Detail.AUDIO_SETUP || detail == Detail.NETWORK_SETUP -> {
                 val parent = audioSetupParent
@@ -379,7 +380,7 @@ class MainActivity : AppCompatActivity() {
     private fun renderWelcome() {
         val audioSupported = supportsPstnCallAudio()
         content.setPaddingRelative(dp(24), dp(28), dp(24), 0)
-        content.addView(brandLockup(welcome = true), space())
+        content.addView(welcomeBrandLockup(), space())
         content.addView(sectionTitle(getString(R.string.s_ui_welcome_title), R.style.TextAppearance_ezcall_SenderWelcome)
             .apply { setTextColor(Color.WHITE) }, space(top = 24))
         content.addView(text(getString(R.string.s_ui_welcome_detail), R.style.TextAppearance_ezcall_BodyLarge,
@@ -635,22 +636,21 @@ class MainActivity : AppCompatActivity() {
         val inGuide = detail == Detail.GUIDE
         val paired = PairedReceivers.exists(this)
         val qr = state.qr
+        if (!inGuide) back.isEnabled = qr != null || pendingForgetReceiver != null
         if (qr == null) {
             qrValue = null
             qrImage = null
         }
         panel.removeAllViews()
         if (qr != null) {
-            renderPairingCode(panel, qr, state.pairingExpiresAt)
             if (inGuide) {
+                renderGuidePairingCode(panel, qr, state.pairingExpiresAt)
                 guideAction.removeAllViews()
                 guideAction.visibility = View.VISIBLE
-                guideAction.addView(textButton(getString(R.string.ez_cancel_pairing), ::cancelGuidePairing), space())
+                guideAction.addView(textButton(getString(R.string.ez_cancel_pairing), ::cancelPairing), space())
             } else {
-                panel.addView(textButton(getString(R.string.ez_cancel_pairing)) {
-                    RelayState.cancelPairing?.invoke()
-                }, space(top = 12))
                 renderReceivers(panel, state, showAdd = false)
+                addInlinePairingCard(panel, qr, state.pairingExpiresAt)
             }
             return
         }
@@ -999,37 +999,52 @@ class MainActivity : AppCompatActivity() {
         } else alert(getString(R.string.s_erase_failed))
     }
 
-    private fun renderPairingCode(panel: LinearLayout, qr: String, expiresAt: Long?) {
-        if (detail != Detail.GUIDE) {
-            panel.addView(sectionTitle(getString(R.string.s_pairing_scan_title), R.style.TextAppearance_ezcall_TitleLarge), space())
+    private fun addInlinePairingCard(panel: LinearLayout, qr: String, expiresAt: Long?) {
+        val card = stack().apply {
+            setPaddingRelative(dp(16), dp(8), dp(16), dp(16))
+            addView(row().apply {
+                addView(sectionTitle(getString(R.string.s_pairing_scan_title), R.style.TextAppearance_ezcall_TitleMedium),
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                addView(textButton(getString(R.string.ez_cancel), ::cancelPairing),
+                    LinearLayout.LayoutParams(-2, -2))
+            }, space())
+            addView(body(getString(R.string.s_ui_guide_pairing)), space())
+            addView(qrView(qr), centered(top = 12))
+            addView(pairingCountdown(expiresAt, color(MaterialR.attr.colorOnSurfaceVariant)), centered(top = 8))
         }
+        panel.addView(surfaceCard(card).apply { radius = dp(20).toFloat() }, space(top = 12))
+    }
+
+    private fun renderGuidePairingCode(panel: LinearLayout, qr: String, expiresAt: Long?) {
         panel.addView(body(getString(R.string.s_ui_guide_pairing)), space(top = 4))
         panel.addView(setupHero(R.drawable.sender_pairing_art).apply {
             setPaddingRelative(dp(20), dp(24), dp(20), dp(22))
             addView(qrView(qr), centered(top = 0))
-            addView(text(getString(R.string.s_ui_guide_qr_expiry), R.style.TextAppearance_ezcall_LabelMedium, Color.WHITE).apply {
+            addView(pairingCountdown(expiresAt, Color.WHITE).apply {
                 gravity = Gravity.CENTER
                 background = rounded(0x28FFFFFF, 18)
                 setPaddingRelative(dp(14), dp(8), dp(14), dp(8))
-                if (expiresAt != null) {
-                    post(object : Runnable {
-                        override fun run() {
-                            if (!isAttachedToWindow) return
-                            val remaining = expiresAt - SystemClock.elapsedRealtime()
-                            val seconds = ((remaining + 999) / 1000).coerceAtLeast(0)
-                            val elapsed = BidiFormatter.getInstance(resources.configuration.locales[0])
-                                .unicodeWrap(android.text.format.DateUtils.formatElapsedTime(seconds), TextDirectionHeuristicsCompat.LTR)
-                            text = getString(R.string.s_redesign_qr_countdown, elapsed)
-                            if (seconds > 0) postDelayed(this, 1000)
-                        }
-                    })
-                }
             }, centered(top = 18))
         }, space(top = 12))
         panel.addView(body(getString(R.string.s_redesign_pairing_nearby)).apply { gravity = Gravity.CENTER }, space(top = 8))
     }
 
-    private fun cancelGuidePairing() {
+    private fun pairingCountdown(expiresAt: Long?, ink: Int) =
+        text(getString(R.string.s_ui_guide_qr_expiry), R.style.TextAppearance_ezcall_LabelMedium, ink).apply {
+            if (expiresAt != null) post(object : Runnable {
+                override fun run() {
+                    if (!isAttachedToWindow) return
+                    val remaining = expiresAt - SystemClock.elapsedRealtime()
+                    val seconds = ((remaining + 999) / 1000).coerceAtLeast(0)
+                    val elapsed = BidiFormatter.getInstance(resources.configuration.locales[0])
+                        .unicodeWrap(android.text.format.DateUtils.formatElapsedTime(seconds), TextDirectionHeuristicsCompat.LTR)
+                    text = getString(R.string.s_redesign_qr_countdown, elapsed)
+                    if (seconds > 0) postDelayed(this, 1000)
+                }
+            })
+        }
+
+    private fun cancelPairing() {
         RelayState.cancelPairing?.invoke()
     }
 
@@ -1325,7 +1340,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun closeGuide() {
-        if (step == Step.LINK && RelayState.current.qr != null) cancelGuidePairing()
+        if (step == Step.LINK && RelayState.current.qr != null) cancelPairing()
         val backTo = Detail.SETTINGS.takeIf { guideFromSettings }
         guideFromSettings = false
         showDetail(backTo)
@@ -2754,23 +2769,26 @@ class MainActivity : AppCompatActivity() {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    private fun brandLockup(welcome: Boolean) = row().apply {
-        if (welcome) addView(artwork(R.drawable.sender_welcome_brand), LinearLayout.LayoutParams(dp(52), dp(52)))
-        addView(text(getString(R.string.ez_brand),
-            if (welcome) R.style.TextAppearance_ezcall_SenderWordmark else R.style.TextAppearance_ezcall_TitleMedium,
-            if (welcome) Color.WHITE else color(MaterialR.attr.colorOnSurface)),
-            LinearLayout.LayoutParams(-2, -2).apply { if (welcome) marginStart = dp(12) })
-        if (!welcome) {
-            addView(text("S", R.style.TextAppearance_ezcall_LabelMedium,
-                color(MaterialR.attr.colorOnPrimaryContainer)).apply {
-                contentDescription = getString(R.string.s_sender)
-                gravity = Gravity.CENTER
-                minWidth = dp(28)
-                minHeight = dp(28)
-                setPaddingRelative(dp(7), dp(2), dp(7), dp(2))
-                background = rounded(color(MaterialR.attr.colorPrimaryContainer), 9)
-            }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
-        }
+    private fun welcomeBrandLockup() = row().apply {
+        addView(artwork(R.drawable.sender_welcome_brand), LinearLayout.LayoutParams(dp(52), dp(52)))
+        addView(text(getString(R.string.ez_brand), R.style.TextAppearance_ezcall_SenderWordmark, Color.WHITE),
+            LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) })
+    }
+
+    private fun toolbarSenderMark() = FrameLayout(this).apply {
+        contentDescription = "${getString(R.string.ez_brand)} ${getString(R.string.s_sender)}"
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        addView(artwork(R.drawable.sender_header_brand), FrameLayout.LayoutParams(dp(38), dp(38), Gravity.LEFT or Gravity.TOP))
+        addView(text("S", R.style.TextAppearance_ezcall_LabelSmall, color(MaterialR.attr.colorOnPrimaryContainer)).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            gravity = Gravity.CENTER
+            includeFontPadding = false
+            maxLines = 1
+            setAutoSizeTextTypeUniformWithConfiguration(8, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            background = rounded(color(MaterialR.attr.colorPrimaryContainer), 10).apply {
+                setStroke(dp(1), color(MaterialR.attr.colorSurface))
+            }
+        }, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.RIGHT or Gravity.BOTTOM))
     }
 
     private fun headerButton(icon: Int, label: String, filled: Boolean = false, action: () -> Unit) =
