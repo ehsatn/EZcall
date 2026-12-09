@@ -12,16 +12,16 @@ With ezcall you can **make outgoing calls**, **answer incoming calls**, **send S
 
 The EZcall server wakes a paired iPhone for incoming calls via Apple PushKit and receives technical connection reports you choose to send. All three apps can send a connection test report, and Android Sender can send a separate device report. Call audio, texts and contacts travel directly between your devices.
 
-[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.68-0.1.46/ezcall-sender-0.1.68-release.apk
-[download-receiver]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.68-0.1.46/ezcall-receiver-0.1.46-release.apk
+[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.71-0.1.47/ezcall-sender-0.1.71-release.apk
+[download-receiver]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.71-0.1.47/ezcall-receiver-0.1.47-release.apk
 [join-testflight]: https://testflight.apple.com/join/gRnJCZ5E
 
 ## Downloads
 
 | Device | Release file | Requirements |
 | --- | --- | --- |
-| Android with the SIM | [Sender 0.1.68 · APK][download-sender] | Android 8+, telephony and BLE peripheral advertising. Relayed SIM call audio requires Android 13+ and supported hardware. |
-| Second Android phone | [Receiver 0.1.46 · APK][download-receiver] | Android 10+ and BLE |
+| Android with the SIM | [Sender 0.1.71 · APK][download-sender] | Android 8+, telephony and BLE peripheral advertising. Relayed SIM call audio requires Android 13+ and supported hardware. |
+| Second Android phone | [Receiver 0.1.47 · APK][download-receiver] | Android 10+ and BLE |
 | iPhone | [Join EasyCall Relay on TestFlight][join-testflight] | iOS 16+ and the TestFlight app |
 
 Open the APK on the phone that will perform that role and follow Android’s installer prompts. Each component has its own version. The release includes SHA-256 checksums. Sender 0.1.9 changed its Android application ID. If upgrading from 0.1.8, pair the new Sender and repeat optional call-audio setup. [Release notes and checksums](https://github.com/ehsatn/EZcall/releases/latest)
