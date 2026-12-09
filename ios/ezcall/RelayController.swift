@@ -371,6 +371,7 @@ final class RelayController: NSObject, ObservableObject {
         let control: Bool
         let dial: Bool
         let end_call: Bool?
+        let compact_ready: Bool?
         let sim_phone_accounts: Bool?
         let audio: String
         let resume_call: Bool?
@@ -408,6 +409,8 @@ final class RelayController: NSObject, ObservableObject {
         let test_echo_sequence: UInt32?
         let audio_media: String?
         let audio_calibration: Bool?
+        let diagnostic_id: String?
+        let libopus_downlink: Bool?
     }
 
     private enum CallMedia: String, Decodable { case gatt, coc, wifi }
@@ -522,22 +525,65 @@ final class RelayController: NSObject, ObservableObject {
     @Published private(set) var isPaired = false
     @Published private(set) var isPairing = false
     private var dataRevision = 0
+    @Published private(set) var smsInbox: SMSInbox?
+    @Published private(set) var smsContactRevision = 0
+    private var smsInboxRefresh: Task<Void, Never>?
     @Published private(set) var data = RelayData() {
         didSet {
             dataRevision &+= 1
+            let messagesChanged = oldValue.messages != data.messages
+            let blockedChanged = oldValue.smsLocal?.blocked != data.smsLocal?.blocked
+            if messagesChanged || blockedChanged || oldValue.smsLocal?.pinned != data.smsLocal?.pinned ||
+                oldValue.smsLocal?.muted != data.smsLocal?.muted ||
+                oldValue.smsLocal?.overrides != data.smsLocal?.overrides {
+                if blockedChanged || data.messages.count < oldValue.messages.count { smsInbox = nil }
+                refreshSMSInbox()
+            }
             widgetActivity = WidgetConnection.ActivityCounts(
                 unreadMessages: data.unreadIncomingMessageCount,
                 newCalls: data.newIncomingCalls.count
             )
+            if messagesChanged || oldValue.smsLocal?.overrides != data.smsLocal?.overrides ||
+                oldValue.calls != data.calls || oldValue.importedCalls != data.importedCalls ||
+                oldValue.keptCalls != data.keptCalls || oldValue.callsViewedAt != data.callsViewedAt {
+                updateNotificationBadge()
+            }
             publishWidgetStatus()
             if oldValue.calls != data.calls || oldValue.importedCalls != data.importedCalls ||
-                oldValue.messages != data.messages || oldValue.smsLocal?.blocked != data.smsLocal?.blocked {
+                messagesChanged || blockedChanged {
                 publishWidgetHistory()
             }
-            if oldValue.messages != data.messages || oldValue.smsLocal?.blocked != data.smsLocal?.blocked {
+            if messagesChanged || blockedChanged {
                 refreshPasscodes()
             }
         }
+    }
+
+    private func refreshSMSInbox() {
+        smsInboxRefresh?.cancel()
+        guard !data.messages.isEmpty else {
+            smsInbox = nil
+            return
+        }
+        let messages = data.messages
+        let settings = data.smsLocal
+        let worker = Task.detached(priority: .utility) { SMSInbox(messages: messages, settings: settings) }
+        smsInboxRefresh = Task { [weak self] in
+            let inbox = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            guard !Task.isCancelled, let inbox else { return }
+            self?.smsInbox = inbox
+        }
+    }
+
+    func searchSMSInbox(_ inbox: SMSInbox, query: String) async -> Set<String> {
+        let names = namedContacts
+        let unknown = ezText("Unknown")
+        let worker = Task.detached(priority: .userInitiated) {
+            inbox.matching(query) { address in
+                address.isEmpty ? unknown : names[DialLink.addressKey(address)] ?? address
+            }
+        }
+        return await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
     }
     private var passcodeRefresh: Task<Void, Never>?
     private(set) var widgetActivity = WidgetConnection.ActivityCounts()
@@ -712,7 +758,17 @@ final class RelayController: NSObject, ObservableObject {
     private var clientKey: P256.KeyAgreement.PrivateKey?
     private var link: SecureLink?
     private var reader = FrameReader()
-    private var writes = [Data]()
+    private struct ControlWrite {
+        let data: Data
+        let pongID: String?
+        let final: Bool
+    }
+
+    private var writes = [ControlWrite]()
+    private var pongDelivery: [String: [String: Any]] = [:]
+    private var audioDiagnosticID: String?
+    private static let audioProbesKey = "ezcall.pairedAudioProbes"
+    private static let connectionReportKey = "ezcall.pairedConnectionReport"
     private var writing = false
     private var pendingPairDeadline: Timer?
     private var handshakeDeadline: Timer?
@@ -804,6 +860,7 @@ final class RelayController: NSObject, ObservableObject {
     private var recoveryTask = UIBackgroundTaskIdentifier.invalid
     private var pendingHangUp: (id: UUID, deadline: ContinuousClock.Instant, simulated: Bool)?
     private var hangUpConfirmations = [UUID: Timer]()
+    private var compactReadyPeer: UUID?
     private var dialDeadlines = [UUID: Timer]()
     private var smsWorkflow = false
     private var smsReadRequest: SMSReadRequest?
@@ -1198,6 +1255,7 @@ final class RelayController: NSObject, ObservableObject {
             }
             try LocalVault.removePairing(keepingInbox: keepInbox)
             pairing = nil
+            compactReadyPeer = nil
             syncPushRoutes()
             isPaired = false
             refreshPasscodes()
@@ -1237,6 +1295,10 @@ final class RelayController: NSObject, ObservableObject {
             peerConnectionTestAttempts = []
             peerTestProfile = [:]
             testProfile = [:]
+            pongDelivery = [:]
+            audioDiagnosticID = nil
+            UserDefaults.standard.removeObject(forKey: Self.audioProbesKey)
+            UserDefaults.standard.removeObject(forKey: Self.connectionReportKey)
             syncResult = nil
             lastSyncedAt = nil
             UserDefaults.standard.removeObject(forKey: lastSyncPreference)
@@ -1342,6 +1404,7 @@ final class RelayController: NSObject, ObservableObject {
             pollConnectionTest()
         } else {
             testing = false
+            retainConnectionTestReport()
         }
     }
 
@@ -1364,10 +1427,11 @@ final class RelayController: NSObject, ObservableObject {
     private func respondToConnectionTest(_ id: String, diagnostic: Bool) {
         let started = ProcessInfo.processInfo.systemUptime
         let received = connectionStep("ping_received", since: started)
-        let queued = send(["type": "pong", "id": id])
         let reportID = id.lowercased()
-        guard diagnostic, reportID.dropFirst(14).first == "4",
-              let variant = reportID.dropFirst(19).first, "89ab".contains(variant) else { return }
+        let tracked = diagnostic && Self.validDiagnosticID(reportID)
+        if tracked { pongDelivery[reportID] = [:] }
+        let queued = send(["type": "pong", "id": id], pongID: tracked ? reportID : nil)
+        guard tracked else { return }
         let issue: ConnectionTestIssue? = queued ? nil : .sendFailed
         let response = connectionStep(queued ? "pong_queued" : ConnectionTestStage.roundTrip.rawValue,
                                       since: started, issue: issue)
@@ -1376,6 +1440,8 @@ final class RelayController: NSObject, ObservableObject {
             timeline: [received, response], responder: true)
         peerTestProfile = connectionTestProfile()
         peerConnectionTestAttempts = Array((peerConnectionTestAttempts.filter { $0.id != reportID } + [result]).suffix(2))
+        pongDelivery = pongDelivery.filter { event in peerConnectionTestAttempts.contains { $0.id == event.key } }
+        retainConnectionTestReport()
     }
 
     private func connectionTestProfile() -> [String: Any] {
@@ -1398,12 +1464,65 @@ final class RelayController: NSObject, ObservableObject {
         return fields
     }
 
-    func connectionTestReport() -> Data? {
-        guard !testing, !connectionTestAttempts.isEmpty || !peerConnectionTestAttempts.isEmpty else { return nil }
-        var fields: [String: Any] = ["schema": 2, "test": connectionTestAttempts.isEmpty ? peerTestProfile : testProfile,
-                                     "attempts": connectionTestAttempts.map(\.report)]
-        if !peerConnectionTestAttempts.isEmpty { fields["peer_attempts"] = peerConnectionTestAttempts.map(\.report) }
-        return try? JSONSerialization.data(withJSONObject: fields)
+    private static func validDiagnosticID(_ id: String) -> Bool {
+        UUID(uuidString: id)?.uuidString.lowercased() == id && id.dropFirst(14).first == "4" &&
+            (id.dropFirst(19).first.map { "89ab".contains($0) } ?? false)
+    }
+
+    private var audioProbes: [[String: Any]] {
+        UserDefaults.standard.array(forKey: Self.audioProbesKey) as? [[String: Any]] ?? []
+    }
+
+    private func recordAudioProbe(_ id: String?, _ field: String? = nil) {
+        guard let id, Self.validDiagnosticID(id) else { return }
+        var probes = audioProbes
+        var probe = probes.first { $0["diagnostic_id"] as? String == id } ?? ["diagnostic_id": id]
+        if let field {
+            guard probe[field] as? Bool != true else { return }
+            probe[field] = true
+        }
+        probes.removeAll { $0["diagnostic_id"] as? String == id }
+        UserDefaults.standard.set(Array((probes + [probe]).suffix(6)), forKey: Self.audioProbesKey)
+    }
+
+    private func connectionTestFields() -> [String: Any] {
+        let profile = !connectionTestAttempts.isEmpty ? testProfile :
+            (!peerConnectionTestAttempts.isEmpty ? peerTestProfile : connectionTestProfile())
+        let saved = UserDefaults.standard.dictionary(forKey: Self.connectionReportKey)
+        let sameDevice = saved?["identity"] as? [String] == diagnosticIdentity(profile)
+        let responders = peerConnectionTestAttempts.map { attempt in
+            var report = attempt.report
+            report["pong_delivery"] = pongDelivery[attempt.id]
+            return report
+        }
+        var fields: [String: Any] = ["schema": 2, "test": profile, "attempts": connectionTestAttempts.map(\.report),
+                                     "peer_attempts": responders]
+        if sameDevice, let previous = saved?["report"] as? [String: Any] {
+            if connectionTestAttempts.isEmpty { fields["attempts"] = previous["attempts"] }
+            if responders.isEmpty { fields["peer_attempts"] = previous["peer_attempts"] }
+        }
+        return fields
+    }
+
+    private func retainConnectionTestReport() {
+        guard !connectionTestAttempts.isEmpty || !peerConnectionTestAttempts.isEmpty else { return }
+        let fields = connectionTestFields()
+        UserDefaults.standard.set(["identity": diagnosticIdentity(connectionTestProfile()), "report": fields],
+                                  forKey: Self.connectionReportKey)
+    }
+
+    private func sendConnectionTestReport(_ id: String) {
+        guard Self.validDiagnosticID(id) else { return }
+        var fields = connectionTestFields()
+        fields["audio_probes"] = audioProbes
+        let message: [String: Any] = ["type": "diagnostic_report", "id": id, "report": fields]
+        guard let payload = try? JSONSerialization.data(withJSONObject: message), link != nil else { return }
+        do {
+            guard let body = try link?.seal(payload) else { return }
+            try enqueue(body)
+        } catch {
+            dropPeer("The secure link was interrupted.")
+        }
     }
 
     private func bluetoothErrorCode(_ error: Error?) -> Int? {
@@ -1526,8 +1645,25 @@ final class RelayController: NSObject, ObservableObject {
 
     func enableAlerts() {
         let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert, .sound]) { [weak self] _, _ in
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { [weak self] _, _ in
             DispatchQueue.main.async { self?.refreshAlerts() }
+        }
+    }
+
+    private var updatingNotificationBadge = false
+    private var pendingNotificationBadge: Int?
+
+    private func updateNotificationBadge() {
+        guard vaultRead else { return }
+        pendingNotificationBadge = data.notificationBadgeCount
+        guard !updatingNotificationBadge else { return }
+        updatingNotificationBadge = true
+        Task {
+            while let count = pendingNotificationBadge {
+                pendingNotificationBadge = nil
+                try? await UNUserNotificationCenter.current().setBadgeCount(count)
+            }
+            updatingNotificationBadge = false
         }
     }
 
@@ -2180,8 +2316,9 @@ final class RelayController: NSObject, ObservableObject {
         activeCall?.id == id.uuidString.lowercased() && activeCall?.simulated == true
     }
 
-    func callHangUp(_ id: UUID) {
+    func callHangUp(_ id: UUID, keepPresentation: Bool = false) {
         guard canEndRelayCall(id) else { return }
+        guard hangUpConfirmations[id] == nil else { return }
         if outgoingDial?.id == id && outgoingDial?.sent == false {
             closeOutgoingDial(id)
             return
@@ -2214,7 +2351,7 @@ final class RelayController: NSObject, ObservableObject {
             pendingHangUp = (id, recoveryDeadline, simulated)
             logger.notice("Queued SIM hangup during Bluetooth recovery")
         }
-        clearCallPresentation(id)
+        if !keepPresentation { clearCallPresentation(id) }
         guard handshake == .authenticated else { return }
         logger.notice("Sending SIM hangup over Bluetooth")
         sendHangUp(id, simulated: simulated)
@@ -2234,6 +2371,11 @@ final class RelayController: NSObject, ObservableObject {
         managedCalls.removeValue(forKey: id)
         managedConnectedAt.removeValue(forKey: id)
         closeOutgoingDial(id)
+    }
+
+    private func confirmHangUp(_ id: UUID) {
+        hangUpConfirmations.removeValue(forKey: id)?.invalidate()
+        if pendingHangUp?.id == id { pendingHangUp = nil }
     }
 
     private func consumePushDecline(_ call: RelayCall) -> Bool {
@@ -2330,18 +2472,31 @@ final class RelayController: NSObject, ObservableObject {
     func endPhoneCall(_ id: UUID) {
         guard let call = phoneCall, call.id == id, canEndRelayCall(id) else { return }
         phoneCall?.endFailed = false
-        if calls.has(id), !call.endFailed || sentOutgoingCall?.id != id {
+        if calls.has(id), !call.endFailed {
             calls.requestEnd(id)
         } else if outgoingDial?.id == id {
             if outgoingDial?.sent == false { closeOutgoingDial(id) }
             else if handshake == .authenticated || callReconnecting { callHangUp(id) }
             else { phoneCallEndFailed(id) }
+        } else if canSendHangUpWithoutCallKit(id) {
+            callHangUp(id, keepPresentation: true)
         }
     }
 
     func phoneCallEndFailed(_ id: UUID) {
         guard phoneCall?.id == id else { return }
         phoneCall?.endFailed = true
+        if canSendHangUpWithoutCallKit(id) { callHangUp(id, keepPresentation: true) }
+    }
+
+    private func canSendHangUpWithoutCallKit(_ id: UUID) -> Bool {
+        guard handshake == .authenticated || callReconnecting else { return false }
+        if sentOutgoingCall?.id == id { return true }
+        if let managed = managedCalls[id] {
+            return managed.owned && (managed.state == .active || managed.state == .held)
+        }
+        guard let call = activeCall, call.id == id.uuidString.lowercased(), call.call_control != false else { return false }
+        return call.state == .active
     }
 
     var canPlayKeypadTones: Bool { !calls.hasOngoingCall }
@@ -2606,6 +2761,7 @@ final class RelayController: NSObject, ObservableObject {
             }
             vaultRead = true
             isPaired = record != nil
+            updateNotificationBadge()
             indexContacts()
             guard record != nil else { return }
             let endedCalls = data.endCalls()
@@ -2634,6 +2790,7 @@ final class RelayController: NSObject, ObservableObject {
                 guard let self else { return }
                 self.alerts = settings.authorizationStatus
                 self.allowsWidgetPreviews = WidgetConnection.allowsPreviews(settings)
+                self.updateNotificationBadge()
                 self.publishWidgetHistory()
             }
         }
@@ -2903,6 +3060,11 @@ final class RelayController: NSObject, ObservableObject {
         resettingSubscriptions.removeAll()
         reader = FrameReader()
         link = nil
+        let interruptedPongs = Set(writes.compactMap(\.pongID))
+        for id in interruptedPongs {
+            pongDelivery[id]?["abandoned"] = true
+        }
+        if !interruptedPongs.isEmpty { retainConnectionTestReport() }
         writes.removeAll()
         writing = false
         resumeRequested = false
@@ -3130,14 +3292,15 @@ final class RelayController: NSObject, ObservableObject {
         retry()
     }
 
-    private func enqueue(_ body: Data) throws {
+    private func enqueue(_ body: Data, pongID: String? = nil) throws {
         guard let peripheral, writeChannel != nil else { throw WireError.malformed }
         let packet = try RelayWire.frame(body)
         let size = min(peripheral.maximumWriteValueLength(for: .withResponse),
                        peripheral.maximumWriteValueLength(for: .withoutResponse), 180)
         guard size > 0 else { throw WireError.malformed }
         for offset in stride(from: 0, to: packet.count, by: size) {
-            writes.append(Data(packet.dropFirst(offset).prefix(size)))
+            writes.append(ControlWrite(data: Data(packet.dropFirst(offset).prefix(size)), pongID: pongID,
+                                       final: offset + size >= packet.count))
         }
         nextWrite()
     }
@@ -3145,7 +3308,11 @@ final class RelayController: NSObject, ObservableObject {
     private func nextWrite() {
         guard !writing, let piece = writes.first, let peripheral, let writeChannel else { return }
         writing = true
-        peripheral.writeValue(piece, for: writeChannel, type: .withResponse)
+        if let id = piece.pongID {
+            // Core Bluetooth reports submission errors in the write callback.
+            pongDelivery[id]?["submitted"] = true
+        }
+        peripheral.writeValue(piece.data, for: writeChannel, type: .withResponse)
     }
 
     private func startHandshake() {
@@ -3347,11 +3514,11 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     @discardableResult
-    private func send(_ envelope: some Encodable) -> Bool {
+    private func send(_ envelope: some Encodable, pongID: String? = nil) -> Bool {
         do {
             let payload = try JSONEncoder().encode(envelope)
             guard let body = try link?.seal(payload) else { throw WireError.malformed }
-            try enqueue(body)
+            try enqueue(body, pongID: pongID)
             return true
         } catch {
             dropPeer("The secure link was interrupted.")
@@ -3390,6 +3557,12 @@ final class RelayController: NSObject, ObservableObject {
     /// Saves the working key and the next one before `ready`, so Android can switch without locking this phone out.
     private func sendReady(used: Data, next: Data) {
         guard vaultRead, let peripheral else { return }
+        if !isPairing, peripheral.identifier == pairing?.peripheralID,
+           peripheral.identifier == compactReadyPeer, callReconnecting || !hangUpConfirmations.isEmpty {
+            // This session already has fresh keys. Defer replacing the stored pairing key until a normal connection.
+            send(RelayWire.compactReady)
+            return
+        }
         let cacheKey = pairing?.cacheKey ?? SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
         let isAccessory = pairingAccessoryID == peripheral.identifier ||
             (pairing?.peripheralID == peripheral.identifier && pairing?.accessoryRegistered == true)
@@ -3427,6 +3600,7 @@ final class RelayController: NSObject, ObservableObject {
         var ready = RelayWire.readyCapabilities
         ready["rekey"] = "1"
         ready["device_name"] = UIDevice.current.model
+        ready["handset_isolation"] = "1"
         if isAccessory { ready["accessory_bond"] = "1" }
         send(ready)
     }
@@ -3464,8 +3638,13 @@ final class RelayController: NSObject, ObservableObject {
             respondToConnectionTest(id, diagnostic: header.diagnostic == "1")
         case "pong":
             guard let ping, ping.id == header.id else { return }
+            appendConnectionStep("pong_decoded")
             appendConnectionStep("pong_received")
             finishConnectionTestAttempt(stage: .roundTrip)
+        case "diagnostic_request":
+            if let id = header.id { sendConnectionTestReport(id) }
+        case "audio_probe":
+            recordAudioProbe(header.id)
         case "sender_status":
             if let update = try? decoder.decode(SenderStatus.self, from: payload) {
                 senderStatus = update
@@ -3524,7 +3703,7 @@ final class RelayController: NSObject, ObservableObject {
             }
             defer { applyIncomingAudioOffer(for: call) }
             if call.state == .ended, let id = UUID(uuidString: call.id) {
-                hangUpConfirmations.removeValue(forKey: id)?.invalidate()
+                confirmHangUp(id)
             }
             if consumePushDecline(call) { return }
             let pushedID = UUID(uuidString: call.id).flatMap { pushRings.remove($0) }
@@ -3598,8 +3777,11 @@ final class RelayController: NSObject, ObservableObject {
             }
             route(call, isNew: isNew)
             if matchesOutgoing, callReconnecting, call.state == .active || call.state == .dialing { requestCallRecovery() }
+        case "call_end_confirmed":
+            if let rawID = header.id, let id = UUID(uuidString: rawID) { confirmHangUp(id) }
         case "capabilities":
             let capabilities = try decoder.decode(Capabilities.self, from: payload)
+            compactReadyPeer = capabilities.compact_ready == true ? peripheral?.identifier : nil
             let firstCapabilities = !receivedCapabilities
             callControl = capabilities.control
             senderCanEndCall = capabilities.end_call
@@ -3730,6 +3912,7 @@ final class RelayController: NSObject, ObservableObject {
             recordDiagnostic(.audioActive)
             feedback = callAudio?.calibrating == true ? String(localized: "Listen now. Ask the person on the third phone to speak.") : nil
             audioReport?.add(.senderAudioActive, details: ["mode": route.mode])
+            recordAudioProbe(audioDiagnosticID, "active")
         case "audio_calibration_speak", "audio_calibration_done":
             let progress = try decoder.decode(CalibrationProgress.self, from: payload)
             guard callAudio?.calibrating == true, callAudioActive, progress.id == audioCallID,
@@ -4010,6 +4193,8 @@ final class RelayController: NSObject, ObservableObject {
         if let session, session <= latestAudioSession { return }
         let media = start.audio_media.flatMap(CallMedia.init(rawValue:))
         guard start.audio_media == nil || media != nil else { return }
+        let diagnosticID = start.diagnostic_id
+        recordAudioProbe(diagnosticID, "offered")
         stopAudio()
         callMedia = media
         if let session { latestAudioSession = session }
@@ -4026,6 +4211,7 @@ final class RelayController: NSObject, ObservableObject {
             return
         }
         audioCallID = id
+        audioDiagnosticID = diagnosticID
         if requestedSmsLAN { retrySyncOverBluetooth(backoff: false) }
         testAudioEvidence = TestAudioEvidence(marker: activeCall?.simulated == true ? start.test_echo_sequence : nil)
         audioSession = session
@@ -4037,9 +4223,6 @@ final class RelayController: NSObject, ObservableObject {
             audioReportCallID = id
             audioReport = CallAudioReport()
         }
-        audioReport?.add(.audioSetup, details: ["uplink": uplink, "payload_bytes": max(0, payloadLimit),
-                                              "packet_ms": downlinkPacketMs, "wifi_pcm_offered": lanPCM,
-                                              "media": callMedia?.rawValue ?? "legacy"])
         do {
             let microphoneEvent: (@Sendable (Int?, ContinuousClock.Instant) -> Void)?
             if audioReport != nil {
@@ -4062,6 +4245,7 @@ final class RelayController: NSObject, ObservableObject {
                     DispatchQueue.main.async {
                         guard let self, self.audioStreamID == streamID, self.audioCallID == id, self.callAudioActive,
                               self.audioSession == session, let ready = self.pendingReadyID else { return }
+                        self.recordAudioProbe(diagnosticID, "downlink_played")
                         _ = self.send(CalibrationPlayback(id: id.uuidString.lowercased(), audio_session: session, ready_id: ready))
                     }
                 }
@@ -4071,6 +4255,7 @@ final class RelayController: NSObject, ObservableObject {
             let audio = try CallAudio(key: key, uplink: uplink, payloadLimit: payloadLimit,
                                       pairFrames: start.audio_pairs == true, lanPCM: lanPCM, senderDtmf: start.dtmf == true,
                                       coc: callMedia == .coc,
+                                      directOpus: start.libopus_downlink == true,
                                       routeChanged: { [weak self] activation in
                 DispatchQueue.main.async {
                     guard let self, self.audioStreamID == streamID, self.audioActivation == activation,
@@ -4098,6 +4283,10 @@ final class RelayController: NSObject, ObservableObject {
                     }
                 }
             }
+            audioReport?.add(.audioSetup, details: ["uplink": uplink, "payload_bytes": max(0, payloadLimit),
+                                                  "packet_ms": downlinkPacketMs, "wifi_pcm_offered": lanPCM,
+                                                  "media": callMedia?.rawValue ?? "legacy",
+                                                  "downlink_codec": audio.downlinkCodec])
             audio.muted = muted
             callAudio = audio
             if (audioSession != nil || callMedia == .wifi), let hosts = start.lan_hosts, let port = start.lan_port {
@@ -4577,6 +4766,7 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private func indexContacts() {
+        let previous = namedContacts
         namedContacts.removeAll(keepingCapacity: true)
         for contact in data.visibleContacts where !contact.name.isEmpty {
             let kept = contact.id.hasPrefix(RelayData.keptIDPrefix)
@@ -4585,6 +4775,7 @@ final class RelayController: NSObject, ObservableObject {
                 if !kept || namedContacts[key] == nil { namedContacts[key] = contact.name }
             }
         }
+        if namedContacts != previous { smsContactRevision &+= 1 }
         EzcallSiriShortcuts.updateAppShortcutParameters()
         publishWidgetHistory()
     }
@@ -4611,8 +4802,7 @@ final class RelayController: NSObject, ObservableObject {
         content.title = title
         content.body = body
         if replyCall == nil && (messageID == nil || activeCall?.state != .active) {
-            let fileName = messageID == nil ? nil : SMSAlertTone.selected().fileName
-            content.sound = fileName.map { UNNotificationSound(named: UNNotificationSoundName(rawValue: $0)) } ?? .default
+            content.sound = (messageID == nil ? SMSAlertTone.system : SMSAlertTone.selected()).notificationSound
         }
         content.threadIdentifier = "android-relay"
         if let messageID {
@@ -5157,6 +5347,12 @@ extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurr
 
     func peripheral(_ candidate: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         guard candidate === peripheral, characteristic === writeChannel, writing else { return }
+        if let piece = writes.first, let id = piece.pongID {
+            pongDelivery[id]?["callback"] = true
+            pongDelivery[id]?["callback_status"] = error == nil ? 0 : bluetoothErrorCode(error)
+            pongDelivery[id]?["complete"] = piece.final && error == nil
+            if piece.final || error != nil { retainConnectionTestReport() }
+        }
         guard error == nil else {
             dropPeer("A Bluetooth write failed.")
             return

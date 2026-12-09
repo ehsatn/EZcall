@@ -31,7 +31,7 @@ internal fun supportsHandsetAudioIsolation(sdk: Int = Build.VERSION.SDK_INT) = s
 internal class CallAudio(private val context: Context, private val events: Events) {
     interface Events {
         fun onAudioStatus(status: Status)
-        fun onAudioStarted(attempt: Int, key: ByteArray, uplink: Boolean, pairedDownlink: Boolean, lanPcm: Boolean)
+        fun onAudioStarted(attempt: Int, key: ByteArray, uplink: Boolean, pairedDownlink: Boolean, lanPcm: Boolean, directOpus: Boolean)
         fun onRouteActive(attempt: Int, readiness: Int, mode: Int)
         fun onAudioStopped(attempt: Int, reason: String?, routeFailed: Boolean, uplinkReception: String? = null)
         fun lanPcmReady(): Boolean
@@ -74,7 +74,8 @@ internal class CallAudio(private val context: Context, private val events: Event
         }
     }
 
-    private class Stream(val callId: String, val attempt: Int, val downlink: DownlinkPackets, val lanPcm: Boolean) {
+    private class Stream(val callId: String, val attempt: Int, val downlink: DownlinkPackets, val lanPcm: Boolean,
+                         val directOpus: Boolean) {
         val key = ByteArray(32).also(SecureRandom()::nextBytes)
         val seal = Wire.AudioSeal(key, Wire.AudioSeal.ANDROID_TO_IPHONE, Wire.AudioSeal.IPHONE_TO_ANDROID)
         val uplink = BleAudioReception()
@@ -85,7 +86,7 @@ internal class CallAudio(private val context: Context, private val events: Event
         val expiredUplink = AtomicInteger()
         var capturedDownlinkFrames = 0
         var encodedDownlinkFrames = 0
-        var encoder: Opus.Encoder? = null
+        var encoder: Opus.CallEncoder? = null
         var decoder: Opus.Decoder? = null
         @Volatile var readiness = 0
         @Volatile var activeReadiness = 0
@@ -95,7 +96,8 @@ internal class CallAudio(private val context: Context, private val events: Event
     fun connect(launch: Boolean) = post { ensureLink(launch) }
 
     fun begin(callId: String, attempt: Int, payloadLimit: Int, media: CallMedia, supportsPairs: Boolean, normal: Boolean,
-              trial: RealCallAudioTest.Trial?, lanPcm: Boolean, calibration: Boolean = false) = post {
+              trial: RealCallAudioTest.Trial?, lanPcm: Boolean, calibration: Boolean = false,
+              isolateHandset: Boolean = false, directOpus: Boolean = false) = post {
         endStream(null)
         val current = ensureLink(launch = true)
         if (current == null) {
@@ -103,14 +105,11 @@ internal class CallAudio(private val context: Context, private val events: Event
             return@post
         }
         val fastCapture = lanPcm && trial == null
-        stream = Stream(callId, attempt, DownlinkPackets(payloadLimit, supportsPairs, media), fastCapture)
+        stream = Stream(callId, attempt, DownlinkPackets(payloadLimit, supportsPairs, media), fastCapture, directOpus)
         try {
             val mode = if (normal) AudioBridge.MODE_IN_CALL else AudioBridge.MODE_REDIRECT
-            val payload = when {
-                trial != null -> AudioBridge.trialPayload(trial.id, mode)
-                fastCapture -> byteArrayOf(mode.toByte(), 1)
-                else -> byteArrayOf(mode.toByte())
-            }
+            val payload = if (trial != null) AudioBridge.trialPayload(trial.id, mode)
+            else AudioBridge.CallStart(mode, fastCapture, isolateHandset).encode()
             val command = when {
                 calibration -> AudioBridge.START_CALIBRATION
                 trial != null -> AudioBridge.START_TRIAL
@@ -249,18 +248,22 @@ internal class CallAudio(private val context: Context, private val events: Event
     private fun started(current: Stream, payload: ByteArray) {
         val active = payload.firstOrNull()?.toInt() ?: 0
         val injectionOpened = active and AudioBridge.UPLINK != 0
-        synchronized(current) {
+        val directOpus = synchronized(current) {
             if (active and AudioBridge.DOWNLINK != 0) {
-                current.encoder = runCatching { Opus.Encoder(current.downlink.frameLimit) }.getOrNull()
+                val direct = if (current.directOpus && NativeCallOpus.available) {
+                    runCatching { NativeCallOpus(current.downlink.frameLimit) }.getOrNull()
+                } else null
+                current.encoder = direct ?: runCatching { Opus.Encoder(current.downlink.frameLimit) }.getOrNull()
             }
             if (injectionOpened) current.decoder = runCatching { Opus.Decoder() }.getOrNull()
+            current.encoder is NativeCallOpus
         }
         if (current.encoder == null || current.decoder == null) {
             endStream("Android couldn't start the Opus codec.", restoreHandset = true)
             return
         }
         events.onAudioStarted(current.attempt, current.key.copyOf(), uplink = injectionOpened,
-            pairedDownlink = current.downlink.paired, lanPcm = current.lanPcm)
+            pairedDownlink = current.downlink.paired, lanPcm = current.lanPcm, directOpus = directOpus)
     }
 
     private fun encode(current: Stream, readiness: Int, pcm: ByteArray) {

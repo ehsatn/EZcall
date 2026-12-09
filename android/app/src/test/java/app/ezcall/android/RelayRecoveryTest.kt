@@ -8,6 +8,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RelayRecoveryTest {
+    @Test fun endedCallReceiptOnlyReplaysToItsReceiverWithinTheRecoveryWindow() {
+        val receipt = RelayService.LegacyEnd("ended", "iphone", 30_000L)
+        assertTrue(receipt.matches("iphone", "ended", 29_999L))
+        assertTrue(receipt.matches("iphone", null, 29_999L))
+        assertFalse(receipt.matches("other", "ended", 29_999L))
+        assertFalse(receipt.matches("iphone", "new", 29_999L))
+        assertFalse(receipt.matches("iphone", "ended", 30_000L))
+    }
+
     @Test fun handsetControlFollowsTheOwnedCallEvenBetweenAudioAttempts() {
         val active = RelayService.Call("call", "", 0, "active")
         assertTrue(active.canShowHandsetAudio("call", legacyRinging = false))

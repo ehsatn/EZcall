@@ -42,6 +42,7 @@ const eventDetails = {
     screen_on: flag,
     relay_running: flag,
     route,
+    selection: choices('calibration guided platform_normal manual_normal firmware_normal saved_calibration learned automatic fallback'),
     guided: flag,
     path: choices('wifi bluetooth'),
     direction: choices('uplink_received downlink_sent'),
@@ -105,12 +106,15 @@ const reportFields = {
     audio_attempts: value => ordered(value, 8, entry => validFields(entry, audioAttempt) &&
         ordinal(entry.attempt) && integer(entry.elapsed_ms) && route(entry.route) && audioStage(entry.stage) &&
         counter(entry.received_ms) && counter(entry.voiced_ms) && entry.voiced_ms <= entry.received_ms),
+    connection_test: value => validConnectionTest(value) && value.test.role === 'sender',
+    receiver_reports: value => Array.isArray(value) && value.length <= 2 && value.every(validReceiverObservation),
+    audio_tests: value => Array.isArray(value) && value.length <= 6 && value.every(validAudioTest),
 };
 
 const stages = new Set('prerequisites discovery gatt services authentication round_trip'.split(' '));
 const issues = new Set(`bluetooth_off permission_denied not_paired paused relay_off location_off scan_failed gatt_failed
     services_failed auth_failed link_lost timeout send_failed`.split(/\s+/));
-const timelineSteps = choices(`${[...stages].join(' ')} ping_sent ping_received pong_queued pong_received`);
+const timelineSteps = choices(`${[...stages].join(' ')} ping_sent ping_received pong_queued pong_received pong_decoded pong_rejected`);
 const timelineFields = {
     step: timelineSteps, elapsed_ms: attemptTime, error: value => issues.has(value), status,
     screen_on: flag, service_running: flag, app_active: flag,
@@ -121,6 +125,8 @@ const attemptFields = {
     stage: value => stages.has(value), error: value => issues.has(value),
     status, elapsed_ms: attemptTime, attempt_id: attemptId,
     observation: choices('initiator responder'),
+    pong_delivery: {...fields('submitted callback complete timed_out abandoned', flag),
+        submit_status: status, callback_status: status},
     timeline: value => ordered(value, 24, entry => validFields(entry, timelineFields) &&
         timelineSteps(entry.step) && attemptTime(entry.elapsed_ms)),
     milestones: value => Array.isArray(value) && value.length <= stages.size && value.every(stage => stages.has(stage)),
@@ -129,6 +135,7 @@ const attempts = value => Array.isArray(value) && value.length <= 2 && value.eve
         validFields(attempt, attemptFields) && stages.has(attempt.stage) && integer(attempt.elapsed_ms) &&
         Array.isArray(attempt.milestones) && (attempt.error != null || attempt.stage === 'round_trip') &&
         (attempt.observation == null || attemptId(attempt.attempt_id)) &&
+        (attempt.pong_delivery == null || attempt.observation === 'responder') &&
         (attempt.timeline == null || attempt.timeline.every(step => step.elapsed_ms <= attempt.elapsed_ms)));
 const testFields = {
     schema: value => value === 2,
@@ -138,6 +145,31 @@ const testFields = {
     attempts: value => attempts(value) && value.every(attempt => attempt.observation !== 'responder'),
     peer_attempts: value => attempts(value) && value.every(attempt => attempt.observation === 'responder'),
 };
+function validConnectionTest(value) {
+    return value?.schema === 2 && validFields(value, testFields) && !!value.test?.role && !!value.test?.model?.trim() &&
+        !!value.test.os?.trim() && Array.isArray(value.attempts) &&
+        (value.attempts.length > 0 || value.peer_attempts?.length > 0);
+}
+
+const probeEntries = value => Array.isArray(value) && value.length <= 6 && value.every(probe =>
+    validFields(probe, {diagnostic_id: attemptId, ...fields('offered active downlink_played', flag)}) && attemptId(probe.diagnostic_id));
+function validReceiverObservation(value) {
+    return value?.schema === 2 && validFields(value, {...testFields, audio_probes: probeEntries}) &&
+        (value.test?.role === 'android_receiver' || value.test?.role === 'iphone_receiver') &&
+        !!value.test.model?.trim() && !!value.test.os?.trim() && Array.isArray(value.attempts);
+}
+
+const audioTestFields = {
+    diagnostic_id: attemptId, attempt: ordinal, mode: route, active_mode: route,
+    media: choices('gatt coc wifi'), selection: choices('calibration'),
+    state: choices('started active ended passed'), ...fields('downlink_played uplink_reached', flag),
+};
+function validAudioTest(value) {
+    return validFields(value, audioTestFields) && attemptId(value.diagnostic_id) && ordinal(value.attempt) &&
+        route(value.mode) && audioTestFields.media(value.media) && value.selection === 'calibration' &&
+        audioTestFields.state(value.state) && flag(value.downlink_played) && flag(value.uplink_reached) &&
+        (value.state !== 'passed' || (value.downlink_played && value.uplink_reached));
+}
 const receiverEvent = choices('ble_disconnected ble_link_reset ble_authenticated call_audio_active');
 const receiverEventFields = {
     code: receiverEvent,
@@ -197,9 +229,7 @@ function validReport(value) {
             softwareVersion(value.device.app_build) && Array.isArray(value.events);
     }
     if (value?.schema === 2) {
-        return validFields(value, testFields) && !!value.test?.role && !!value.test?.model?.trim() &&
-            !!value.test.os?.trim() && Array.isArray(value.attempts) &&
-            (value.attempts.length > 0 || value.peer_attempts?.length > 0);
+        return validConnectionTest(value);
     }
     return validFields(value, reportFields) && value.schema === 1 && !!value.profile?.device?.model?.trim() &&
         integer(value.profile.device.sdk) && !!value.journal && Array.isArray(value.recent_events);
@@ -229,7 +259,15 @@ function connectionReports(database, clock, readKeyHash) {
         WHERE ($model IS NULL OR model = $model) AND ($role IS NULL OR role = $role)
         AND ($attempt IS NULL
             OR EXISTS (SELECT 1 FROM json_each(report, '$.attempts') WHERE json_extract(value, '$.attempt_id') = $attempt)
-            OR EXISTS (SELECT 1 FROM json_each(report, '$.peer_attempts') WHERE json_extract(value, '$.attempt_id') = $attempt))
+            OR EXISTS (SELECT 1 FROM json_each(report, '$.peer_attempts') WHERE json_extract(value, '$.attempt_id') = $attempt)
+            OR EXISTS (SELECT 1 FROM json_each(report, '$.connection_test.attempts') WHERE json_extract(value, '$.attempt_id') = $attempt)
+            OR EXISTS (SELECT 1 FROM json_each(report, '$.connection_test.peer_attempts') WHERE json_extract(value, '$.attempt_id') = $attempt)
+            OR EXISTS (SELECT 1 FROM json_each(report, '$.audio_tests') WHERE json_extract(value, '$.diagnostic_id') = $attempt)
+            OR EXISTS (
+                SELECT 1 FROM json_each(report, '$.receiver_reports') AS receiver
+                WHERE EXISTS (SELECT 1 FROM json_each(receiver.value, '$.attempts') WHERE json_extract(value, '$.attempt_id') = $attempt)
+                   OR EXISTS (SELECT 1 FROM json_each(receiver.value, '$.peer_attempts') WHERE json_extract(value, '$.attempt_id') = $attempt)
+                   OR EXISTS (SELECT 1 FROM json_each(receiver.value, '$.audio_probes') WHERE json_extract(value, '$.diagnostic_id') = $attempt)))
         ORDER BY id DESC LIMIT $limit
     `);
     const cleanup = setInterval(() => {

@@ -1,4 +1,5 @@
 #import <Contacts/Contacts.h>
+#include <opus.h>
 
 NS_ASSUME_NONNULL_BEGIN
 

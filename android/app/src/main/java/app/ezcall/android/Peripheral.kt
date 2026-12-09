@@ -46,10 +46,6 @@ internal fun restartGattOnDiscoveryTimeout(serviceAdded: Boolean, hasPeers: Bool
 internal fun fitsAccessoryAdvertisementName(name: String?) =
     name != null && name.toByteArray(Charsets.UTF_8).size in 1..9
 
-// shortcut: keep discovery running on the tested A17 firmware until call-start stability is verified elsewhere.
-internal fun pauseBleDiscoveryForAudio(model: String, build: String) =
-    model != "SM-A175F" || build != "A175FXXU7DZJ7"
-
 internal fun cccdSubscription(value: ByteArray, audio: Boolean, canEnable: Boolean): Boolean? = when {
     value.contentEquals(byteArrayOf(0, 0)) -> false
     canEnable && value.contentEquals(if (audio) byteArrayOf(1, 0) else byteArrayOf(2, 0)) -> true
@@ -88,7 +84,7 @@ internal class Peripheral(
     private val appContext = context.applicationContext
     private val manager = context.getSystemService(BluetoothManager::class.java)
     private val mtuStore = context.getSharedPreferences("ble_link", Context.MODE_PRIVATE)
-    private val pauseDiscoveryForAudio = pauseBleDiscoveryForAudio(Build.MODEL, Build.VERSION.INCREMENTAL)
+    private val pauseDiscoveryForAudio = SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL).pauseDiscoveryForAudio
     private val linkMtu = mutableMapOf<BluetoothDevice, Int>()
     private val carriedLinks = mutableSetOf<BluetoothDevice>()
     private val advertiser = manager.adapter?.bluetoothLeAdvertiser
@@ -185,7 +181,8 @@ internal class Peripheral(
 
     private data class PendingAudio(val packet: ByteArray, val expires: Long, val readyAt: Long)
     private data class ControlTrace(val log: AudioTestLog, val label: String, val queuedAt: Long)
-    private data class ControlFrame(val bytes: ByteArray, val trace: ControlTrace?, val isSms: Boolean = false)
+    private data class ControlFrame(val bytes: ByteArray, val trace: ControlTrace?, val isSms: Boolean = false,
+                                    val pongId: String? = null)
     private class Transmission(val peer: Peer)
 
     private class Peer(val device: BluetoothDevice, var mtu: Int) {
@@ -196,6 +193,7 @@ internal class Peripheral(
         var audioSubscribed = false
         val audioAvailable get() = bleAudioAvailable(audioSubscribed, mtu)
         var supportsCoC = false
+        var libOpusDownlink = false
         var supportsPinnedMedia = false
         var cocListener: BluetoothServerSocket? = null
         var coc: BleAudioChannel? = null
@@ -215,6 +213,7 @@ internal class Peripheral(
         var lanAudio = false
         var lanAudioRefresh = false
         var lanPcm = false
+        var handsetIsolation = false
         var callProgress = false
         var callControls = false
         var callOwnership = false
@@ -224,6 +223,7 @@ internal class Peripheral(
         var queuedBytes = 0
         var output: ByteArray? = null
         var outputTrace: ControlTrace? = null
+        var outputPongId: String? = null
         var outputIsSms = false
         var outputIsSnapshot = false
         var submittedAt = 0L
@@ -480,10 +480,14 @@ internal class Peripheral(
                 connection.outputTrace?.let { (log, label) ->
                     log.add("BLE TX $label indication callback: offset=${connection.offset}/${connection.output?.size} status=$status gatt=${callbackAt - connection.submittedAt}ms handler=${SystemClock.elapsedRealtime() - callbackAt}ms")
                 }
+                connection.outputPongId?.let {
+                    ConnectionCheck.pongCallback(it, status, connection.offset == connection.output?.size)
+                }
                 if (status == BluetoothGatt.GATT_SUCCESS) {
                     if (connection.offset == connection.output?.size) {
                         connection.output = null
                         connection.outputTrace = null
+                        connection.outputPongId = null
                     }
                     pumpAvailable(connection)
                 } else disconnect(connection, "Gatt indication completion failed, status=$status")
@@ -607,10 +611,12 @@ internal class Peripheral(
         }
     }
     fun supportsAudioPairs() = audioPeer?.audioPairs == true
+    fun supportsLibOpusDownlink() = audioPeer?.libOpusDownlink == true
     fun supportsAudioRouteV2() = audioPeer?.audioRouteV2 == true
     fun supportsLanAudio() = audioPeer?.lanAudio == true
     fun supportsLanAudioRefresh(id: String? = audioReceiver) = id?.let(::readyPeer)?.lanAudioRefresh == true
     fun supportsLanPcm() = audioPeer?.lanPcm == true
+    fun requiresHandsetIsolation() = audioPeer?.handsetIsolation == true
     fun supportsCallProgress(id: String) = readyPeer(id)?.callProgress == true
     fun supportsCallOwnership(id: String) = readyPeer(id)?.callOwnership == true
 
@@ -741,7 +747,9 @@ internal class Peripheral(
     fun enqueue(id: String?, messages: List<JSONObject>, highPriority: Boolean = false, log: AudioTestLog? = null): Boolean {
         val encoded = messages.map { message ->
             val trace = log?.controlLabel(message)?.let { ControlTrace(log, it, SystemClock.elapsedRealtime()) }
-            ControlFrame(message.toString().toByteArray(), trace, message.optString("type") == "sms")
+            val type = message.optString("type")
+            ControlFrame(message.toString().toByteArray(), trace, type == "sms",
+                message.optString("id").takeIf { type == "pong" })
         }
         val connection = readyPeer(id)
         if (connection == null) {
@@ -786,27 +794,35 @@ internal class Peripheral(
 
         val message = JSONObject(Wire.decode(session.open(body)))
         if (!connection.ready) {
-            connection.canForget = message.optString("unpair") == "1"
-            connection.audioPairs = message.optString("audio_pairs") == "1"
-            connection.audioRouteV2 = message.optString("audio_route_v2") == "1"
-            connection.lanAudio = message.optString("lan_audio") == "1"
+            require(message.optString("type") == "ready")
+            // The compact iOS ready message stands for this set of capabilities on an existing pairing.
+            val compact = message.optString("rc") == "1"
+            fun readyFlag(name: String) = compact || message.optString(name) == "1"
+            connection.canForget = readyFlag("unpair")
+            connection.audioPairs = readyFlag("audio_pairs")
+            connection.audioRouteV2 = readyFlag("audio_route_v2")
+            connection.lanAudio = readyFlag("lan_audio")
             connection.lanAudioRefresh = message.optString(LanAudio.REFRESH_CAPABILITY) == "1"
-            connection.lanPcm = message.optString(LanPcm.CAPABILITY) == "1"
-            connection.callProgress = message.optString("call_progress") == "1"
-            connection.callControls = message.optString("call_controls") == "1"
-            connection.callOwnership = message.optString("call_ownership") == "1"
-            connection.supportsCoC = message.optString(BleAudioChannel.CAPABILITY) == "1"
+            connection.lanPcm = readyFlag(LanPcm.CAPABILITY)
+            connection.handsetIsolation = readyFlag("handset_isolation")
+            connection.callProgress = readyFlag("call_progress")
+            connection.callControls = readyFlag("call_controls")
+            connection.callOwnership = readyFlag("call_ownership")
+            connection.supportsCoC = readyFlag(BleAudioChannel.CAPABILITY)
+            connection.libOpusDownlink = message.optString(NativeCallOpus.CAPABILITY) == "1"
             connection.supportsPinnedMedia = connection.supportsCoC || message.optString("audio_coc_v1") == "1"
             val next = session.next.takeIf { message.optString("rekey") == "1" }
-            require(message.optString("type") == "ready")
-            val receiverName = bluetoothPeerLabel(message.opt("device_name") as? String)
+            val receiverName = if (compact) null else bluetoothPeerLabel(message.opt("device_name") as? String)
                 ?: bluetoothPeerLabel(runCatching { connection.device.name }.getOrNull())
             val credential = checkNotNull(connection.credential)
             require(readyPeer(credential.id) == null)
-            val link = ReceiverLink(credential.id, supportsPingReply = message.opt("ping_reply") == "1",
-                supportsSmsTombstones = message.opt("sms_tombstones") == "1",
-                supportsSmsLan = message.opt(LanSmsSync.CAPABILITY) == "1",
-                supportsCalibration = connection.audioRouteV2 && message.opt("audio_calibration") == "1")
+            val link = ReceiverLink(credential.id, supportsPingReply = readyFlag("ping_reply"),
+                supportsSmsTombstones = readyFlag("sms_tombstones"),
+                supportsSmsLan = readyFlag(LanSmsSync.CAPABILITY),
+                supportsCalibration = connection.audioRouteV2 && readyFlag("audio_calibration"),
+                supportsEndReceipt = readyFlag("call_end_ack"),
+                diagnosticRole = (message.opt("diagnostics") as? String)
+                    ?.takeIf { it == "android_receiver" || it == "iphone_receiver" })
             try {
                 require(onReady(credential, link, next, receiverName))
             } finally {
@@ -818,7 +834,7 @@ internal class Peripheral(
             handler.removeCallbacks(connection.setupDeadline)
             if (audioReceiver == credential.id) audioPeer = connection
             rememberMtu(connection)
-            trace("Secure link authenticated")
+            trace(if (compact) "Secure link authenticated with compact ready" else "Secure link authenticated")
             journal(ConnectionJournal.Code.BLE_AUTHENTICATED,
                 "mtu=${connection.mtu}, links=${peers.values.count { it.ready }}, audio=${connection.audioAvailable}")
             if (manager.adapter?.isLe2MPhySupported == true) {
@@ -1090,6 +1106,8 @@ internal class Peripheral(
     }
 
     private fun remove(connection: Peer) {
+        connection.outputPongId?.let { ConnectionCheck.pongInterrupted(it) }
+        connection.urgent.forEach { it.pongId?.let { id -> ConnectionCheck.pongInterrupted(id) } }
         peers.remove(connection.device)
         closeCoC(connection)
         if (connection.ready || connection.endReason != null) {
@@ -1182,6 +1200,7 @@ internal class Peripheral(
                 connection.outputIsSnapshot = urgent == null
                 connection.queuedBytes -= next.bytes.size
                 connection.outputTrace = next.trace
+                connection.outputPongId = next.pongId
                 connection.outputIsSms = next.isSms
                 connection.output = Wire.frame(checkNotNull(connection.session).seal(next.bytes))
                 connection.offset = 0
@@ -1191,6 +1210,7 @@ internal class Peripheral(
             val payload = packet.copyOfRange(connection.offset, end)
             connection.submittedAt = SystemClock.elapsedRealtime()
             val status = submit(connection, transmit, payload, confirm = true)
+            connection.outputPongId?.let { ConnectionCheck.pongSubmitted(it, status) }
             connection.outputTrace?.let { (log, label, queuedAt) ->
                 log.add("BLE TX $label indication submit: offset=${connection.offset}..$end/${packet.size} status=$status queued=${connection.submittedAt - queuedAt}ms")
             }
@@ -1228,6 +1248,9 @@ internal class Peripheral(
         val submitted = outstanding
         handler.postDelayed({
             if (submitted != null && outstanding === submitted) {
+                connection.outputPongId?.takeUnless { connection.audioInFlight }?.let {
+                    ConnectionCheck.pongInterrupted(it, timeout = true)
+                }
                 outstanding = null
                 if (peers[connection.device] !== connection) {
                     pumpAvailable(connection)

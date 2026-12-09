@@ -153,6 +153,44 @@ test('stores both observations of a connection attempt and bounded audio and dis
     assert.equal((await get('/v1/reports?attempt_id=device-id')).status, 400);
 });
 
+test('one Sender upload links Pong delivery and directional audio evidence to both phones', async t => {
+    const token = randomBytes(32).toString('hex');
+    const client = await fixture(t, () => assert.fail('Unexpected call delivery'), undefined, undefined, token);
+    const ping = randomUUID();
+    const audio = randomUUID();
+    const receiverOnly = randomUUID();
+    const send = async report => (await client.request('/v1/reports', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(report),
+    })).status;
+    const attempt = {attempt_id: ping, observation: 'initiator', stage: 'round_trip', elapsed_ms: 6000,
+        error: 'timeout', milestones: ['round_trip'], timeline: [{step: 'ping_sent', elapsed_ms: 0}]};
+    const reply = {attempt_id: ping, observation: 'responder', stage: 'round_trip', elapsed_ms: 3,
+        milestones: ['round_trip'], timeline: [{step: 'ping_received', elapsed_ms: 0}, {step: 'pong_queued', elapsed_ms: 3}],
+        pong_delivery: {submitted: true, submit_status: 0, timed_out: true, complete: false}};
+    const receiver = {schema: 2, test: {role: 'android_receiver', model: 'Receiver', os: '16'},
+        attempts: [{...attempt, attempt_id: receiverOnly}], peer_attempts: [reply],
+        audio_probes: [{diagnostic_id: audio, offered: true, active: true, downlink_played: true}]};
+    const audioTest = {diagnostic_id: audio, attempt: 9, mode: 'normal', active_mode: 'normal', selection: 'calibration',
+        media: 'coc', state: 'ended', downlink_played: true, uplink_reached: false};
+    const report = {schema: 1, profile: {device: {model: 'Sender', sdk: 37}}, journal: {}, recent_events: [],
+        connection_test: {schema: 2, test: {role: 'sender', model: 'Sender', os: '17'}, attempts: [attempt]},
+        receiver_reports: [receiver], audio_tests: [audioTest]};
+
+    assert.equal(await send({...report, audio_tests: [{...audioTest, state: 'passed'}]}), 400);
+    assert.equal(await send({...report, receiver_reports: [{...receiver, phone_number: 'private'}]}), 400);
+    assert.equal(await send({...report, receiver_reports: [{...receiver, peer_attempts: [
+        {...reply, pong_delivery: {...reply.pong_delivery, raw_error: 'private detail'}},
+    ]}]}), 400);
+    assert.equal(await send({...report, receiver_reports: [{...receiver, audio_probes: [
+        {diagnostic_id: 'pairing-id', downlink_played: true},
+    ]}]}), 400);
+    assert.equal(await send(report), 204);
+    for (const id of [ping, audio, receiverOnly]) {
+        const result = await client.request(`/v1/reports?attempt_id=${id}`, {headers: {Authorization: `Bearer ${token}`}});
+        assert.deepEqual((await result.json()).reports.map(row => row.report), [report]);
+    }
+});
+
 test('iPhone bug reports contain only bounded technical events and read back by exact device model and role', async t => {
     const token = randomBytes(32).toString('hex');
     const client = await fixture(t, () => assert.fail('Unexpected call delivery'), undefined, undefined, token);

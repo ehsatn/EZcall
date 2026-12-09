@@ -147,8 +147,6 @@ open class ReceiverActivity : AppCompatActivity() {
     private lateinit var forgetSettings: View
     private lateinit var syncSetting: SettingRow
     private lateinit var testSetting: SettingRow
-    private lateinit var testReportSetting: SettingRow
-    private val reportSubmission by lazy { ViewModelProvider(this)[ReceiverReportSubmission::class.java] }
     private lateinit var senderBattery: SettingRow
     private lateinit var networkNote: TextView
     private lateinit var enableInternet: SettingRow
@@ -1796,27 +1794,8 @@ open class ReceiverActivity : AppCompatActivity() {
                         ReceiverService.current?.sync()
                     }.apply { updateDetail(getString(R.string.r_sync_detail)) }
                     addView(syncSetting)
-                    testSetting = SettingRow(R.drawable.receiver_check, getString(R.string.r_test)) {
-                        reportSubmission.clearResult()
-                        testConnection()
-                    }
+                    testSetting = SettingRow(R.drawable.receiver_check, getString(R.string.r_test)) { testConnection() }
                     addView(testSetting)
-                    testReportSetting = SettingRow(R.drawable.receiver_check, getString(R.string.ez_link_check_send)) {
-                        ConnectionCheck.report()?.let { report ->
-                            val generation = ConnectionCheck.reportGeneration
-                            ModalSheetBuilder(this@ReceiverActivity).setTitle(R.string.ez_link_check_send)
-                                .setMessage(R.string.ez_link_check_consent)
-                                .setNegativeButton(R.string.ez_cancel, null)
-                                .setPositiveButton(R.string.ez_link_check_send) { _, _ ->
-                                    reportSubmission.send(report, generation)
-                                }.show()
-                        }
-                    }.apply {
-                        isVisible = false
-                        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                    }
-                    addView(testReportSetting)
-                    reportSubmission.status.observe(this@ReceiverActivity) { render() }
                 }, fullWidth(top = 6, bottom = 18))
             })
 
@@ -2068,12 +2047,8 @@ open class ReceiverActivity : AppCompatActivity() {
         forgetSettings.isVisible = paired
         settingsConnectionCard.isVisible = paired
         syncSetting.isVisible = paired
-        testSetting.isEnabled = !ConnectionCheck.running && !state.syncing && !reportSubmission.sending
+        testSetting.isEnabled = !ConnectionCheck.running && !state.syncing
         testSetting.updateDetail(ConnectionCheck.detail(this) ?: getString(R.string.r_check_link))
-        testReportSetting.isVisible = ConnectionCheck.report() != null
-        testReportSetting.isEnabled = !reportSubmission.sending
-        val reportStatus = reportSubmission.status.value?.takeIf { it.generation == ConnectionCheck.reportGeneration }
-        testReportSetting.updateDetail(reportStatus?.let { getString(it.message) }.orEmpty())
         if (!paired) return
         val recovery = connectionAction()
         val connected = state.connected && recovery == 0
@@ -2332,7 +2307,8 @@ open class ReceiverActivity : AppCompatActivity() {
                     RelayConnectionService.unregister(this)
                     state.attempts = emptyList()
                     state.paired = false
-                    ConnectionCheck.reset()
+                    ConnectionCheck.reset(this)
+                    getSharedPreferences("paired_diagnostics", MODE_PRIVATE).edit().clear().apply()
                     state.data = ReceiverData(deviceContacts = state.data.deviceContacts)
                     state.detail = getString(R.string.r_pair_removed)
                 }.onFailure {

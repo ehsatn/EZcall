@@ -15,7 +15,7 @@ internal object ConnectionJournal {
         BLE_ADVERTISE_FAILED, BLE_UNSUPPORTED, BLE_SERVER_RESTART,
         BLE_CONNECTED, BLE_AUTHENTICATED, BLE_HANDSHAKE_TIMEOUT, BLE_DROPPED, BLE_LINK_ENDED,
         AUDIO_COMPONENT, AUDIO_OFFERED, AUDIO_ACTIVE, AUDIO_FAILED, AUDIO_ROUTE_SWITCH, AUDIO_ENDED, UPLINK_CHECK,
-        AUDIO_ATTEMPT, AUDIO_TRANSPORT, AUDIO_GUIDED_RESULT, AUDIO_INPUT, AUDIO_EVIDENCE
+        AUDIO_ATTEMPT, AUDIO_TRANSPORT, AUDIO_GUIDED_RESULT, AUDIO_INPUT, AUDIO_EVIDENCE, AUDIO_CALIBRATION
     }
 
     data class Entry(val at: Long, val code: Code, val detail: String = "")
@@ -45,6 +45,7 @@ internal object ConnectionJournal {
         val limit = when (entry.code) {
             Code.AUDIO_EVIDENCE -> AudioDiagnostics.MAX_DETAIL
             Code.AUDIO_TRANSPORT -> 140
+            Code.AUDIO_CALIBRATION -> 256
             else -> 96
         }
         return "${entry.at}\t${entry.code.name}\t${clean(entry.detail, limit)}"
@@ -125,6 +126,8 @@ internal object ConnectionJournal {
                 flag("guided")
                 flag("route_failed", "routeFailed")
                 flag("fallback")
+                choice("selection", setOf("calibration", "guided", "platform_normal", "manual_normal", "firmware_normal",
+                    "saved_calibration", "learned", "automatic", "fallback"), "selection")
                 for (number in listOf("attempt", "trial", "packets_received", "expired_before_helper")) {
                     val min = if (number == "attempt" || number == "trial") 1 else 0
                     values[number]?.toIntOrNull()?.takeIf { it >= min }?.let { fields[number] = it }
@@ -145,6 +148,28 @@ internal object ConnectionJournal {
                 evidence + ("elapsed_ms" to elapsed)
             }
     }
+
+    fun reportCalibration(entries: List<Entry>): List<Map<String, Any>> =
+        entries.asReversed().asSequence().filter { it.code == Code.AUDIO_CALIBRATION }.mapNotNull { entry ->
+            val fields = entry.detail.split(", ").associate { it.substringBefore('=') to it.substringAfter('=', "") }
+            val id = fields["diagnostic_id"]?.takeIf(DiagnosticReportWire::validId) ?: return@mapNotNull null
+            val attempt = fields["attempt"]?.toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+            val mode = fields["mode"]?.takeIf { it in setOf("normal", "redirect") } ?: return@mapNotNull null
+            val media = fields["media"]?.let(CallMedia::read) ?: return@mapNotNull null
+            val state = fields["state"]?.takeIf { it in setOf("started", "active", "ended", "passed") } ?: return@mapNotNull null
+            buildMap<String, Any> {
+                put("diagnostic_id", id)
+                put("attempt", attempt)
+                put("mode", mode)
+                put("selection", "calibration")
+                put("media", media.wire)
+                put("state", state)
+                fields["active_mode"]?.takeIf { it in setOf("normal", "redirect") }?.let { put("active_mode", it) }
+                for (key in listOf("downlink_played", "uplink_reached")) {
+                    fields[key]?.toBooleanStrictOrNull()?.let { put(key, it) }
+                }
+            }
+        }.distinctBy { it["diagnostic_id"] }.take(6).toList().asReversed()
 
     val audioCodes = setOf(Code.AUDIO_ATTEMPT, Code.AUDIO_OFFERED, Code.AUDIO_ACTIVE, Code.AUDIO_FAILED,
         Code.AUDIO_ROUTE_SWITCH, Code.AUDIO_ENDED, Code.AUDIO_TRANSPORT, Code.AUDIO_GUIDED_RESULT, Code.AUDIO_INPUT,

@@ -22,6 +22,9 @@ internal class CallAudioCalibration {
     private var uplink = false
 
     val running get() = phase == Phase.CONNECTING || phase == Phase.LISTENING || phase == Phase.SPEAKING
+    val downlinkPlayed get() = downlink || lateDownlink
+    val uplinkReached get() = uplink
+    val directionsVerified get() = downlink && lateDownlink && uplink
 
     fun arm() {
         reset(Phase.WAITING)

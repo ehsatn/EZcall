@@ -42,6 +42,7 @@ import app.ezcall.android.LinkIssue
 import app.ezcall.android.LinkStage
 import org.json.JSONArray
 import org.json.JSONObject
+import app.ezcall.android.DiagnosticReportWire
 import java.util.UUID
 import java.util.concurrent.Executors
 
@@ -230,6 +231,25 @@ internal class ReceiverService : Service() {
     private var playbackReady = false
     private var seal: Wire.AudioSeal? = null
     private var audioID: String? = null
+    private var audioDiagnosticId: String? = null
+    private val diagnosticPreferences by lazy { getSharedPreferences("paired_diagnostics", MODE_PRIVATE) }
+
+    private fun recordAudioProbe(id: String?, field: String? = null) {
+        if (id == null || !DiagnosticReportWire.validId(id)) return
+        val saved = audioProbes()
+        val probes = (0 until saved.length()).mapNotNull { saved.optJSONObject(it) }
+        val updated = probes.firstOrNull { it.optString("diagnostic_id") == id }
+            ?: JSONObject().put("diagnostic_id", id)
+        if (field != null) {
+            if (updated.optBoolean(field)) return
+            updated.put(field, true)
+        }
+        val values = (probes.filterNot { it.optString("diagnostic_id") == id } + updated).takeLast(6)
+        diagnosticPreferences.edit().putString("audio_probes", JSONArray(values).toString()).apply()
+    }
+
+    private fun audioProbes(): JSONArray =
+        runCatching { JSONArray(diagnosticPreferences.getString("audio_probes", "[]")) }.getOrElse { JSONArray() }
     // The local call survives gaps with no playback stream, including between sender offers.
     private var audioIntentID: String? = null
     private var audioSession: Int? = null
@@ -431,7 +451,9 @@ internal class ReceiverService : Service() {
         RelayConnectionService.unregister(this)
         enrolling = false
         state.paired = false
-        ConnectionCheck.reset()
+        ConnectionCheck.reset(this)
+        diagnosticPreferences.edit().clear().apply()
+        audioDiagnosticId = null
         state.audioTest = null
         state.data = ReceiverData(deviceContacts = state.data.deviceContacts)
         state.attempts = emptyList()
@@ -1138,7 +1160,16 @@ internal class ReceiverService : Service() {
                     current === this, id, diagnostic) { send("pong", id) }
                 if (diagnostic) state.changed()
             }
-            "pong" -> ConnectionCheck.reply(id)
+            "pong" -> {
+                ConnectionCheck.receivedPong(id)
+                ConnectionCheck.reply(id)
+            }
+            DiagnosticReportWire.REQUEST -> if (DiagnosticReportWire.validId(id)) {
+                val report = ConnectionCheck.receiverReport(this, ReceiverBluetooth.hasPermission(this),
+                    current === this, audioProbes())
+                send(DiagnosticReportWire.REPLY, id, JSONObject().put("report", report))
+            }
+            DiagnosticReportWire.AUDIO_PROBE -> recordAudioProbe(id)
             "sender_status" -> {
                 state.senderStatusSeen = true
                 state.phoneTools = message.optJSONObject("phone_tools")
@@ -1251,6 +1282,7 @@ internal class ReceiverService : Service() {
                 val mode = message.optString("mode")
                 if (mode != "normal" && mode != "redirect") return
                 audioCommitted = true
+                recordAudioProbe(audioDiagnosticId, "active")
                 realAudioLog()?.add("Sender call audio active in ${mode} mode")
                 show(if (calibratingAudio) getString(R.string.r_calibration_listen) else "Call audio is on this phone.")
             }
@@ -1283,7 +1315,9 @@ internal class ReceiverService : Service() {
                 leaving = true
                 RelayConnectionService.unregister(this)
                 state.paired = false
-                ConnectionCheck.reset()
+                ConnectionCheck.reset(this)
+                diagnosticPreferences.edit().clear().apply()
+                audioDiagnosticId = null
                 state.audioTest = null
                 state.data = ReceiverData(deviceContacts = state.data.deviceContacts)
                 state.attempts = emptyList()
@@ -1765,6 +1799,8 @@ internal class ReceiverService : Service() {
         val media = CallMedia.read(requestedMedia)
         if (requestedMedia.isNotEmpty() && media == null) return
         val offerReceivedAt = SystemClock.elapsedRealtime()
+        val diagnosticId = message.optString("diagnostic_id").takeIf(DiagnosticReportWire::validId)
+        recordAudioProbe(diagnosticId, "offered")
         Log.i("EzcallReceiver", "Call audio offer received")
         testStep(ReceiverTestStep.AUDIO_START, id)
         val keyBytes = runCatching { java.util.Base64.getDecoder().decode(message.getString("key")) }.getOrNull()
@@ -1778,6 +1814,7 @@ internal class ReceiverService : Service() {
         val cipher = Wire.AudioSeal(keyBytes, Wire.AudioSeal.IPHONE_TO_ANDROID, Wire.AudioSeal.ANDROID_TO_IPHONE)
         seal = cipher
         audioID = id
+        audioDiagnosticId = diagnosticId
         audioIntentID = id
         audioSession = session
         calibratingAudio = session != null && message.optBoolean("audio_calibration")
@@ -1875,8 +1912,11 @@ internal class ReceiverService : Service() {
             onCalibrationSpeech = if (calibratingAudio && session != null) {
                 {
                     handler.post {
-                        if (seal === cipher && audioCommitted && pendingReadyID > 0) send("audio_calibration_played", id,
-                            JSONObject().put("audio_session", session).put("ready_id", pendingReadyID))
+                        if (seal === cipher && audioCommitted && pendingReadyID > 0) {
+                            recordAudioProbe(diagnosticId, "downlink_played")
+                            send("audio_calibration_played", id,
+                                JSONObject().put("audio_session", session).put("ready_id", pendingReadyID))
+                        }
                     }
                     Unit
                 }

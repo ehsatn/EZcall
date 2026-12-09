@@ -14,7 +14,7 @@ import kotlin.math.sin
 // Loopback protocol between the relay and the call audio component that runs as the shell user.
 // Both sides prove the shared token before any audio flows. Messages are type, 16-bit length, payload.
 internal object AudioBridge {
-    const val VERSION = 47
+    const val VERSION = 48
     const val HANDSET_ISOLATION_FAILED = "Android couldn't keep audio off the sending phone."
     const val TELEPHONY_AUDIO_UNAVAILABLE = "Android doesn't expose the call audio route on this phone."
     const val SAMPLE_RATE = Opus.SAMPLE_RATE
@@ -96,6 +96,27 @@ internal object AudioBridge {
         val id = buffer.int
         if (id < 0) return null
         return id to ByteArray(buffer.remaining()).also { buffer.get(it) }
+    }
+
+    internal fun telephonyAudioUnavailable(interceptable: Boolean, mode: Int?, hasOutput: Boolean?) =
+        !interceptable && mode == MODE_IN_CALL && hasOutput == false
+
+    internal data class CallStart(val mode: Int, val fastCapture: Boolean, val isolateHandset: Boolean) {
+        fun encode(): ByteArray {
+            val flags = (if (fastCapture) 1 else 0) or (if (isolateHandset) 2 else 0)
+            return if (flags == 0) byteArrayOf(mode.toByte()) else byteArrayOf(mode.toByte(), flags.toByte())
+        }
+
+        companion object {
+            fun decode(payload: ByteArray): CallStart? {
+                if (payload.size !in 1..2) return null
+                val mode = payload[0].toInt()
+                if (mode != MODE_IN_CALL && mode != MODE_REDIRECT) return null
+                val flags = payload.getOrNull(1)?.toInt() ?: 0
+                if (flags !in 0..3) return null
+                return CallStart(mode, (flags and 1) != 0, (flags and 2) != 0)
+            }
+        }
     }
 
     fun trialPayload(id: Int, mode: Int): ByteArray = ByteBuffer.allocate(5).putInt(id).put(mode.toByte()).array()

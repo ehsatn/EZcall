@@ -1,0 +1,3 @@
+xtool-wsl/appintentsmetadataprocessor text eol=lf
+xtool-wsl/appintentsnltrainingprocessor text eol=lf
+xtool-wsl/build.sh text eol=lf

@@ -1,7 +1,7 @@
 import SwiftUI
 
 enum EzcallLanguage: String, CaseIterable {
-    case en, fa, ar, es, fr, tr, it
+    case en, fa
 
     static let preference = "ezcall.language"
 
@@ -13,17 +13,12 @@ enum EzcallLanguage: String, CaseIterable {
         switch self {
         case .en: "English"
         case .fa: "فارسی"
-        case .ar: "العربية"
-        case .es: "Español"
-        case .fr: "Français"
-        case .tr: "Türkçe"
-        case .it: "Italiano"
         }
     }
 
     var locale: Locale { Locale(identifier: rawValue) }
 
-    var direction: LayoutDirection { self == .fa || self == .ar ? .rightToLeft : .leftToRight }
+    var direction: LayoutDirection { self == .fa ? .rightToLeft : .leftToRight }
 
     var bundle: Bundle? {
         Bundle.main.url(forResource: rawValue, withExtension: "lproj").flatMap { Bundle(url: $0) }

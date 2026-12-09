@@ -269,6 +269,16 @@ struct WireCheck {
         var widgetMessages = smsData
         widgetMessages.smsLocal = SMSLocal(overrides: [incoming.id: true, sent.id: false])
         try check(widgetMessages.unreadIncomingMessageCount == 0, "Reading the incoming message clears the widget count")
+        var badge = smsData
+        badge.calls = [answered, outgoingCall]
+        badge.callsViewedAt = .distantPast
+        badge.update(unanswered)
+        badge.update(unanswered.ended)
+        try check(badge.notificationBadgeCount == 2, "The app badge counts an unread SMS and missed call")
+        badge.smsLocal = SMSLocal(overrides: [incoming.id: true])
+        try check(badge.notificationBadgeCount == 1, "Reading SMS leaves only the missed call")
+        badge.callsViewedAt = .now
+        try check(badge.notificationBadgeCount == 0, "Viewing Calls clears the missed-call badge")
         let provider = RelaySMS(id: "provider", address: sent.address, body: sent.body, date: 2_500, direction: "out", row: 2)
         var deleted = smsData
         var local = deleted.smsLocal ?? SMSLocal()
@@ -495,6 +505,19 @@ struct WireCheck {
         }
         inbox.mergeSMS(older, cursor: nil, more: false)
         try check(inbox.messages.count == 504, "An import retains more than 500 messages")
+        var inboxSettings = SMSLocal()
+        inboxSettings.pinned = ["SYNTHETIC"]
+        inboxSettings.muted = ["SYNTHETIC"]
+        inboxSettings.blocked = ["1"]
+        inboxSettings.overrides[nextHistoricalPage.id] = false
+        let summaries = SMSInbox(messages: inbox.messages, settings: inboxSettings)
+        let firstThread = summaries?.threads.first
+        try check(firstThread?.latest.id == multipart.id && firstThread?.unread == true && firstThread?.muted == true,
+                  "The pinned summary preserves its latest message and older unread state")
+        try check(summaries?.threads.first(where: { $0.id == "1" })?.blocked == true,
+                  "Blocked conversations are flagged independently of paging")
+        try check(summaries?.matching("historical page", name: { $0 }) == ["synthetic"],
+                  "Inbox search finds a match in an older message outside the preview")
         inbox.clearSMS()
         try check(inbox.messages.isEmpty && inbox.smsCursor == nil && inbox.smsImportComplete == nil,
                   "Revocation clears the inbox and import metadata")
@@ -568,6 +591,18 @@ struct WireCheck {
     private static func checkReceiverAuditChanges() throws {
         try check(RelayWire.readyCapabilities["ping_reply"] == "1" &&
                   RelayWire.readyCapabilities["sms_tombstones"] == "1", "Every ready template advertises both new capabilities")
+        let compactReady = try JSONEncoder().encode(RelayWire.compactReady)
+        let fullReady = try JSONEncoder().encode(RelayWire.readyCapabilities)
+        try check(RelayWire.readyCapabilities["call_end_ack"] == "1" && compactReady.count < fullReady.count / 4,
+                  "An existing authenticated connection can send a short ready message")
+        #if EZCALL_LIBOPUS
+        let expectedLibOpus: String? = "1"
+        #else
+        let expectedLibOpus: String? = nil
+        #endif
+        try check(RelayWire.readyCapabilities["libopus_downlink"] == expectedLibOpus &&
+                  RelayWire.compactReady["libopus_downlink"] == expectedLibOpus,
+                  "Both ready messages advertise the bundled decoder only when present")
         try check(relayEndAllowed(nil, simulated: false) && relayEndAllowed(true, simulated: false) &&
                   !relayEndAllowed(false, simulated: false) && relayEndAllowed(false, simulated: true),
                   "Explicit end denial applies to real calls and preserves legacy and simulated calls")

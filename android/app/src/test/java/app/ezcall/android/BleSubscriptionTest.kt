@@ -23,9 +23,10 @@ class BleSubscriptionTest {
     }
 
     @Test fun affectedA17FirmwareKeepsBleDiscoveryDuringCallAudio() {
-        assertFalse(pauseBleDiscoveryForAudio("SM-A175F", "A175FXXU7DZJ7"))
-        assertTrue(pauseBleDiscoveryForAudio("SM-A175F", "A175FXXU8"))
-        assertTrue(pauseBleDiscoveryForAudio("SM-A055F", "A175FXXU7DZJ7"))
+        assertFalse(SenderFirmware.profile("SM-A175F", "A175FXXU7DZJ7").pauseDiscoveryForAudio)
+        assertFalse(SenderFirmware.profile("SM-A175F", "A175FXXU7DZJ7_OXM7DZJ7").pauseDiscoveryForAudio)
+        assertTrue(SenderFirmware.profile("SM-A175F", "A175FXXU8").pauseDiscoveryForAudio)
+        assertTrue(SenderFirmware.profile("SM-A055F", "A175FXXU7DZJ7").pauseDiscoveryForAudio)
     }
 
     @Test fun audioRequiresBothSubscriptionAndAUsableMtu() {

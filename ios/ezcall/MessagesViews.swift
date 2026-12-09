@@ -77,64 +77,60 @@ struct MessageDestination: Hashable {
 @MainActor
 struct MessagesView: View {
     @ObservedObject var relay: RelayController
-    @Binding var composing: Bool
     @Binding var search: String
     @Binding var selectingThreads: Bool
     @Binding var filter: String
     @Binding var showingScheduledSMS: Bool
-    let preview: Bool
-    let actionsInDock: Bool
-    let landscapePreview: Bool
     @Environment(\.layoutDirection) private var layoutDirection
     @State private var deleteIDs: Set<String> = []
     @State private var selectedThreads: Set<String> = []
+    @State private var visibleLimit = Self.pageSize
+    @State private var searchResult: (request: SearchRequest, ids: Set<String>)?
 
-    private struct Thread: Identifiable {
-        let id: String
-        let latest: RelaySMS
-        let unread: Bool
-        let pinned: Bool
-        let muted: Bool
-    }
+    private static let pageSize = 40
+    private typealias Thread = SMSInbox.Thread
 
-    private var threads: [Thread] {
-        Dictionary(grouping: relay.data.messages) { smsThreadKey($0.address) }.compactMap { address, messages in
-            let blocked = relay.data.smsLocal?.isBlocked(address) == true
-            let unread = messages.contains(where: relay.data.unread)
-            guard (filter == "blocked") == blocked, filter != "unread" || unread,
-                  let latest = messages.max(by: { $0.date < $1.date }) else { return nil }
-            let matches = search.isEmpty || relay.name(for: latest.address).localizedCaseInsensitiveContains(search)
-                || address.localizedCaseInsensitiveContains(search)
-                || messages.contains { $0.body.localizedCaseInsensitiveContains(search) }
-            guard matches else { return nil }
-            return Thread(id: address, latest: latest, unread: unread,
-                          pinned: relay.data.smsLocal?.isPinned(address) == true,
-                          muted: relay.data.smsLocal?.isMuted(address) == true)
-        }.sorted { left, right in
-            if left.pinned != right.pinned { return left.pinned }
-            if left.latest.date == right.latest.date { return left.id < right.id }
-            return left.latest.date > right.latest.date
-        }
+    private struct SearchRequest: Equatable {
+        let query: String
+        let inbox: UUID?
+        let contacts: Int
     }
 
     var body: some View {
-        let threads = self.threads
-        List(threads) { thread in
-            if selectingThreads {
-                Button {
-                    if selectedThreads.remove(thread.id) == nil { selectedThreads.insert(thread.id) }
-                } label: {
-                    HStack {
-                        Image(systemName: selectedThreads.contains(thread.id) ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(Color.accentColor)
-                        row(thread)
+        let inbox = relay.smsInbox
+        let request = SearchRequest(query: search, inbox: inbox?.id, contacts: relay.smsContactRevision)
+        let matches = searchResult?.request == request ? searchResult?.ids : nil
+        let limit = visibleLimit
+        let page = Array((inbox?.threads ?? []).lazy.filter { thread in
+            (filter == "blocked") == thread.blocked && (filter != "unread" || thread.unread) &&
+                (request.query.isEmpty || matches?.contains(thread.id) == true)
+        }.prefix(limit + 1))
+        let rows = page.prefix(limit)
+        let expandAfter = page.count > limit ? rows.last?.id : nil
+
+        List(rows) { thread in
+            Group {
+                if selectingThreads {
+                    Button {
+                        if selectedThreads.remove(thread.id) == nil { selectedThreads.insert(thread.id) }
+                    } label: {
+                        HStack {
+                            Image(systemName: selectedThreads.contains(thread.id) ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(Color.accentColor)
+                            row(thread)
+                        }
+                        .contentShape(Rectangle())
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selectedThreads.contains(thread.id) ? .isSelected : [])
+                } else {
+                    threadRow(thread)
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selectedThreads.contains(thread.id) ? .isSelected : [])
-            } else {
-                threadRow(thread)
+            }
+            .onAppear {
+                if thread.id == expandAfter && visibleLimit == limit {
+                    visibleLimit += Self.pageSize
+                }
             }
         }
         .listStyle(.plain)
@@ -142,25 +138,21 @@ struct MessagesView: View {
             if relay.data.messages.isEmpty {
                 EzcallEmptyState("No Messages", systemImage: "message",
                     description: Text("SMS shared from your Android will appear here."))
-            } else if threads.isEmpty {
-                if search.isEmpty { EzcallEmptyState("No Conversations in This Filter", systemImage: "line.3.horizontal.decrease") }
-                else { EzcallEmptyState.search(text: search) }
+            } else if inbox == nil || (!request.query.isEmpty && matches == nil) {
+                ProgressView().accessibilityLabel("Messages")
+            } else if rows.isEmpty {
+                if request.query.isEmpty { EzcallEmptyState("No Conversations in This Filter", systemImage: "line.3.horizontal.decrease") }
+                else { EzcallEmptyState.search(text: request.query) }
             }
         }
         .navigationTitle("Messages")
-        .navigationBarTitleDisplayMode(landscapePreview ? .inline : .automatic)
         .navigationDestination(for: MessageDestination.self) { destination in
             ConversationView(relay: relay, address: destination.address, messageID: destination.messageID)
         }
         .scrollDismissesKeyboard(.interactively)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if preview && !landscapePreview && !selectingThreads { inboxActions }
-        }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if selectingThreads {
                 threadSelectionActions
-            } else if landscapePreview || (!preview && !actionsInDock) {
-                inboxActions
             }
         }
         .confirmationDialog("Delete Messages?", isPresented: Binding(
@@ -172,16 +164,21 @@ struct MessagesView: View {
                     "Permanently delete the selected SMS from this iPhone and the sending Android?"))
         }
         .onChange(of: selectingThreads) { _ in selectedThreads.removeAll() }
+        .onChange(of: search) { _ in visibleLimit = Self.pageSize }
+        .onChange(of: filter) { _ in visibleLimit = Self.pageSize }
+        .task(id: request) {
+            guard let inbox, !request.query.isEmpty else {
+                searchResult = nil
+                return
+            }
+            do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            let ids = await relay.searchSMSInbox(inbox, query: request.query)
+            guard !Task.isCancelled else { return }
+            searchResult = (request, ids)
+        }
         .onDisappear { selectingThreads = false }
         .sheet(isPresented: $showingScheduledSMS) { ScheduledSMSList(relay: relay) }
         .refreshable { await relay.refresh() }
-    }
-
-    private var inboxActions: some View {
-        MessageInboxActions(search: $search, canCompose: relay.isPaired, height: landscapePreview ? 44 : 50) { composing = true }
-            .frame(maxWidth: landscapePreview ? 338 : .infinity)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
     }
 
     private func messageIDs(for addresses: Set<String>) -> Set<String> {

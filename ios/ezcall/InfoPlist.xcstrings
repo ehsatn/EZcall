@@ -5,12 +5,7 @@
       "extractionState": "manual",
       "localizations": {
         "en": { "stringUnit": { "state": "translated", "value": "Sync messages and carry call audio over the local Wi-Fi network with your paired Android." } },
-        "fa": { "stringUnit": { "state": "translated", "value": "پیامک‌ها را با گوشی اندرویدی جفت‌شده همگام کنید و صدای تماس را از طریق شبکهٔ محلی وای‌فای منتقل کنید." } },
-        "ar": { "stringUnit": { "state": "translated", "value": "زامن الرسائل وانقل صوت المكالمات مع هاتف Android المقترن عبر شبكة Wi-Fi المحلية." } },
-        "es": { "stringUnit": { "state": "translated", "value": "Sincroniza mensajes y transmite el audio de las llamadas con tu Android vinculado por la red Wi-Fi local." } },
-        "fr": { "stringUnit": { "state": "translated", "value": "Synchronisez les messages et transmettez le son des appels avec votre appareil Android associé sur le réseau Wi-Fi local." } },
-        "it": { "stringUnit": { "state": "translated", "value": "Sincronizza i messaggi e trasmetti l’audio delle chiamate con il dispositivo Android abbinato sulla rete Wi-Fi locale." } },
-        "tr": { "stringUnit": { "state": "translated", "value": "Eşlenen Android telefonunuzla yerel Wi-Fi ağı üzerinden mesajları eşzamanlayın ve arama sesini aktarın." } }
+        "fa": { "stringUnit": { "state": "translated", "value": "پیامک‌ها را با گوشی اندرویدی جفت‌شده همگام کنید و صدای تماس را از طریق شبکهٔ محلی وای‌فای منتقل کنید." } }
       }
     },
     "NSContactsUsageDescription": {
@@ -26,36 +21,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "مخاطبان آیفون را برای شماره‌گیری و تماس با سیری پیدا کنید و در صورت تمایل، مخاطبان اشتراکی را در گروه EasyCall کپی کنید."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "اعرض جهات الاتصال المطابقة، واعثر على الأشخاص لإجراء مكالمات Siri، وانسخ جهات الاتصال المشتركة اختياريًا إلى مجموعة EasyCall."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Muestra contactos coincidentes, busca personas para llamadas con Siri y permite copiar los contactos compartidos al grupo EasyCall."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Affichez les contacts correspondants, trouvez des personnes à appeler avec Siri et copiez les contacts partagés dans le groupe EasyCall si vous le souhaitez."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mostra i contatti corrispondenti, trova le persone da chiamare con Siri e consenti la copia dei contatti condivisi nel gruppo EasyCall."
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Eşleşen kişileri görün, Siri aramaları için kişi bulun ve paylaşılan kişileri isteğe bağlı olarak EasyCall grubuna kopyalayın."
           }
         }
       }
@@ -74,36 +39,6 @@
             "state": "translated",
             "value": "به گوشی اندرویدی وصل شوید تا تماس‌ها، پیامک‌ها و مخاطبانی را که به اشتراک می‌گذارید دریافت کنید."
           }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "اتصل بهاتف Android لتلقّي المكالمات والرسائل النصية وجهات الاتصال التي تشاركها."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Conéctate a tu Android para recibir las llamadas, los SMS y los contactos que compartas."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connectez-vous à votre Android pour recevoir les appels, les SMS et les contacts que vous partagez."
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Paylaştığınız aramaları, SMS’leri ve kişileri almak için Android telefonunuza bağlanın."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connettiti al tuo Android per ricevere le chiamate, gli SMS e i contatti che condividi."
-          }
         }
       }
     },
@@ -120,36 +55,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "کد جفت‌سازی را از روی گوشی اندرویدی اسکن کنید."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "امسح رمز الاقتران المعروض على هاتف Android."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Escanea el código de vinculación que aparece en tu Android."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Scannez le code de jumelage affiché sur votre Android."
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Android telefonunuzda gösterilen eşleştirme kodunu tarayın."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Scansiona il codice di abbinamento mostrato sul tuo Android."
           }
         }
       }
@@ -168,36 +73,6 @@
             "state": "translated",
             "value": "در تماس‌هایی که از طریق گوشی اندرویدی پاسخ می‌دهید یا برقرار می‌کنید، صحبت کنید."
           }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "تحدّث في المكالمات التي تردّ عليها أو تجريها عبر هاتف Android."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Habla en las llamadas que contestes o realices a través de tu Android."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Parlez pendant les appels que vous prenez ou passez via votre Android."
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Android telefonunuz üzerinden yanıtladığınız veya başlattığınız aramalarda konuşun."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Parla durante le chiamate che ricevi o effettui tramite il tuo Android."
-          }
         }
       }
     },
@@ -214,36 +89,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "به Siri اجازه دهید با سیم‌کارت گوشی اندرویدیِ جفت‌شده تماس بگیرد."
-          }
-        },
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "اسمح لـ Siri بإجراء المكالمات عبر شريحة SIM في هاتف أندرويد المقترن."
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Permite que Siri haga llamadas con la SIM del teléfono Android vinculado."
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autorisez Siri à passer des appels via la carte SIM du téléphone Android associé."
-          }
-        },
-        "it": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Consenti a Siri di effettuare chiamate tramite la SIM del telefono Android abbinato."
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Siri’nin eşleştirilmiş Android telefonunuzun SIM kartı üzerinden arama yapmasına izin verin."
           }
         }
       }
