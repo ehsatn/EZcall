@@ -28,6 +28,7 @@ import app.ezcall.android.AudioTestMetric
 import app.ezcall.android.CallMedia
 import app.ezcall.android.LanAudio
 import app.ezcall.android.LanPcm
+import app.ezcall.android.NativeCallOpus
 import app.ezcall.android.PairKey
 import app.ezcall.android.PcmCaptureClock
 import app.ezcall.android.ReceiverTestStep
@@ -1835,6 +1836,7 @@ internal class ReceiverService : Service() {
         }
         keyBytes.fill(0)
         pairedAudio = message.optBoolean("audio_pairs")
+        val directOpus = NativeCallOpus.acceptsDownlink(media, message.optBoolean(NativeCallOpus.CAPABILITY), pairedAudio)
         lanPcm = offeredLanPcm && lanAudio != null
         if (lanPcm) Log.i("EzcallReceiver", "10 ms PCM Wi-Fi audio negotiated")
         armSyncTimeout()
@@ -1921,7 +1923,7 @@ internal class ReceiverService : Service() {
                     Unit
                 }
             } else null,
-            testLog = log, echoSequence = echoSequence, paired = pairedAudio)
+            testLog = log, echoSequence = echoSequence, paired = pairedAudio, directOpus = directOpus)
         if (state.microphoneOffered && microphoneDeferred) prepareMicrophone(requested = true)
         if (microphone) startMicrophone()
     }

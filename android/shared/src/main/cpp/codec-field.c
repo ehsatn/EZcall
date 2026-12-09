@@ -30,3 +30,28 @@ JNIEXPORT jint JNICALL Java_app_ezcall_android_NativeCallOpus_encodeFrame(
 JNIEXPORT void JNICALL Java_app_ezcall_android_NativeCallOpus_close(JNIEnv *env, jobject self, jlong state) {
     opus_encoder_destroy((OpusEncoder *)(intptr_t)state);
 }
+
+JNIEXPORT jlong JNICALL Java_app_ezcall_android_NativeCallOpus_00024Decoder_open(JNIEnv *env, jobject self) {
+    int error;
+    return (jlong)(intptr_t)opus_decoder_create(48000, 1, &error);
+}
+
+JNIEXPORT jboolean JNICALL Java_app_ezcall_android_NativeCallOpus_00024Decoder_decodeFrame(
+        JNIEnv *env, jobject self, jlong state, jbyteArray packet, jbyteArray pcm) {
+    unsigned char input[1275];
+    opus_int16 samples[960];
+    const int size = (*env)->GetArrayLength(env, packet);
+    if (!state || size < 1 || size > sizeof(input) ||
+        (*env)->GetArrayLength(env, pcm) != sizeof(samples)) return JNI_FALSE;
+    (*env)->GetByteArrayRegion(env, packet, 0, size, (jbyte *)input);
+    if ((*env)->ExceptionCheck(env) ||
+        opus_packet_get_nb_samples(input, size, 48000) != 960) return JNI_FALSE;
+    const int decoded = opus_decode((OpusDecoder *)(intptr_t)state, input, size, samples, 960, 0);
+    if (decoded != 960) return JNI_FALSE;
+    (*env)->SetByteArrayRegion(env, pcm, 0, sizeof(samples), (const jbyte *)samples);
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL Java_app_ezcall_android_NativeCallOpus_00024Decoder_close(JNIEnv *env, jobject self, jlong state) {
+    opus_decoder_destroy((OpusDecoder *)(intptr_t)state);
+}

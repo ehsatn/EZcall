@@ -11,6 +11,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import app.ezcall.android.AudioTestLog
+import app.ezcall.android.NativeCallOpus
 import app.ezcall.android.Opus
 import app.ezcall.android.LanPcm
 import app.ezcall.android.PcmLevel
@@ -64,7 +65,8 @@ internal class ReceiverAudio(
     private val onCalibrationSpeech: (() -> Unit)? = null,
     private val testLog: AudioTestLog? = null,
     private val echoSequence: Long? = null,
-    paired: Boolean = false
+    paired: Boolean = false,
+    private val directOpus: Boolean = false
 ) {
     private data class Packet(val bytes: ByteArray, val sequence: Long?)
 
@@ -139,7 +141,8 @@ internal class ReceiverAudio(
         var samplesWritten = 0L
         var usingEchoDecoder = false
         try {
-            var decoder: Opus.Decoder? = Opus.Decoder()
+            val nativeDecoder = if (live != null && directOpus) NativeCallOpus.Decoder.openOrNull() else null
+            var decoder: Opus.CallDecoder? = nativeDecoder ?: Opus.Decoder()
             try {
                 val startFrames = if (live == null) 3 else 1
                 val startThreshold = if (Build.VERSION.SDK_INT >= 31) {
@@ -152,6 +155,9 @@ internal class ReceiverAudio(
                     playbackDevice = sink
                 }
                 onTestDetail?.invoke("AudioTrack: rate=${sink.sampleRate} Hz buffer=${sink.bufferSizeInFrames} frames threshold=$startThreshold frames")
+                val codec = if (nativeDecoder != null) "libopus" else "system"
+                Log.i("EzcallReceiver", "Downlink codec: $codec")
+                onTestDetail?.invoke("Downlink codec: $codec")
                 onPlaying()
                 if (live != null) {
                     playLive(sink, checkNotNull(decoder), live, startThreshold)
@@ -238,7 +244,7 @@ internal class ReceiverAudio(
         }
     }
 
-    private fun playLive(sink: AudioTrack, decoder: Opus.Decoder, buffer: AdaptiveSpeechPlayback, startThreshold: Int) {
+    private fun playLive(sink: AudioTrack, decoder: Opus.CallDecoder, buffer: AdaptiveSpeechPlayback, startThreshold: Int) {
         val concealment = SpeechConcealment()
         var writtenSamples = 0L
         var headAdvancedAt = SystemClock.elapsedRealtime()

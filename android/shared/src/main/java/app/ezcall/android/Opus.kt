@@ -73,7 +73,12 @@ internal object Opus {
         }
     }
 
-    class Decoder {
+    interface CallDecoder {
+        fun decode(packet: ByteArray, outputWaitUs: Long = OUTPUT_WAIT_US): ByteArray?
+        fun release()
+    }
+
+    class Decoder : CallDecoder {
         private val codec = MediaCodec.createDecoderByType(MIME)
         private val info = MediaCodec.BufferInfo()
         private var timeUs = 0L
@@ -93,7 +98,7 @@ internal object Opus {
             }
         }
 
-        fun decode(packet: ByteArray, outputWaitUs: Long = OUTPUT_WAIT_US): ByteArray? {
+        override fun decode(packet: ByteArray, outputWaitUs: Long): ByteArray? {
             val index = codec.dequeueInputBuffer(WAIT_US)
             if (index >= 0) {
                 val buffer = checkNotNull(codec.getInputBuffer(index))
@@ -114,7 +119,7 @@ internal object Opus {
             }
         }
 
-        fun release() {
+        override fun release() {
             runCatching { codec.stop() }
             codec.release()
         }

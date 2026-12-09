@@ -6,6 +6,8 @@ android {
     compileSdk = 36
     sourceSets["main"].kotlin.srcDir("../shared/src/main/java")
     sourceSets["main"].res.srcDir("../shared/src/main/res")
+    sourceSets["main"].assets.directories.add("../shared/src/main/assets")
+    sourceSets["main"].jniLibs.directories.add("../shared/src/main/jniLibs")
     sourceSets["androidTest"].kotlin.directories.add("../shared/src/androidTest/java")
 
     buildFeatures { aidl = true }
