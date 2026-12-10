@@ -1604,6 +1604,7 @@ private struct KeypadView: View {
     @State private var sim: Int?
     @AppStorage(RelaySIMRoutes.alwaysAskPreference) private var alwaysAskSIM = false
     @State private var tones = KeypadTones()
+    @State private var keypadHaptics = UISelectionFeedbackGenerator()
     @State private var showingMatches = false
     @State private var enteredPlus = false
     @State private var contactAction: ContactAction?
@@ -2064,6 +2065,7 @@ private struct KeypadView: View {
         carrierProblem = nil
         if relay.carrierSession == nil && !relay.carrierPending { showsCarrierResult = false }
         number += digit
+        keypadHaptics.selectionChanged()
         if relay.canPlayKeypadTones { tones.play(digit) }
     }
 

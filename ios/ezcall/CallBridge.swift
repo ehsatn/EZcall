@@ -227,6 +227,7 @@ final class CallBridge: NSObject {
         }
         try? session.setPreferredSampleRate(CallAudio.sampleRate)
         try? session.setPreferredIOBufferDuration(0.01)
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
     }
 }
 

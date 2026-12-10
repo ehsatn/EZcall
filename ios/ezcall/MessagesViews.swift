@@ -658,14 +658,19 @@ struct ConversationView: View {
     private func messageInteraction<Content: View>(_ bubble: Content, row: Row) -> some View {
         if canReact, !row.pending {
             bubble
-                .onLongPressGesture { reactionMessageID = row.id }
-                .accessibilityAction(named: Text("React")) { reactionMessageID = row.id }
+                .onLongPressGesture { openReactions(for: row) }
+                .accessibilityAction(named: Text("React")) { openReactions(for: row) }
                 .anchorPreference(key: ReactionSource.self, value: .bounds) {
                     reactionMessageID == row.id ? $0 : nil
                 }
         } else {
             bubble.contextMenu { messageActions(row) }
         }
+    }
+
+    private func openReactions(for row: Row) {
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        reactionMessageID = row.id
     }
 
     private func reactionOverlay(_ row: Row, bubble: CGRect, viewport: CGSize) -> some View {
@@ -703,13 +708,17 @@ struct ConversationView: View {
                     .clipped()
                     .allowsHitTesting(false)
 
-                ScrollView {
+                let actions = ScrollView {
                     VStack(spacing: 0) { messageActions(row) }
                         .buttonStyle(ReactionActionStyle(height: messageActionHeight))
                         .padding(.vertical, 4)
                 }
                 .frame(width: menuWidth, height: menuHeight)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                if #available(iOS 26, *) {
+                    actions.glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+                } else {
+                    actions.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                }
             }
             .environment(\.layoutDirection, layoutDirection)
             .offset(x: x, y: y)
@@ -736,6 +745,7 @@ struct ConversationView: View {
             ForEach(SMSReaction.allCases, id: \.self) { reaction in
                 Button {
                     guard reactionMessageID == row.id else { return }
+                    UISelectionFeedbackGenerator().selectionChanged()
                     reactionMessageID = nil
                     if !relay.sendReaction(reaction, to: row.id, in: address) {
                         relay.notice = ezText("Could not send this reaction. Check the connection and message length.")
