@@ -3,7 +3,8 @@ package app.ezcall.android
 internal class ReceiverCredential(val id: String, val key: ByteArray, val legacy: Boolean)
 internal class ReceiverLink(val id: String, val supportsPingReply: Boolean = false, val supportsSmsTombstones: Boolean = false,
                             val supportsSmsLan: Boolean = false, val supportsCalibration: Boolean = false,
-                            val supportsEndReceipt: Boolean = false, val diagnosticRole: String? = null) {
+                            val supportsEndReceipt: Boolean = false, val diagnosticRole: String? = null,
+                            val persistentCall: Boolean = false) {
     var supportsAudioRetry = false
     var cocRetryAfter = 0L
 
@@ -11,7 +12,8 @@ internal class ReceiverLink(val id: String, val supportsPingReply: Boolean = fal
         if (!retrying) "audio_stop" else "audio_retry".takeIf { supportsAudioRetry }
 }
 
-internal fun connectionTestTarget(links: List<ReceiverLink>) = links.firstOrNull { it.supportsPingReply }
+internal fun connectionTestTarget(links: List<ReceiverLink>, receiverId: String) =
+    links.firstOrNull { it.id == receiverId && it.supportsPingReply }
 
 internal fun selectReceiverCredential(request: ByteArray, saved: List<ReceiverCredential>,
                                       enrollment: ReceiverCredential?, legacyReserved: Boolean): ReceiverCredential? {

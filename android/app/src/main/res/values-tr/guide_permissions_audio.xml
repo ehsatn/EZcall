@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="s_setup_device_permissions">Cihaz izinleri</string>
-    <string name="s_sharing_permissions">İzinleri uygula</string>
+    <string name="s_sharing_permissions">Tüm izinleri uygula</string>
     <string name="s_sharing_permissions_continue">İzinleri ver ve devam et</string>
     <string name="s_sharing_permissions_detail">Android, seçtiğiniz değişiklikleri ve kurulum için gereken yakındaki cihaz erişimini onaylamanızı ister.</string>
     <string name="s_guide_audio_test_intro">Üçüncü bir telefonla iki ses modunu da deneyin. Sonuçlar arama sesi modunu seçmenize yardımcı olur.</string>

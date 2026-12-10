@@ -17,6 +17,7 @@ import android.os.Handler
 import android.os.Looper
 import android.telecom.Call
 import android.telecom.InCallService
+import android.telecom.TelecomManager
 import android.telecom.VideoProfile
 import android.telephony.PhoneNumberUtils
 import android.telephony.TelephonyManager
@@ -78,20 +79,31 @@ internal class SenderInCallService : InCallService() {
         listeners.toList().forEach { it() }
     }
 
+    private var silencedRingingCall: Call? = null
+
+    fun receiverPresentedRing(id: String) {
+        if (!roleHeld(this) || !notificationOnlyWhenLinked(this)) return
+        val ringing = calls().entries.singleOrNull { it.key.stateCompat == Call.STATE_RINGING } ?: return
+        if (ringing.value != id || ringing.key === silencedRingingCall ||
+            emergency(this, ringing.key.details.handle?.schemeSpecificPart.orEmpty())) return
+        if (runCatching { getSystemService(TelecomManager::class.java).silenceRinger() }.isSuccess) {
+            silencedRingingCall = ringing.key
+            refreshNotices()
+        }
+    }
+
     fun refreshNotices() {
         val notifications = getSystemService(NotificationManager::class.java)
         val calls = calls().keys
         val ringing = calls.firstOrNull { it.stateCompat == Call.STATE_RINGING }
+        if (silencedRingingCall?.stateCompat != Call.STATE_RINGING) silencedRingingCall = null
         val call = ringing ?: calls.firstOrNull { it.stateCompat != Call.STATE_DISCONNECTED }
         if (call == null) {
             notifications.cancel(INCOMING_NOTICE)
             notifications.cancel(ONGOING_NOTICE)
             return
         }
-        val fullScreen = ringing != null && !(notificationOnlyWhenLinked(this) &&
-            RelayState.current.connected && Feature.CALLS.active(this) &&
-            Feature.CONTROL.active(this) && hasPermission(permission.ANSWER_PHONE_CALLS) &&
-            !emergency(this, ringing.details.handle?.schemeSpecificPart.orEmpty()))
+        val fullScreen = ringing != null && ringing !== silencedRingingCall
         val (channel, importance) = when {
             fullScreen -> "sender_incoming" to NotificationManager.IMPORTANCE_HIGH
             ringing != null -> "sender_incoming_linked" to NotificationManager.IMPORTANCE_DEFAULT

@@ -199,9 +199,24 @@ jobs:
                      if device["name"].startswith("iPhone") and device["isAvailable"]))
           ')
           test -n "$udid"
+          # The retained-history tests use the simulator's Keychain.
           xcodebuild -project ios/ezcall.xcodeproj -scheme ezcall -destination "id=$udid" \
             -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/iphone-ui.xcresult" \
-            CODE_SIGNING_ALLOWED=NO test
+            CODE_SIGN_IDENTITY=- test
+      - name: Export Settings screenshots
+        if: always()
+        run: |
+          if [ -d "$RUNNER_TEMP/iphone-ui.xcresult" ]; then
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/iphone-ui.xcresult" \
+              --output-path "$RUNNER_TEMP/settings-screenshots"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: settings-screenshots
+          path: ${{ runner.temp }}/settings-screenshots/
+          if-no-files-found: ignore
+          retention-days: 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

@@ -1,4 +1,8 @@
 <resources>
+    <string name="s_calibration_choose_receiver">گوشی گیرنده را برای آزمایش انتخاب کنید</string>
+    <string name="s_calibration_make_call">یک تماس آزمایشی بگیرید</string>
+    <string name="s_calibration_waiting_call">در انتظار تماس شما</string>
+    <string name="s_calibration_call_steps">۱. با یک گوشی سوم، به شمارهٔ سیم‌کارت همین گوشی اندرویدی زنگ بزنید.\n\n۲. در برنامهٔ ایزی‌کال روی گوشی گیرنده پاسخ دهید.\n\n۳. تماس را باز نگه دارید و راهنمای گوش‌دادن و صحبت‌کردن را روی گوشی گیرنده دنبال کنید.</string>
     <string name="s_calibration_intro">صدای رفت‌وبرگشت را با یک تماس واقعی با گوشی سوم تنظیم کنید.</string>
     <string name="s_calibration_start">شروع تنظیم خودکار</string>
     <string name="s_calibration_help">%1$s\n\nگوشی فرستنده را دور از محل صحبت بگذارید. راهنمای گوش‌دادن و صحبت‌کردن را روی گیرنده دنبال کنید. هنگام بررسی مسیرها تماس را باز نگه دارید.</string>
@@ -7,8 +11,7 @@
     <string name="s_calibration_speak">حالا روی گیرنده صحبت کنید. بین جمله‌ها مکث کنید و بعد از طرف مقابل بخواهید جواب بدهد.</string>
     <string name="s_calibration_passed">صدا در هر دو جهت تأیید شد. مسیر برای همین جفت گوشی ذخیره شد. می‌توانید تماس را پایان دهید.</string>
     <string name="s_calibration_failed">تنظیم خودکار نتوانست صدای دوطرفهٔ این گوشی را تأیید کند. گزارش عیب‌یابی را بفرستید یا دوباره امتحان کنید.</string>
-    <string name="s_calibration_saved">مسیر ذخیره‌شدهٔ صدای تماس</string>
-    <string name="s_calibration_saved_detail">%1$s · %2$s. برای تنظیم دوباره بزنید.</string>
+    <string name="s_calibration_saved">تنظیم ترجیحی</string>
     <string name="s_calibration_gatt">بلوتوث GATT</string>
     <string name="s_calibration_update_receiver">برای تنظیم خودکار، ایزی‌کال را روی گوشی گیرنده به‌روز کنید. تماس عادی همچنان در دسترس است.</string>
     <string name="s_calibration_audio_unavailable">اندروید مسیر صدای تماس را روی این گوشی در اختیار برنامه نمی‌گذارد. می‌توانید گزارش عیب‌یابی بفرستید.</string>

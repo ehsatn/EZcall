@@ -10,6 +10,7 @@ import androidx.test.uiautomator.UiScrollable
 import androidx.test.uiautomator.UiSelector
 import androidx.test.uiautomator.Until
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -22,22 +23,23 @@ class SenderStabilityTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val device = UiDevice.getInstance(instrumentation)
         val uploads = LinkedBlockingQueue<JSONObject>()
+        val finishUpload = Semaphore(0)
         fun upload(context: Context, test: JSONObject?, receivers: List<JSONObject>): Boolean {
             uploads.add(JSONObject(DeviceProfile.cloudReport(context, test, receivers).toString(Charsets.UTF_8)))
-            return true
+            return finishUpload.tryAcquire(12, TimeUnit.SECONDS)
         }
         val key = "shared_connection_report_upload_accepted"
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            lateinit var report: String
             lateinit var notice: String
             var previous: Boolean? = null
             fun label(resource: Int) = By.text(instrumentation.targetContext.getString(resource))
-            fun openReport() {
-                if (!device.hasObject(By.text(report))) {
+            fun reportControl(resource: Int): androidx.test.uiautomator.UiObject2 {
+                val text = instrumentation.targetContext.getString(resource)
+                if (!device.hasObject(By.text(text))) {
                     UiScrollable(UiSelector().className(ScrollView::class.java).scrollable(true))
-                        .scrollIntoView(UiSelector().text(report))
+                        .scrollIntoView(UiSelector().text(text))
                 }
-                requireNotNull(device.wait(Until.findObject(By.text(report)), 5_000)).click()
+                return requireNotNull(device.wait(Until.findObject(By.text(text)), 5_000)) { text }
             }
 
             scenario.onActivity { activity ->
@@ -45,28 +47,33 @@ class SenderStabilityTest {
                 if (preferences.contains(key)) previous = preferences.getBoolean(key, false)
                 preferences.edit().remove(key).commit()
                 activity.uploadConnectionReport = ::upload
-                report = activity.getString(R.string.s_connection_report)
                 notice = activity.getString(R.string.s_shared_report_notice)
             }
             try {
                 device.wait(Until.findObject(label(R.string.s_ui_skip_setup)), 3_000)?.click()
-                openReport()
+                reportControl(R.string.s_connection_report).click()
                 assertTrue(device.wait(Until.hasObject(By.text(notice)), 5_000))
                 requireNotNull(device.findObject(label(R.string.ez_cancel))).click()
                 assertTrue(device.wait(Until.gone(By.text(notice)), 5_000))
                 assertTrue(uploads.isEmpty())
-                openReport()
+                reportControl(R.string.s_connection_report).click()
                 requireNotNull(device.wait(Until.findObject(label(R.string.s_connection_report_acknowledge)), 5_000)).click()
                 val payload = requireNotNull(uploads.poll(12, TimeUnit.SECONDS))
+                reportControl(R.string.s_connection_report_sending)
+                finishUpload.release()
+                assertTrue(device.wait(Until.gone(label(R.string.s_connection_report_sending)), 5_000))
                 assertEquals(1, payload.getInt("schema"))
                 assertFalse(payload.getJSONObject("profile").getJSONObject("device").has("fingerprint"))
                 assertFalse(payload.getJSONObject("profile").has("recent_exits"))
                 scenario.recreate()
                 scenario.onActivity { it.uploadConnectionReport = ::upload }
-                openReport()
+                reportControl(R.string.s_connection_report).click()
                 requireNotNull(uploads.poll(12, TimeUnit.SECONDS))
+                reportControl(R.string.s_connection_report_sending)
+                finishUpload.release()
                 assertFalse(device.hasObject(By.text(notice)))
             } finally {
+                finishUpload.release()
                 scenario.onActivity { activity ->
                     val editor = activity.getPreferences(Context.MODE_PRIVATE).edit()
                     previous?.let { editor.putBoolean(key, it) } ?: editor.remove(key)
@@ -93,7 +100,8 @@ class SenderStabilityTest {
                 assertTrue(device.wait(Until.hasObject(label(R.string.s_turn_on_bluetooth)), 5_000))
                 scenario.recreate()
                 assertTrue(device.wait(Until.hasObject(label(R.string.s_turn_on_bluetooth)), 5_000))
-                assertFalse(device.hasObject(label(R.string.s_reconnect)))
+                val receiverAction = instrumentation.targetContext.getString(R.string.s_reconnect_receiver, "Receiver fixture")
+                assertTrue(device.wait(Until.hasObject(By.desc(receiverAction)), 5_000))
             } finally {
                 scenario.onActivity { RelayState.set(previous) }
             }

@@ -1,4 +1,5 @@
 <resources>
+    <string name="s_connection_report_sending">Enviando informe de conexión…</string>
     <string name="s_shared_report_notice">Se envían a EZcall los resultados técnicos de las pruebas del emisor y de los receptores conectados para mejorar la aplicación. No se incluyen números de teléfono, contactos, mensajes, claves de vinculación ni grabaciones de llamadas.</string>
     <string name="s_shared_report_hint">Mantén el receptor conectado para incluir ambos teléfonos en un solo informe.</string>
     <string name="s_shared_report_sent_sender_only">Se ha enviado el informe del emisor. Conecta el receptor y vuelve a enviarlo para incluir sus resultados.</string>
@@ -142,6 +143,7 @@
     <string name="s_wireless_allow_notice">Permite las notificaciones para introducir el código de vinculación de la depuración inalámbrica.</string>
     <string name="s_permission_denied">Android no concedió esta autorización.</string>
     <string name="s_connection">Conexión</string>
+    <string name="s_connection_reconnecting">Reconectando</string>
     <string name="s_call_alerts">Avisos de llamadas</string>
     <string name="s_caller_number">Número de llamadas</string>
     <string name="s_call_control">Control de llamadas</string>
@@ -240,4 +242,6 @@
     <string name="s_test_manual_playback">Reproducción confirmada manualmente</string>
     <string name="s_test_manual_result">Reproducción y eco confirmados manualmente</string>
     <string name="s_test_confirm_echo">Oí mi voz en el receptor</string>
+    <string name="s_receiver_rings_first">Silenciar el emisor cuando suene el receptor</string>
+    <string name="s_receiver_rings_first_detail">El emisor sigue sonando hasta que EZcall confirma el aviso de llamada entrante en un teléfono receptor vinculado.</string>
 </resources>

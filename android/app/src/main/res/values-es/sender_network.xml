@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="s_sender_network_group">Red</string>
+    <string name="s_sender_network_group">Teléfono y red</string>
     <string name="s_sender_network_allow">Internet</string>
     <string name="s_sender_network_help">El teléfono vinculado puede controlar los datos móviles, el punto de acceso y apagar el Wi-Fi. Configura los controles de red para conceder acceso.</string>
     <string name="s_tools_allow">Herramientas del teléfono</string>

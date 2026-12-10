@@ -26,12 +26,14 @@ func relayEndAllowed(_ capability: Bool?, simulated: Bool) -> Bool { capability 
 enum RelayWire {
     static let limit = 65_536
     static let codePrefix = "xcall:v1:"
-    static let compactReady = advertiseDownlinkCodec(["type": "ready", "rc": "1", "diagnostics": "iphone_receiver"])
+    static let compactReady = advertiseDownlinkCodec([
+        "type": "ready", "rc": "1", "diagnostics": "iphone_receiver", "persistent_call": "1"
+    ])
     static let readyCapabilities = advertiseDownlinkCodec([
         "type": "ready", "unpair": "1", "audio_pairs": "1", "call_progress": "1",
         "audio_route_v2": "1", "audio_calibration": "1", "lan_audio": "1", "lan_pcm_10": "1", "call_controls": "1",
         "call_ownership": "1", "ping_reply": "1", "sms_tombstones": "1", "sms_lan_v1": "1", "audio_coc_v2": "1",
-        "call_end_ack": "1", "diagnostics": "iphone_receiver"
+        "call_end_ack": "1", "persistent_call": "1", "diagnostics": "iphone_receiver"
     ])
 
     private static func advertiseDownlinkCodec(_ ready: [String: String]) -> [String: String] {

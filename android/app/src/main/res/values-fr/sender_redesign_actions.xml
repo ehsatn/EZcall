@@ -25,6 +25,7 @@
     <string name="s_device_paused">En pause</string>
     <string name="s_device_offline">Hors ligne</string>
     <string name="s_disconnect_device">Déconnecter</string>
+    <string name="s_receiver_test">Tester</string>
     <string name="s_add_receiver">Ajouter un appareil récepteur</string>
     <string name="s_receivers_connected">%1$d appareils connectés</string>
     <string name="s_forget_device_title">Oublier %1$s ?</string>

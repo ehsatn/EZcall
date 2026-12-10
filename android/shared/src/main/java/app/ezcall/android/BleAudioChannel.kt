@@ -21,8 +21,10 @@ internal enum class CallMedia(val wire: String) {
     }
 }
 
-internal enum class CallMediaPreference {
-    HYBRID, COC, WIFI;
+internal enum class CallMediaPreference(val fixed: CallMedia? = null) {
+    HYBRID, COC(CallMedia.COC), WIFI(CallMedia.WIFI), GATT(CallMedia.GATT);
+
+    val usesCoC get() = this == HYBRID || this == COC
 
     fun select(coc: Boolean, gatt: Boolean, wifi: Boolean, pinned: CallMedia? = null): CallMedia? = pinned ?: when (this) {
         HYBRID -> when {
@@ -32,8 +34,12 @@ internal enum class CallMediaPreference {
         }
         COC -> CallMedia.COC.takeIf { coc }
         WIFI -> CallMedia.WIFI.takeIf { wifi }
+        GATT -> CallMedia.GATT.takeIf { gatt }
     }
 
+    companion object {
+        fun only(media: CallMedia) = entries.first { it.fixed == media }
+    }
 }
 
 // Encrypted GATT supplies a one-use key. Each side proves possession before sending sealed audio.

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="s_sender_network_group">Ağ</string>
+    <string name="s_sender_network_group">Telefon ve ağ</string>
     <string name="s_sender_network_allow">İnternet</string>
     <string name="s_sender_network_help">Eşleştirilen telefon mobil veriyi ve erişim noktasını açıp kapatabilir, Wi-Fi’yi kapatabilir. Erişim vermek için ağ denetimlerini kurun.</string>
     <string name="s_tools_allow">Telefon araçları</string>

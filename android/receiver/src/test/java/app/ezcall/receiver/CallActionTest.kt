@@ -37,6 +37,14 @@ class CallActionTest {
         assertTrue(end.accepts("outgoing", "ended"))
     }
 
+    @Test fun persistentRecoveryContinuesWithoutReplayingAnExpiredEnd() {
+        val recovery = ReceiverCallRecovery("call-a", deadline = 100, persistent = true)
+        assertEquals("call_resume", recovery.nextCommand(101))
+        assertTrue(recovery.queueEnd("call-a", 101))
+        assertEquals("call_end", recovery.nextCommand(102))
+        assertNull(recovery.nextCommand(101 + ReceiverCallRecovery.WINDOW_MS))
+    }
+
     @Test fun dialingConfirmsTheOutgoingRequestButNotAnAnswerOrHangup() {
         assertTrue(CallAction("test", "call_dial", 0).accepts("test", "dialing"))
         assertFalse(CallAction("test", "call_answer", 0).accepts("test", "dialing"))

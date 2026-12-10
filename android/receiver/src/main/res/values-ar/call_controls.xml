@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="r_answer_microphone_needed">اسمح لـ EZcall باستخدام الميكروفون للرد من هذا الهاتف.</string>
+    <string name="r_call_restoring_audio">أُعيد توصيل المكالمة. جارٍ استعادة الصوت…</string>
+    <string name="r_call_audio_unavailable">صوت المكالمة غير متاح على هذا الهاتف.</string>
+    <string name="r_call_waiting_to_reconnect">انقطع اتصال المكالمة. جارٍ انتظار إعادة الاتصال…</string>
+    <string name="r_call_connection_lost">انقطع اتصال المكالمة.</string>
+</resources>

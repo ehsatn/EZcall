@@ -52,6 +52,7 @@ class CallAudioTest {
         assertFalse(AudioBridge.telephonyAudioUnavailable(false, mode, null))
         assertFalse(AudioBridge.telephonyAudioUnavailable(false, mode, true))
         assertFalse(AudioBridge.telephonyAudioUnavailable(true, mode, false))
+        assertFalse(AudioBridge.telephonyAudioUnavailable(null, mode, false))
 
         val budget = RelayService.AudioRetryBudget(2)
         assertTrue(budget.start("unsupported"))
@@ -61,11 +62,34 @@ class CallAudioTest {
         assertTrue(budget.start("next-call"))
     }
 
+    @Test fun manualModeOverridesSavedModeButRespectsPlatformLimitsAndTrials() {
+        fun route(normalOnly: Boolean = false, trial: RealCallAudioTest.Mode? = null) =
+            CallAudioRoute.initial("call", normalOnly, trial, "SM-A055F", "A055FXXUJDZJ1",
+                calibratedNormal = true, manualNormal = false)
+
+        assertFalse(route().normal)
+        assertFalse(route().canSwitch)
+        assertFalse(route().canRemember)
+        assertTrue(route(normalOnly = true).normal)
+        assertTrue(route(trial = RealCallAudioTest.Mode.NORMAL).normal)
+    }
+
     @Test fun compatibilityRulesRequireBothTheModelAndAnExactFirmwareMatch() {
         val rules = mapOf(
             "SM-A055F" to (SenderFirmware.GALAXY_A05_NORMAL_AUDIO to listOf("A055FXXUJDZJ1")),
             "SM-A175F" to (SenderFirmware.GALAXY_A17_CALL_DISCOVERY to listOf("A175FXXU7DZJ7", "A175FXXU7DZJ7_OXM7DZJ7")),
-            "SM-A576B" to (SenderFirmware.GALAXY_A57_NORMAL_TRIAL to listOf("A576BXXU1AZC2", "A576BXXU1AZC2_OJM1AZC2"))
+            "SM-A576B" to (SenderFirmware.GALAXY_A57_NORMAL_TRIAL to listOf("A576BXXU1AZC2", "A576BXXU1AZC2_OJM1AZC2")),
+            "SM-S908E" to (SenderFirmware.GALAXY_S22_ULTRA_ROUND_TRIP to listOf("S908EXXSEGZH4")),
+            "SM-A217F" to (SenderFirmware.SAMSUNG_PSTN_INTERCEPTION_CHECK to listOf("8566166a23")),
+            "SM-A325F" to (SenderFirmware.SAMSUNG_PSTN_INTERCEPTION_CHECK to listOf("A325FXXSCDYB2")),
+            "SM-A515F" to (SenderFirmware.SAMSUNG_PSTN_INTERCEPTION_CHECK to listOf("A515FXXU8HWI1", "1786976434")),
+            "SM-A037F" to (SenderFirmware.SAMSUNG_PSTN_INTERCEPTION_CHECK to listOf("A037FXXS8CYE2")),
+            "SM-A042F" to (SenderFirmware.SAMSUNG_PSTN_INTERCEPTION_CHECK to listOf("A042FXXSIEZK6")),
+            "SM-N770F" to (SenderFirmware.SAMSUNG_PSTN_INTERCEPTION_CHECK to listOf("N770FXXS9HXA3")),
+            "SM-G988B" to (SenderFirmware.SAMSUNG_PSTN_INTERCEPTION_CHECK to listOf("2df3ec3e8a")),
+            "SM-S926B" to (SenderFirmware.SAMSUNG_PSTN_INTERCEPTION_CHECK to listOf("S926BXXS8BYG1")),
+            "SM-A045F" to (SenderFirmware.SAMSUNG_PSTN_INTERCEPTION_CHECK to listOf("A045FXXS4CWK2")),
+            "SM-A127F" to (SenderFirmware.SAMSUNG_PSTN_INTERCEPTION_CHECK to listOf("A127FXXU7CVL2"))
         )
         for ((model, rule) in rules) {
             val (profile, builds) = rule
@@ -76,7 +100,12 @@ class CallAudioTest {
             }
         }
         assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("SM-A055F", "A055FXXS8CXL2"))
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("SM-A037F", "A037FXXS8CYE1"))
         assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("Infinix X6962", "150001"))
+        assertTrue(SenderFirmware.profile("SM-S908E", "S908EXXSEGZH4").retryDiagnosticPing)
+        assertFalse(SenderFirmware.profile("SM-S908B", "S908EXXSEGZH4").retryDiagnosticPing)
+        assertTrue(SenderFirmware.profile("SM-A325F", "A325FXXSCDYB2").checkPstnInterceptionInCall)
+        assertFalse(SenderFirmware.profile("SM-A325F", "A515FXXU8HWI1").checkPstnInterceptionInCall)
     }
 
     @Test fun callStartCarriesHandsetIsolationIndependentlyOfFastCapture() {
@@ -198,7 +227,8 @@ class CallAudioTest {
             rememberedNormal = true, calibratedNormal = false)
         assertFalse(saved.normal)
         assertFalse(saved.canRemember)
-        assertNull(saved.alternate())
+        assertTrue(checkNotNull(saved.alternate()).normal)
+        assertNull(saved.alternate()?.alternate())
 
         val a57Trial = CallAudioRoute.initial("call", false, RealCallAudioTest.Mode.NORMAL, "SM-A576B", "A576BXXU1AZC2",
             calibratedNormal = false)

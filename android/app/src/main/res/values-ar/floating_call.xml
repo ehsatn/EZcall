@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="s_floating_call_controls">عناصر تحكم عائمة بالمكالمة</string>
+    <string name="s_floating_call_description">إبقاء عناصر التحكم بصوت المكالمة في متناولك أثناء المكالمات</string>
+    <string name="s_floating_call_permission">السماح بالعرض فوق التطبيقات الأخرى</string>
+    <string name="s_floating_call_failed">تعذر نقل صوت المكالمة إلى هذا الهاتف.</string>
+    <string name="s_floating_call_expanded">موسّعة</string>
+    <string name="s_floating_call_collapsed">مطوية</string>
+</resources>

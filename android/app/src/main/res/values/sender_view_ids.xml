@@ -1,0 +1,7 @@
+<resources>
+    <item type="id" name="sender_nav_connection" />
+    <item type="id" name="sender_nav_sharing" />
+    <item type="id" name="sender_nav_audio" />
+    <item type="id" name="sender_preferred_audio_mode" />
+    <item type="id" name="sender_preferred_audio_connection" />
+</resources>

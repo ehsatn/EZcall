@@ -1,4 +1,7 @@
 <resources>
+    <string name="s_calibration_make_call">Effettua una chiamata di prova</string>
+    <string name="s_calibration_waiting_call">In attesa della tua chiamata</string>
+    <string name="s_calibration_call_steps">1. Da un terzo telefono, chiama il numero della SIM di questo telefono Android.\n\n2. Rispondi in ezcall sul telefono ricevente.\n\n3. Rimani in linea e segui le istruzioni per ascoltare e parlare sul telefono ricevente.</string>
     <string name="s_calibration_intro">Configura l’audio in entrambe le direzioni con una chiamata reale a un terzo telefono.</string>
     <string name="s_calibration_start">Avvia configurazione automatica</string>
     <string name="s_calibration_help">%1$s\n\nTieni il telefono mittente lontano dalla conversazione. Segui le istruzioni sul ricevitore. Mantieni aperta la chiamata durante il controllo dei percorsi.</string>
@@ -7,9 +10,9 @@
     <string name="s_calibration_speak">Parla ora sul ricevitore. Fai una pausa tra le frasi, poi chiedi all’altra persona di rispondere.</string>
     <string name="s_calibration_passed">Audio confermato in entrambe le direzioni. Il percorso è salvato per questi due telefoni. Puoi riagganciare.</string>
     <string name="s_calibration_failed">La configurazione automatica non ha potuto verificare l’audio bidirezionale. Invia un rapporto diagnostico o riprova.</string>
-    <string name="s_calibration_saved">Percorso audio salvato</string>
-    <string name="s_calibration_saved_detail">%1$s · %2$s. Tocca per ripetere la configurazione.</string>
+    <string name="s_calibration_saved">Impostazione preferita</string>
     <string name="s_calibration_gatt">Bluetooth GATT</string>
     <string name="s_calibration_update_receiver">Aggiorna ezcall sul telefono ricevitore per usare la configurazione automatica. Le normali chiamate sono ancora disponibili.</string>
     <string name="s_calibration_audio_unavailable">Android non rende disponibile un percorso audio per le chiamate su questo telefono. Puoi inviare un rapporto diagnostico.</string>
+    <string name="s_calibration_choose_receiver">Scegli il telefono ricevente da provare</string>
 </resources>

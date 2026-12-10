@@ -16,7 +16,7 @@ import UIKit
 struct MessageInboxActions: View {
     @Binding var search: String
     let canCompose: Bool
-    var height: CGFloat = 50
+    let height: CGFloat
     let compose: () -> Void
     @FocusState private var searching: Bool
 
@@ -24,7 +24,6 @@ struct MessageInboxActions: View {
         HStack(spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 TextField("Search messages", text: $search)
                     .focused($searching)
@@ -41,10 +40,10 @@ struct MessageInboxActions: View {
             .padding(.leading, 14)
             .padding(.trailing, 8)
             .frame(maxWidth: .infinity, minHeight: height)
-            .capsuleGlass()
 
             newMessage
         }
+        .capsuleGlass()
     }
 
     private var newMessage: some View {
@@ -53,9 +52,8 @@ struct MessageInboxActions: View {
             compose()
         } label: {
             Image(systemName: "square.and.pencil")
-                .font(.title3.weight(.semibold))
+                .font(.system(size: height * 0.4, weight: .semibold))
                 .frame(width: height, height: height)
-                .capsuleGlass()
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -275,7 +273,9 @@ struct MessagesView: View {
         HStack(spacing: 12) {
             Avatar(name: relay.contactName(for: thread.id), size: 44)
                 .overlay(alignment: .bottomTrailing) {
-                    if thread.unread { Circle().fill(Color.accentColor).frame(width: 10, height: 10) }
+                    if thread.unread {
+                        Circle().fill(Color(uiColor: .systemBlue)).frame(width: 10, height: 10)
+                    }
                 }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -313,6 +313,15 @@ struct MessagesView: View {
 
 @MainActor
 struct ConversationView: View {
+    private struct ReactionSource: PreferenceKey {
+        static var defaultValue: Anchor<CGRect>? { nil }
+        static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+            value = nextValue() ?? value
+        }
+    }
+
+    @ScaledMetric(relativeTo: .body) private var messageActionHeight: CGFloat = 44
+    @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.relaySceneID) private var sceneID
     @ObservedObject var relay: RelayController
     let address: String
@@ -344,7 +353,7 @@ struct ConversationView: View {
             .scrollPosition(id: $scrollPosition, anchor: .center)
             .onChange(of: messageID) { id in scrollPosition = id }
             .onChange(of: rows.last?.id) { _ in
-                guard messageID == nil else { return }
+                guard messageID == nil, reactionMessageID == nil else { return }
                 withAnimation(.easeOut(duration: 0.25)) { scrollPosition = "bottom" }
             }
         } else {
@@ -357,6 +366,7 @@ struct ConversationView: View {
                     reader.scrollTo(id ?? "bottom", anchor: id == nil ? .bottom : .center)
                 }
                 .onChange(of: rows.last?.id) { _ in
+                    guard reactionMessageID == nil else { return }
                     if let messageID {
                         reader.scrollTo(messageID, anchor: .center)
                     } else {
@@ -387,16 +397,20 @@ struct ConversationView: View {
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selectedMessages.contains(row.id) ? .isSelected : [])
                     } else {
-                        reactionAnchor(row)
+                        bubbleRow(row)
                             .font(.body)
                             .padding(.top, row.separator ? 0 : 10)
                     }
                     if !row.reactions.isEmpty {
-                        Text(row.reactions.map(\.emoji).joined(separator: " "))
-                            .font(.footnote)
+                        HStack(spacing: 4) {
+                            ForEach(Array(row.reactions.enumerated()), id: \.offset) { _, reaction in
+                                reactionIcon(reaction, size: 15)
+                            }
+                        }
                             .padding(6)
                             .background(.thinMaterial, in: Capsule())
                             .frame(maxWidth: .infinity, alignment: row.received ? .leading : .trailing)
+                            .accessibilityElement(children: .ignore)
                             .accessibilityLabel(row.reactions.map { ezText($0.label) }.joined(separator: ", "))
                     }
                     if !selectingMessages, row.received, SMSCode.copyable(row.body, receivedAt: row.date) != nil {
@@ -509,8 +523,11 @@ struct ConversationView: View {
     private var contactName: String? { contact.flatMap { $0.name.isEmpty ? nil : $0.name } }
 
     var body: some View {
-        conversationScroll(rows)
+        let visibleRows = rows
+        return conversationScroll(visibleRows)
             .scrollDismissesKeyboard(.interactively)
+            .scrollDisabled(reactionMessageID != nil)
+            .accessibilityHidden(reactionMessageID != nil)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
@@ -582,6 +599,13 @@ struct ConversationView: View {
                 SMSComposer(relay: relay, address: address, isNewMessage: false)
             }
         }
+        .overlayPreferenceValue(ReactionSource.self) { source in
+            if let source, let row = visibleRows.first(where: { $0.id == reactionMessageID }) {
+                GeometryReader { geometry in
+                    reactionOverlay(row, bubble: geometry[source], viewport: geometry.size)
+                }
+            }
+        }
         .confirmationDialog(pendingUnconfirmed ? ezText("Android didn’t confirm the SMS. Check Android before retrying.")
                                                : ezText("Your message was not delivered."),
                             isPresented: $confirmRetry,
@@ -631,27 +655,88 @@ struct ConversationView: View {
     }
 
     @ViewBuilder
-    private func reactionAnchor(_ row: Row) -> some View {
-        if #available(iOS 16.4, *) {
-            bubbleRow(row)
-                .popover(isPresented: Binding(
-                    get: { reactionMessageID == row.id },
-                    set: { if !$0 && reactionMessageID == row.id { reactionMessageID = nil } }
-                )) {
-                    reactionRail(row)
-                        .padding(8)
-                        .presentationCompactAdaptation(.popover)
+    private func messageInteraction<Content: View>(_ bubble: Content, row: Row) -> some View {
+        if canReact, !row.pending {
+            bubble
+                .onLongPressGesture { openReactions(for: row) }
+                .accessibilityAction(named: Text("React")) { openReactions(for: row) }
+                .anchorPreference(key: ReactionSource.self, value: .bounds) {
+                    reactionMessageID == row.id ? $0 : nil
                 }
         } else {
-            VStack(spacing: 4) {
-                if reactionMessageID == row.id {
-                    reactionRail(row)
-                        .padding(4)
-                        .background(.regularMaterial, in: Capsule())
-                        .frame(maxWidth: .infinity, alignment: row.received ? .leading : .trailing)
+            bubble.contextMenu { messageActions(row) }
+        }
+    }
+
+    private func openReactions(for row: Row) {
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        reactionMessageID = row.id
+    }
+
+    private func reactionOverlay(_ row: Row, bubble: CGRect, viewport: CGSize) -> some View {
+        let margin: CGFloat = 12
+        let gap: CGFloat = 8
+        let railHeight: CGFloat = 52
+        let width = max(1, viewport.width - 2 * margin)
+        let railWidth = min(280, width)
+        let menuWidth = min(236, width)
+        let bubbleWidth = min(bubble.width, width)
+        let actionCount: CGFloat = row.received ? 5 : 4
+        let menuLimit = min(viewport.height * 0.53, viewport.height - railHeight - 24 - 2 * (margin + gap))
+        let menuHeight = min(actionCount * messageActionHeight + 8, max(44, menuLimit))
+        let previewHeight = min(bubble.height, max(24, viewport.height - railHeight - menuHeight - 2 * (margin + gap)))
+        let stackHeight = railHeight + previewHeight + menuHeight + 2 * gap
+        let y = min(max(margin, bubble.midY - previewHeight / 2 - railHeight - gap),
+                    max(margin, viewport.height - margin - stackHeight))
+        let layoutWidth = max(bubbleWidth, railWidth, menuWidth)
+        let alignsLeft = row.received == (layoutDirection == .leftToRight)
+        let preferredX = alignsLeft ? bubble.minX : bubble.maxX - layoutWidth
+        let x = min(max(margin, preferredX), max(margin, viewport.width - margin - layoutWidth))
+        return ZStack(alignment: .topLeading) {
+            Rectangle().fill(.black.opacity(0.20))
+                .ignoresSafeArea()
+                .onTapGesture { reactionMessageID = nil }
+                .accessibilityHidden(true)
+
+            VStack(alignment: row.received ? .leading : .trailing, spacing: gap) {
+                reactionRail(row)
+                    .frame(width: railWidth, height: railHeight)
+                    .capsuleGlass()
+
+                messageBubble(row)
+                    .frame(width: bubbleWidth, height: previewHeight, alignment: .top)
+                    .clipped()
+                    .allowsHitTesting(false)
+
+                let actions = ScrollView {
+                    VStack(spacing: 0) { messageActions(row) }
+                        .buttonStyle(ReactionActionStyle(height: messageActionHeight))
+                        .padding(.vertical, 4)
                 }
-                bubbleRow(row)
+                .frame(width: menuWidth, height: menuHeight)
+                if #available(iOS 26, *) {
+                    actions.glassEffect(.regular.interactive(), in: .rect(cornerRadius: 20))
+                } else {
+                    actions.background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                }
             }
+            .environment(\.layoutDirection, layoutDirection)
+            .offset(x: x, y: y)
+            .accessibilityAction(.escape) { reactionMessageID = nil }
+        }
+        .environment(\.layoutDirection, .leftToRight)
+    }
+
+    private struct ReactionActionStyle: ButtonStyle {
+        let height: CGFloat
+
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .foregroundStyle(configuration.role == .destructive ? Color.red : Color.primary)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+                .background(Color.primary.opacity(configuration.isPressed ? 0.08 : 0))
+                .contentShape(Rectangle())
         }
     }
 
@@ -660,13 +745,13 @@ struct ConversationView: View {
             ForEach(SMSReaction.allCases, id: \.self) { reaction in
                 Button {
                     guard reactionMessageID == row.id else { return }
+                    UISelectionFeedbackGenerator().selectionChanged()
                     reactionMessageID = nil
                     if !relay.sendReaction(reaction, to: row.id, in: address) {
                         relay.notice = ezText("Could not send this reaction. Check the connection and message length.")
                     }
                 } label: {
-                    Text(verbatim: reaction.emoji)
-                        .font(.system(size: 24))
+                    reactionIcon(reaction, size: 25)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -682,13 +767,88 @@ struct ConversationView: View {
         .accessibilityAction(.escape) { reactionMessageID = nil }
     }
 
-    private func bubbleRow(_ row: Row) -> some View {
+    @ViewBuilder
+    private func reactionIcon(_ reaction: SMSReaction, size: CGFloat) -> some View {
+        switch reaction {
+        case .love:
+            shadedReaction("heart.fill", color: .pink, size: size)
+        case .like:
+            shadedReaction("hand.thumbsup.fill", color: .yellow, size: size)
+        case .dislike:
+            shadedReaction("hand.thumbsdown.fill", color: .orange, size: size)
+        case .laugh:
+            Text(verbatim: "HA\nHA")
+                .font(.system(size: size * 0.43, weight: .black, design: .rounded))
+                .lineSpacing(-1)
+                .foregroundStyle(.cyan)
+        case .emphasize:
+            Image(systemName: "exclamationmark.2")
+                .font(.system(size: size * 0.78, weight: .heavy, design: .rounded))
+                .foregroundStyle(.red)
+        case .question:
+            Image(systemName: "questionmark")
+                .font(.system(size: size * 0.78, weight: .heavy, design: .rounded))
+                .foregroundStyle(.purple)
+        }
+    }
+
+    private func shadedReaction(_ symbol: String, color: Color, size: CGFloat) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(LinearGradient(colors: [color.opacity(0.65), color],
+                                            startPoint: .topLeading, endPoint: .bottomTrailing))
+    }
+
+    @ViewBuilder
+    private func messageActions(_ row: Row) -> some View {
+        Button {
+            reactionMessageID = nil
+            if !relay.copySMSCode(in: row.body, receivedAt: row.date, messageID: row.id) {
+                if SMSCode.extract(row.body) != nil { relay.copySensitiveSMSText(row.body) }
+                else { UIPasteboard.general.string = row.body }
+            }
+        } label: { Label("Copy", systemImage: "doc.on.doc") }
+        Button {
+            reactionMessageID = nil
+            openSMSForward?(row.body)
+        } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+        if !row.pending && !selectingMessages {
+            Button {
+                reactionMessageID = nil
+                selectedMessages = [row.id]
+                selectingMessages = true
+            } label: { Label("Select", systemImage: "checkmark.circle") }
+            if let sms = relay.data.messages.first(where: { $0.id == row.id }), row.received {
+                let unread = relay.data.unread(sms)
+                Button {
+                    reactionMessageID = nil
+                    relay.markSMS([row.id], read: unread)
+                } label: {
+                    Label(unread ? LocalizedStringKey("Mark as Read") : LocalizedStringKey("Mark as Unread"),
+                          systemImage: "envelope")
+                }
+            }
+            Button(role: .destructive) {
+                reactionMessageID = nil
+                deleteIDs = [row.id]
+            } label: { Label("Delete Message", systemImage: "trash") }
+            .disabled(relay.deletingSMS)
+        }
+    }
+
+    private func messageBubble(_ row: Row) -> some View {
+        let unattachedReaction = row.pending ? nil : SMSReaction.parse(row.body)
         let text = Self.linked(row.body)
         let url = text.runs.count == 1 ? text.runs.first?.link : nil
         let webLink = url?.scheme?.lowercased() == "https" || url?.scheme?.lowercased() == "http"
         let shape = BubbleShape(received: row.received)
-        let bubble = Group {
-                if webLink, let url {
+        return Group {
+                if let (reaction, quoted) = unattachedReaction {
+                    HStack(spacing: 8) {
+                        reactionIcon(reaction, size: 18)
+                        Text(verbatim: quoted).foregroundStyle(.secondary)
+                    }
+                } else if webLink, let url {
                     Link(destination: url) {
                         HStack(spacing: 10) {
                             Text(verbatim: row.body)
@@ -706,46 +866,21 @@ struct ConversationView: View {
                 .frame(minWidth: 14)
                 .padding(.horizontal, 15)
                 .padding(.vertical, 9)
-                .background(shape.fill(row.received || webLink ? Color(uiColor: .systemGray5) : Color(uiColor: .systemGreen)))
+                .background(shape.fill(row.received || webLink || unattachedReaction != nil ?
+                                       Color(uiColor: .systemGray5) : Color(uiColor: .systemGreen)))
                 .contentShape(.contextMenuPreview, shape)
-                .contextMenu {
-                    Button {
-                        if !relay.copySMSCode(in: row.body, receivedAt: row.date, messageID: row.id) {
-                            if SMSCode.extract(row.body) != nil { relay.copySensitiveSMSText(row.body) }
-                            else { UIPasteboard.general.string = row.body }
-                        }
-                    } label: { Label("Copy", systemImage: "doc.on.doc") }
-                    Button { openSMSForward?(row.body) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
-                    if !row.pending && !selectingMessages {
-                        Button {
-                            selectedMessages = [row.id]
-                            selectingMessages = true
-                        } label: { Label("Select", systemImage: "checkmark.circle") }
-                        if canReact {
-                            Button { reactionMessageID = reactionMessageID == row.id ? nil : row.id } label: {
-                                Label("React", systemImage: "face.smiling")
-                            }
-                        }
-                        if let sms = relay.data.messages.first(where: { $0.id == row.id }), row.received {
-                            let unread = relay.data.unread(sms)
-                            Button {
-                                relay.markSMS([row.id], read: unread)
-                            } label: {
-                                Label(unread ? LocalizedStringKey("Mark as Read") : LocalizedStringKey("Mark as Unread"),
-                                      systemImage: "envelope")
-                            }
-                        }
-                        Button(role: .destructive) { deleteIDs = [row.id] } label: { Label("Delete Message", systemImage: "trash") }
-                            .disabled(relay.deletingSMS)
-                    }
-                }
-                .accessibilityLabel(row.received ? relay.name(for: address) + ", " + row.body : ezText("You") + ", " + row.body)
+                .accessibilityLabel((row.received ? relay.name(for: address) : ezText("You")) + ", " +
+                                    (unattachedReaction.map { ezText($0.0.label) + ", " + $0.1 } ?? row.body))
+    }
+
+    private func bubbleRow(_ row: Row) -> some View {
+        let interactiveBubble = messageInteraction(messageBubble(row), row: row)
         return HStack(alignment: .center, spacing: 8) {
             if #available(iOS 17, *) {
-                bubble.containerRelativeFrame(.horizontal, count: 4, span: 3, spacing: 0,
-                                              alignment: row.received ? .leading : .trailing)
+                interactiveBubble.containerRelativeFrame(.horizontal, count: 4, span: 3, spacing: 0,
+                                                         alignment: row.received ? .leading : .trailing)
             } else {
-                bubble.padding(row.received ? .trailing : .leading, 48)
+                interactiveBubble.padding(row.received ? .trailing : .leading, 48)
             }
             if row.pending && pendingFailed {
                 Button { confirmRetry = true } label: {

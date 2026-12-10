@@ -1,4 +1,5 @@
 <resources>
+    <string name="s_connection_report_sending">Invio del rapporto di connessione…</string>
     <string name="s_shared_report_notice">I risultati tecnici dei test del mittente e dei ricevitori connessi vengono inviati a EZcall per migliorare l’app. Il report non contiene numeri di telefono, contatti, messaggi, chiavi di associazione o registrazioni delle chiamate.</string>
     <string name="s_shared_report_hint">Mantieni connesso il ricevitore per includere entrambi i telefoni in un solo report.</string>
     <string name="s_shared_report_sent_sender_only">Report del mittente inviato. Connetti il ricevitore e invia di nuovo il report per includere i suoi risultati.</string>
@@ -142,6 +143,7 @@
     <string name="s_wireless_allow_notice">Consenti le notifiche per inserire il codice di abbinamento del debug wireless.</string>
     <string name="s_permission_denied">Android non ha dato il permesso.</string>
     <string name="s_connection">Connessione</string>
+    <string name="s_connection_reconnecting">Riconnessione</string>
     <string name="s_call_alerts">Avvisi di chiamata</string>
     <string name="s_caller_number">Numero di chiamata</string>
     <string name="s_call_control">Controllo chiamate</string>
@@ -240,4 +242,6 @@
     <string name="s_test_manual_playback">Riproduzione confermata manualmente</string>
     <string name="s_test_manual_result">Riproduzione ed eco confermati manualmente</string>
     <string name="s_test_confirm_echo">Ho sentito la mia voce sul ricevitore</string>
+    <string name="s_receiver_rings_first">Silenzia il mittente quando squilla il ricevente</string>
+    <string name="s_receiver_rings_first_detail">Il mittente continua a squillare finché EZcall sul telefono ricevente associato non conferma la visualizzazione dell’avviso di chiamata.</string>
 </resources>

@@ -25,6 +25,7 @@
     <string name="s_device_paused">متوقف مؤقتًا</string>
     <string name="s_device_offline">غير متصل</string>
     <string name="s_disconnect_device">قطع الاتصال</string>
+    <string name="s_receiver_test">اختبار</string>
     <string name="s_add_receiver">إضافة جهاز استقبال</string>
     <string name="s_receivers_connected">الأجهزة المتصلة %1$d</string>
     <string name="s_forget_device_title">هل تريد إزالة %1$s؟</string>

@@ -595,6 +595,8 @@ internal class BleReceiver(
                 .put(BleAudioChannel.CAPABILITY, "1")
                 .put("audio_pairs", "1").put("call_progress", "1").put("audio_route_v2", "1")
                 .put("audio_calibration", "1")
+                .put("handset_isolation", "1")
+                .put("persistent_call", "1")
                 .put("call_controls", "1").put("call_ownership", "1").put("device_name", Build.MODEL).put("lan_audio", "1")
                 .put(LanAudio.REFRESH_CAPABILITY, "1")
                 .put(SmsLanSync.CAPABILITY, "1")

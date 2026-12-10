@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="r_answer_microphone_needed">Permite que EZcall acceda al micrófono para contestar en este teléfono.</string>
+    <string name="r_call_restoring_audio">Llamada reconectada. Restaurando el audio…</string>
+    <string name="r_call_audio_unavailable">El audio de la llamada no está disponible en este teléfono.</string>
+    <string name="r_call_waiting_to_reconnect">Se ha perdido la conexión de la llamada. Esperando a reconectar…</string>
+    <string name="r_call_connection_lost">Se ha perdido la conexión de la llamada.</string>
+</resources>

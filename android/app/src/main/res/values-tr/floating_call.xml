@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="s_floating_call_controls">Yüzen arama denetimleri</string>
+    <string name="s_floating_call_description">Arama sırasında ses denetimlerini elinizin altında tutun</string>
+    <string name="s_floating_call_permission">Diğer uygulamaların üzerinde göstermeye izin ver</string>
+    <string name="s_floating_call_failed">Arama sesi bu telefona aktarılamadı.</string>
+    <string name="s_floating_call_expanded">Genişletildi</string>
+    <string name="s_floating_call_collapsed">Daraltıldı</string>
+</resources>

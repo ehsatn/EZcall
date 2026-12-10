@@ -1,4 +1,5 @@
 <resources>
+    <string name="s_connection_report_sending">Envoi du rapport de connexion…</string>
     <string name="s_shared_report_notice">Les résultats techniques des tests de l’émetteur et des récepteurs connectés sont envoyés à EZcall pour améliorer l’application. Le rapport ne contient ni numéros de téléphone, ni contacts, ni messages, ni clés de jumelage, ni enregistrements d’appels.</string>
     <string name="s_shared_report_hint">Laissez le récepteur connecté pour regrouper les résultats des deux téléphones dans un seul rapport.</string>
     <string name="s_shared_report_sent_sender_only">Rapport de l’émetteur envoyé. Connectez le récepteur et renvoyez le rapport pour inclure ses résultats.</string>
@@ -142,6 +143,7 @@
     <string name="s_wireless_allow_notice">Autorisez les notifications pour saisir le code de jumelage du débogage sans fil.</string>
     <string name="s_permission_denied">Android n’a pas donné cette autorisation.</string>
     <string name="s_connection">Connexion</string>
+    <string name="s_connection_reconnecting">Reconnexion</string>
     <string name="s_call_alerts">Alertes d’appel</string>
     <string name="s_caller_number">Numéro d\'appel</string>
     <string name="s_call_control">Contrôle des appels</string>
@@ -240,4 +242,6 @@
     <string name="s_test_manual_playback">Lecture confirmée manuellement</string>
     <string name="s_test_manual_result">Lecture et écho confirmés manuellement</string>
     <string name="s_test_confirm_echo">J’ai entendu ma voix sur le récepteur</string>
+    <string name="s_receiver_rings_first">Couper la sonnerie de l’émetteur quand le récepteur sonne</string>
+    <string name="s_receiver_rings_first_detail">L’émetteur continue de sonner jusqu’à ce qu’EZcall confirme l’affichage de l’appel entrant sur un téléphone récepteur associé.</string>
 </resources>

@@ -91,7 +91,12 @@ import java.text.Collator
 import java.util.Date
 import kotlin.concurrent.thread
 
-internal class IncomingCallActivity : ReceiverActivity()
+internal class IncomingCallActivity : ReceiverActivity() {
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) intent.identifier?.let { ReceiverService.current?.ringPresented(it) }
+    }
+}
 
 internal const val ANSWER_CALL_NOTIFICATION = "app.ezcall.receiver.ANSWER_CALL_NOTIFICATION"
 
@@ -599,7 +604,10 @@ open class ReceiverActivity : AppCompatActivity() {
                 intArrayOf(color(androidx.appcompat.R.attr.colorPrimary), color(MaterialR.attr.colorOnSurfaceVariant))
             )
             itemIconTintList = ColorStateList.valueOf(color(MaterialR.attr.colorOnSurface))
-            Destination.entries.forEach { tab -> menu.add(0, tab.ordinal + 1, 0, tab.title).setIcon(tab.icon) }
+            Destination.entries.forEach { tab ->
+                menu.add(0, tab.ordinal + 1, 0, tab.title).setIcon(tab.icon)
+                    .setContentDescription(getString(tab.title))
+            }
             selectedItemId = activeTab.ordinal + 1
             setOnItemSelectedListener { target ->
                 storeScrollPosition()

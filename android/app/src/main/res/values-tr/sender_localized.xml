@@ -1,4 +1,5 @@
 <resources>
+    <string name="s_connection_report_sending">Bağlantı raporu gönderiliyor…</string>
     <string name="s_shared_report_notice">Uygulamayı iyileştirmek için Gönderici ve bağlı Alıcılardan teknik test sonuçları EZcall’a gönderilir. Raporda telefon numarası, kişi, mesaj, eşleştirme anahtarı veya arama kaydı bulunmaz.</string>
     <string name="s_shared_report_hint">Her iki telefonun sonuçlarını tek rapora eklemek için Alıcıyı bağlı tutun.</string>
     <string name="s_shared_report_sent_sender_only">Gönderici raporu gönderildi. Alıcının sonuçlarını da eklemek için Alıcıyı bağlayıp raporu yeniden gönderin.</string>
@@ -142,6 +143,7 @@
     <string name="s_wireless_allow_notice">Kablosuz hata ayıklama eşleştirme kodunu girmek için bildirimlere izin verin.</string>
     <string name="s_permission_denied">Android bu izin vermedi.</string>
     <string name="s_connection">Bağlantı</string>
+    <string name="s_connection_reconnecting">Yeniden bağlanıyor</string>
     <string name="s_call_alerts">Arama bildirimleri</string>
     <string name="s_caller_number">Çağrı Sayısı</string>
     <string name="s_call_control">Arama kontrolü</string>
@@ -239,4 +241,6 @@
     <string name="s_test_manual_playback">Oynatma elle doğrulandı</string>
     <string name="s_test_manual_result">Oynatma ve yankı elle doğrulandı</string>
     <string name="s_test_confirm_echo">Sesimi alıcıda duydum</string>
+    <string name="s_receiver_rings_first">Alıcı çaldığında göndericinin zilini sustur</string>
+    <string name="s_receiver_rings_first_detail">Bağlı alıcı telefondaki EZcall gelen arama bildirimini onaylayana kadar gönderici çalmaya devam eder.</string>
 </resources>

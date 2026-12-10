@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="s_setup_device_permissions">Autorisations de l’appareil</string>
-    <string name="s_sharing_permissions">Appliquer les autorisations</string>
+    <string name="s_sharing_permissions">Appliquer toutes les autorisations</string>
     <string name="s_sharing_permissions_continue">Accorder les autorisations et continuer</string>
     <string name="s_sharing_permissions_detail">Android vous demandera de confirmer les modifications sélectionnées et l’accès aux appareils à proximité nécessaire à la configuration.</string>
     <string name="s_guide_audio_test_intro">Testez les deux modes audio avec un troisième téléphone. Les résultats guideront le choix du mode audio des appels.</string>

@@ -14,7 +14,7 @@ import kotlin.math.sin
 // Loopback protocol between the relay and the call audio component that runs as the shell user.
 // Both sides prove the shared token before any audio flows. Messages are type, 16-bit length, payload.
 internal object AudioBridge {
-    const val VERSION = 48
+    const val VERSION = 49
     const val HANDSET_ISOLATION_FAILED = "Android couldn't keep audio off the sending phone."
     const val TELEPHONY_AUDIO_UNAVAILABLE = "Android doesn't expose the call audio route on this phone."
     const val SAMPLE_RATE = Opus.SAMPLE_RATE
@@ -98,8 +98,8 @@ internal object AudioBridge {
         return id to ByteArray(buffer.remaining()).also { buffer.get(it) }
     }
 
-    internal fun telephonyAudioUnavailable(interceptable: Boolean, mode: Int?, hasOutput: Boolean?) =
-        !interceptable && mode == MODE_IN_CALL && hasOutput == false
+    internal fun telephonyAudioUnavailable(interceptable: Boolean?, mode: Int?, hasOutput: Boolean?) =
+        interceptable == false && mode == MODE_IN_CALL && hasOutput == false
 
     internal data class CallStart(val mode: Int, val fastCapture: Boolean, val isolateHandset: Boolean) {
         fun encode(): ByteArray {

@@ -1,4 +1,8 @@
 <resources>
+    <string name="s_calibration_choose_receiver">Choose the receiving phone to test</string>
+    <string name="s_calibration_make_call">Make a test call</string>
+    <string name="s_calibration_waiting_call">Waiting for your call</string>
+    <string name="s_calibration_call_steps">1. From a third phone, call this Android phone’s SIM number.\n\n2. Answer in ezcall on the receiving phone.\n\n3. Keep the call open and follow the listening and speaking prompts on the receiving phone.</string>
     <string name="s_calibration_intro">Set up both directions of call audio with one live call to a third phone.</string>
     <string name="s_calibration_start">Start automatic setup</string>
     <string name="s_calibration_help">%1$s\n\nKeep this Sender away from the conversation. Follow the listening and speaking prompts on the Receiver. Keep the call open while ezcall checks available paths.</string>
@@ -7,8 +11,7 @@
     <string name="s_calibration_speak">Speak into the Receiver now. Pause between sentences, then ask the other person to reply.</string>
     <string name="s_calibration_passed">Both directions passed. This audio path is saved for this phone pair. You can hang up.</string>
     <string name="s_calibration_failed">Automatic setup could not verify two-way audio on this phone. Send a diagnostic report or try again.</string>
-    <string name="s_calibration_saved">Saved call audio path</string>
-    <string name="s_calibration_saved_detail">%1$s · %2$s. Tap to run setup again.</string>
+    <string name="s_calibration_saved">Preferred setting</string>
     <string name="s_calibration_gatt">Bluetooth GATT</string>
     <string name="s_calibration_update_receiver">Update the receiving phone’s ezcall app to use automatic setup. Regular calling is still available.</string>
     <string name="s_calibration_audio_unavailable">Android does not expose a call audio route on this phone. You can send a diagnostic report.</string>

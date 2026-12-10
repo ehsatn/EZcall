@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="s_sender_network_group">الشبكة</string>
+    <string name="s_sender_network_group">الهاتف والشبكة</string>
     <string name="s_sender_network_allow">الإنترنت</string>
     <string name="s_sender_network_help">يمكن للهاتف المقترن تبديل بيانات الهاتف ونقطة الاتصال وإيقاف Wi-Fi. امنح الوصول من إعداد أدوات التحكم في الشبكة.</string>
     <string name="s_tools_allow">أدوات الهاتف</string>

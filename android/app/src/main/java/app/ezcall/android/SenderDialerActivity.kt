@@ -16,24 +16,21 @@ import android.telecom.TelecomManager
 import android.text.InputType
 import android.text.Spanned
 import android.text.style.RelativeSizeSpan
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.widget.EditText
-import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.view.ContextThemeWrapper
 import androidx.appcompat.widget.AppCompatEditText
-import androidx.core.content.res.ResourcesCompat
 import androidx.core.os.BundleCompat
 import androidx.core.text.buildSpannedString
 import androidx.core.view.ViewCompat
 import androidx.core.widget.doAfterTextChanged
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
+import com.google.android.material.textview.MaterialTextView
 import com.google.android.material.R as MaterialR
 
 @SuppressLint("MissingPermission")
@@ -47,7 +44,7 @@ internal class SenderDialerActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         updateLockScreen(intent)
         number = savedInstanceState?.getString("number") ?: incomingNumber(intent)
-        val padding = (20 * resources.displayMetrics.density).toInt()
+        val padding = dp(16)
         screen = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPaddingRelative(padding, padding, padding, padding)
@@ -149,12 +146,10 @@ internal class SenderDialerActivity : AppCompatActivity() {
     }
 
     private fun dialer() {
-        val dialerFont = ResourcesCompat.getFont(this, R.font.vazirmatn)
-        screen.addView(TextView(this).apply {
+        screen.addView(MaterialTextView(this).apply {
             text = getString(R.string.s_native_calls)
             gravity = Gravity.CENTER
             setTextAppearance(R.style.TextAppearance_ezcall_HeadlineMedium)
-            typeface = dialerFont
             ViewCompat.setAccessibilityHeading(this, true)
         }, dialerRow(16))
         screen.addView(View(this), LinearLayout.LayoutParams(1, dp(12), 1f))
@@ -166,7 +161,6 @@ internal class SenderDialerActivity : AppCompatActivity() {
             textDirection = View.TEXT_DIRECTION_LTR
             gravity = Gravity.CENTER
             setTextAppearance(R.style.TextAppearance_ezcall_HeadlineMedium)
-            typeface = dialerFont
             setHintTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurfaceVariant))
             background = null
             minHeight = dp(64)
@@ -181,12 +175,8 @@ internal class SenderDialerActivity : AppCompatActivity() {
             val from = if (key.isEmpty() && start == end) (start - 1).coerceAtLeast(0) else start
             input.text?.replace(from, end, key)
         }
-        val erase = ImageButton(this).apply {
-            setImageResource(R.drawable.ic_sender_backspace)
-            imageTintList = ColorStateList.valueOf(MaterialColors.getColor(this, MaterialR.attr.colorOnSurfaceVariant))
-            val ripple = TypedValue()
-            theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, ripple, true)
-            setBackgroundResource(ripple.resourceId)
+        val erase = MaterialButton(this, null, MaterialR.attr.materialIconButtonStyle).apply {
+            setIconResource(R.drawable.ic_sender_backspace)
             contentDescription = getString(R.string.s_native_delete_digit)
             tooltipText = contentDescription
             setOnClickListener { edit("") }
@@ -215,7 +205,6 @@ internal class SenderDialerActivity : AppCompatActivity() {
                 val key = MaterialButton(this, null, MaterialR.attr.materialButtonTonalStyle).apply {
                     isAllCaps = false
                     setTextAppearance(R.style.TextAppearance_ezcall_HeadlineMedium)
-                    typeface = dialerFont
                     includeFontPadding = false
                     setPadding(dp(4), dp(8), dp(4), dp(8))
                     insetTop = 0
@@ -246,7 +235,6 @@ internal class SenderDialerActivity : AppCompatActivity() {
 
         val call = MaterialButton(this).apply {
             setText(R.string.s_native_place)
-            typeface = dialerFont
             setIconResource(R.drawable.ic_call)
             iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
             minimumHeight = dp(60)
@@ -257,7 +245,6 @@ internal class SenderDialerActivity : AppCompatActivity() {
             val hasNumber = !input.text.isNullOrBlank()
             call.isEnabled = hasNumber
             erase.isEnabled = input.length() > 0
-            erase.alpha = if (erase.isEnabled) 1f else .4f
         }
         input.doAfterTextChanged { updateButtons() }
         updateButtons()
@@ -265,7 +252,6 @@ internal class SenderDialerActivity : AppCompatActivity() {
             val context = ContextThemeWrapper(this, R.style.ThemeOverlay_ezcall_TextButton)
             screen.addView(MaterialButton(context).apply {
                 setText(R.string.s_native_recent)
-                typeface = dialerFont
                 minimumHeight = dp(48)
                 setOnClickListener { showRecentNumbers(input) }
             }, dialerRow())
@@ -375,26 +361,22 @@ internal class SenderDialerActivity : AppCompatActivity() {
     }
 
     private fun text(value: String, heading: Boolean = false) {
-        screen.addView(TextView(this).apply {
-            setTextAppearance(if (heading) R.style.TextAppearance_ezcall_TitleMedium else R.style.TextAppearance_ezcall_BodyMedium)
+        screen.addView(MaterialTextView(this).apply {
+            setTextAppearance(if (heading) R.style.TextAppearance_ezcall_HeadlineSmall else R.style.TextAppearance_ezcall_BodyMedium)
+            if (!heading) setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurfaceVariant))
             text = value
             ViewCompat.setAccessibilityHeading(this, heading)
         })
     }
 
     private fun handsetAudioButton(id: String) {
-        val size = (48 * resources.displayMetrics.density).toInt()
         val label = getString(R.string.s_use_handset_audio)
-        screen.addView(ImageButton(this).apply {
-            setImageResource(R.drawable.ic_headset)
-            imageTintList = ColorStateList.valueOf(MaterialColors.getColor(this, androidx.appcompat.R.attr.colorPrimary))
-            val backgroundAttribute = android.util.TypedValue()
-            theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, backgroundAttribute, true)
-            setBackgroundResource(backgroundAttribute.resourceId)
+        screen.addView(MaterialButton(this, null, MaterialR.attr.materialIconButtonFilledTonalStyle).apply {
+            setIconResource(R.drawable.ic_headset)
             contentDescription = label
             tooltipText = label
             setOnClickListener { RelayState.useHandsetAudio?.invoke(id) }
-        }, LinearLayout.LayoutParams(size, size).apply { gravity = Gravity.END })
+        }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { gravity = Gravity.END })
     }
 
     private fun button(label: Int, primary: Boolean = false, action: () -> Unit) {

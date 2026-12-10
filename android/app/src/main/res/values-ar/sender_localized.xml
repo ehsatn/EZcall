@@ -1,4 +1,5 @@
 <resources>
+    <string name="s_connection_report_sending">جارٍ إرسال تقرير الاتصال…</string>
     <string name="s_shared_report_notice">يرسل هذا التقرير نتائج الاختبار الفنية من الجهاز المرسل وأجهزة الاستقبال المتصلة إلى EZcall لتحسين التطبيق. لا يتضمن أرقام الهواتف أو جهات الاتصال أو الرسائل أو مفاتيح الاقتران أو تسجيلات المكالمات.</string>
     <string name="s_shared_report_hint">أبقِ جهاز الاستقبال متصلاً لتضمين نتائج الهاتفين في تقرير واحد.</string>
     <string name="s_shared_report_sent_sender_only">أُرسل تقرير الجهاز المرسل. صِل جهاز الاستقبال وأرسل التقرير مجدداً لتضمين نتائجه.</string>
@@ -142,6 +143,7 @@
     <string name="s_wireless_allow_notice">اسمح بالإشعارات لإدخال رمز الاقتران لتصحيح الأخطاء اللاسلكي.</string>
     <string name="s_permission_denied">لم يمنح أندرويد هذا الإذن.</string>
     <string name="s_connection">الاتصال</string>
+    <string name="s_connection_reconnecting">جارٍ إعادة الاتصال</string>
     <string name="s_call_alerts">تنبيهات المكالمات</string>
     <string name="s_caller_number">رقم المكالمة</string>
     <string name="s_call_control">التحكم في المكالمات</string>
@@ -243,4 +245,6 @@
     <string name="s_test_manual_playback">تم تأكيد التشغيل يدويًا</string>
     <string name="s_test_manual_result">تم تأكيد التشغيل والصدى يدويًا</string>
     <string name="s_test_confirm_echo">سمعت صوتي على جهاز الاستقبال</string>
+    <string name="s_receiver_rings_first">كتم رنين المرسل عندما يرن المستقبل</string>
+    <string name="s_receiver_rings_first_detail">يستمر الرنين هنا إلى أن يؤكد EZcall على الهاتف المستقبل المرتبط عرض تنبيه المكالمة الواردة.</string>
 </resources>

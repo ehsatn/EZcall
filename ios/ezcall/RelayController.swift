@@ -163,6 +163,13 @@ private final class RelayCoC: NSObject, @preconcurrency StreamDelegate {
         if bound && pending == nil { cancelDeadline() }
     }
 
+    func discardUnwrittenAudio() {
+        // A partially written frame must finish to preserve the framing of the byte stream.
+        guard bound, offset == 0 else { return }
+        pending = nil
+        stopWaitingForWritable()
+    }
+
     func send(_ packet: Data) -> Bool {
         guard writable, let frame = CoCAudioFrames.encode(packet) else { return false }
         pending = frame
@@ -375,6 +382,8 @@ final class RelayController: NSObject, ObservableObject {
         let sim_phone_accounts: Bool?
         let audio: String
         let resume_call: Bool?
+        let persistent_call: Bool?
+        let ring_presented: Bool?
         let call_controls: Bool?
         let audio_route: Bool?
         let audio_route_v2: Bool?
@@ -734,6 +743,33 @@ final class RelayController: NSObject, ObservableObject {
     private var pairingAccessoryID: UUID?
     private var rejectedAccessories = Set<UUID>()
     private var accessoryConnectDeadline: Timer?
+    enum AccessoryAccess: String {
+        case checking = "Checking…"
+        case authorized = "Allowed by iOS"
+        case legacy = "Not set up"
+        case needsRepair = "Access needs to be restored"
+        case unavailable = "Couldn’t check access"
+    }
+    enum AccessoryOperation {
+        case migrating, repairing, verifying, forgetting
+    }
+    @Published private(set) var accessoryAccess: AccessoryAccess = .checking
+    @Published private(set) var accessoryOperation: AccessoryOperation?
+    @Published private(set) var accessoryFeedback: String?
+    private var linkedAccessorySession: AnyObject?
+    private var linkedAccessorySessionID: UUID?
+    private var linkedAccessoryDeadline: Timer?
+    private var linkedAccessoryRequest: UUID?
+    private var repairAccessoryID: UUID?
+    private var offerAccessoryDiscovery = false
+    static var supportsAccessoryManagement: Bool {
+        #if targetEnvironment(simulator)
+        return false
+        #else
+        if #available(iOS 18, *) { return true }
+        return false
+        #endif
+    }
     private var namedContacts = [String: String]()
     private var manager: CBCentralManager?
     private var peripheral: CBPeripheral?
@@ -832,6 +868,8 @@ final class RelayController: NSObject, ObservableObject {
     private var pendingAudioWrites: [(packet: Data, readyAt: ContinuousClock.Instant, expires: ContinuousClock.Instant)] = []
     private var nextAudioWriteAt = ContinuousClock.now
     private var audioWriteTimer: Task<Void, Never>?
+    private var mutedCoCAudioTimer: Task<Void, Never>?
+    private var microphoneMuteChangedAt = ContinuousClock.now
     private var audioStreamID = UUID()
     private var audioActivation = UUID()
     private var microphoneReadiness = MicrophoneReadiness()
@@ -851,6 +889,10 @@ final class RelayController: NSObject, ObservableObject {
     private var downlinkPacketMs = 20
     @Published private(set) var muted = false
     private var canResumeCall = false
+    private var supportsPersistentCall = false
+    private var recoveringPersistentCall = false
+    private var recoveryCallID: UUID?
+    private var supportsRingPresentation = false
     private var supportsAudioRedirect = false
     private var supportsAudioRouteV2 = false
     private var queuedAnswer: UUID?
@@ -890,6 +932,11 @@ final class RelayController: NSObject, ObservableObject {
         guard !initialized else { return }
         initialized = true
         calls.relay = self
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("--ui-testing-seed-keep-data") {
+            seedRetainedHistoryForUITests()
+        }
+        #endif
         restoreVault()
         #if !DEBUG
         let registry = PKPushRegistry(queue: .main)
@@ -902,15 +949,39 @@ final class RelayController: NSObject, ObservableObject {
         refreshAlerts()
     }
 
+    #if DEBUG && targetEnvironment(simulator)
+    private func seedRetainedHistoryForUITests() {
+        let key = Data(repeating: 93, count: 32)
+        let record = PairingRecord(secret: key, next: nil, cacheKey: key, peripheralID: UUID(), accessoryRegistered: nil)
+        let date = Date.now.timeIntervalSince1970 * 1_000 - 3_000
+        let number = "+15550102030"
+        let contact = RelayContact(id: "fixture-contact", name: "Dana Example", numbers: [number])
+        let message = RelaySMS(id: "fixture-message", address: number, body: "A retained message", date: date,
+                               direction: "in", row: 1, read: false)
+        let call = RelayCall(id: "fixture-call", address: number, date: date, state: .ended, simulated: nil,
+                             test_audio_confirmation: nil, missed: true, direction: "in")
+        let fixture = RelayData(messages: [message], calls: [call], contacts: [contact], callsViewedAt: .now)
+        do {
+            try LocalVault.removeInboxKey()
+            try LocalVault.savePairing(record)
+            try LocalVault.saveData(fixture, using: key)
+            connectionPaused = true
+        } catch {
+            preconditionFailure("Could not seed the retained-history UI test: \(error)")
+        }
+    }
+    #endif
+
     func becameActive() {
         start()
         protectedDataBecameAvailable()
+        if #available(iOS 18, *) { checkLinkedAccessory() }
         Task { await removeExpiredSMSCodeNotifications() }
         refreshAlerts()
         refreshLiveStatus()
         refreshPasscodes()
         microphone = RelayMicrophonePermission.current
-        if let recoveryDeadline, ContinuousClock.now >= recoveryDeadline { expireCallRecovery() }
+        if let recoveryDeadline, ContinuousClock.now >= recoveryDeadline, !recoveringPersistentCall { expireCallRecovery() }
         if peripheral?.state == .disconnected {
             peripheral = nil
             clearSession()
@@ -1137,7 +1208,7 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     func setConnectionPaused(_ paused: Bool) {
-        guard isPaired, paused != connectionPaused else { return }
+        guard isPaired, accessoryOperation == nil, paused != connectionPaused else { return }
         connectionPaused = paused
         UserDefaults.standard.set(paused, forKey: "ezcall.connectionPaused")
         syncPushRoutes()
@@ -1152,7 +1223,7 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     func reconnectAndroid() {
-        guard isPaired, !connectionPaused, status.inProgress else { return }
+        guard isPaired, accessoryOperation == nil, !connectionPaused, status.inProgress else { return }
         feedback = nil
         stopBluetooth(allowCallRecovery: true)
         if manager?.state == .poweredOn {
@@ -1231,7 +1302,45 @@ final class RelayController: NSObject, ObservableObject {
         }
     }
 
-    func forgetPhone(keepingData: Bool = false, acknowledging id: String? = nil) {
+    func userForgetPhone(keepingData: Bool) {
+        guard accessoryOperation == nil, let id = pairing?.peripheralID else { return }
+        if #available(iOS 18, *), Self.supportsAccessoryManagement {
+            guard let session = linkedAccessorySession as? ASAccessorySession,
+                  accessoryAccess != .checking, accessoryAccess != .unavailable else {
+                accessoryFeedback = "Check accessory access before forgetting Android."
+                checkLinkedAccessory()
+                return
+            }
+            if let accessory = session.accessories.first(where: { $0.bluetoothIdentifier == id }) {
+                accessoryOperation = .forgetting
+                accessoryFeedback = nil
+                stopBluetooth()
+                status = connectionPaused ? .paused : .waiting
+                let request = linkedAccessorySessionID
+                Task { @MainActor in
+                    do {
+                        try await session.removeAccessory(accessory)
+                        guard linkedAccessorySessionID == request, pairing?.peripheralID == id else { return }
+                        accessoryOperation = nil
+                        forgetPhone(keepingData: keepingData)
+                    } catch {
+                        guard linkedAccessorySessionID == request, pairing?.peripheralID == id else { return }
+                        accessoryOperation = nil
+                        if !session.accessories.contains(where: { $0.bluetoothIdentifier == id }) {
+                            forgetPhone(keepingData: keepingData)
+                        } else {
+                            accessoryFeedback = "iOS couldn’t remove the accessory. Try Forget again."
+                            prepareBluetooth()
+                        }
+                    }
+                }
+                return
+            }
+        }
+        forgetPhone(keepingData: keepingData)
+    }
+
+    private func forgetPhone(keepingData: Bool = false, acknowledging id: String? = nil) {
         guard vaultRead else { return }
         if id == nil { stopBluetooth() }
         do {
@@ -1255,6 +1364,8 @@ final class RelayController: NSObject, ObservableObject {
             }
             try LocalVault.removePairing(keepingInbox: keepInbox)
             pairing = nil
+            resetLinkedAccessory()
+            accessoryFeedback = nil
             compactReadyPeer = nil
             syncPushRoutes()
             isPaired = false
@@ -1581,7 +1692,11 @@ final class RelayController: NSObject, ObservableObject {
         } catch { return false }
     }
 
-    private var callTrafficHasPriority: Bool { phoneCall != nil || audioCallID != nil || callReconnecting }
+    private var callTrafficHasPriority: Bool {
+        phoneCall != nil || audioCallID != nil || callReconnecting || !pushRings.isEmpty ||
+            (activeCall?.state == .ringing && activeCall?.call_control != false &&
+                (callControl || activeCall?.simulated == true))
+    }
 
     var canSync: Bool {
         vaultRead && status == .connected && receivedCapabilities && !callTrafficHasPriority && !syncing && smsReadRequest == nil
@@ -2163,13 +2278,13 @@ final class RelayController: NSObject, ObservableObject {
         guard id == smsRequest else { return }
         smsDeadline?.invalidate()
         smsDeadline = nil
-        LocalVault.clearPendingSMS()
         smsRequest = nil
         smsChecking = false
         let completion = smsCompletion
         smsCompletion = nil
         sendingSMS = false
         smsStatus = (id, sent, message)
+        var keepPendingReaction = false
         if sent {
             if let outgoing = outgoingSMS, outgoing.id == id,
                outgoing.canStoreInHistory || outgoing.reactionTargetID != nil, sharing?.texts != false {
@@ -2189,6 +2304,7 @@ final class RelayController: NSObject, ObservableObject {
                     }
                     next.reconcileSentSMS()
                     if saveLocalData(next) { outgoingSMS = nil }
+                    else { keepPendingReaction = outgoing.reactionTargetID != nil }
                 }
             }
             needsSync = true
@@ -2197,6 +2313,7 @@ final class RelayController: NSObject, ObservableObject {
             outgoingSMS = nil
             notice = ezText("Could not send this reaction. Check the connection and message length.")
         }
+        if !keepPendingReaction { LocalVault.clearPendingSMS() }
         completion?(sent, message)
     }
 
@@ -2289,6 +2406,10 @@ final class RelayController: NSObject, ObservableObject {
         guard let call = managedCalls[id] ?? activeCall, call.state == .ringing, call.call_control != false, UUID(uuidString: call.id) == id,
               call.managed == true || outgoingDial == nil,
               (handshake == .authenticated && (callControl || call.simulated == true)) || callReconnecting else { return false }
+        guard canAnswerWithAudio(call) else {
+            report("Allow the microphone for ezcall in iPhone Settings to talk on calls.")
+            return false
+        }
         callMuted(false)
         queuedAnswer = id
         if !callReconnecting { sendQueuedAnswer(id) }
@@ -2300,11 +2421,28 @@ final class RelayController: NSObject, ObservableObject {
 
     private func sendQueuedAnswer(_ id: UUID) {
         guard queuedAnswer == id, calls.isAnswering(id), handshake == .authenticated else { return }
+        if let call = managedCalls[id] ?? activeCall, !canAnswerWithAudio(call) {
+            queuedAnswer = nil
+            calls.ended(id, reason: .failed)
+            report("Allow the microphone for ezcall in iPhone Settings to talk on calls.")
+            return
+        }
         send(type: "call_answer", id: id.uuidString.lowercased())
         if handshake == .authenticated {
             queuedAnswer = nil
             logger.info("Sent answer request to Android")
         }
+    }
+
+    private func canAnswerWithAudio(_ call: RelayCall) -> Bool {
+        !supportsPersistentCall || call.simulated == true || audioMode != .twoWay || RelayMicrophonePermission.current == .granted
+    }
+
+    func ringPresented(_ id: UUID) {
+        guard handshake == .authenticated, supportsRingPresentation, callControl,
+              let call = managedCalls[id] ?? activeCall, call.id == id.uuidString.lowercased(),
+              call.state == .ringing, call.call_control != false, call.simulated != true, canAnswerWithAudio(call) else { return }
+        send(type: "ring_presented", id: call.id)
     }
 
     func canEndRelayCall(_ id: UUID) -> Bool {
@@ -2327,6 +2465,7 @@ final class RelayController: NSObject, ObservableObject {
             pendingPushDecline = (id, ContinuousClock.now.advanced(by: .seconds(15)), false)
             clearCallPresentation(id)
             tryConnect()
+            resumeSyncAfterCall()
             return
         }
         if takeoverID == id {
@@ -2346,9 +2485,10 @@ final class RelayController: NSObject, ObservableObject {
             }
         }
         if handshake != .authenticated, callReconnecting,
-           sentOutgoingCall?.id == id || activeCall.flatMap({ UUID(uuidString: $0.id) }) == id,
+           recoveryCallID == id || sentOutgoingCall?.id == id,
            let recoveryDeadline {
-            pendingHangUp = (id, recoveryDeadline, simulated)
+            let deadline = recoveringPersistentCall ? ContinuousClock.now.advanced(by: .seconds(18)) : recoveryDeadline
+            pendingHangUp = (id, deadline, simulated)
             logger.notice("Queued SIM hangup during Bluetooth recovery")
         }
         if !keepPresentation { clearCallPresentation(id) }
@@ -2402,9 +2542,9 @@ final class RelayController: NSObject, ObservableObject {
         guard sentOutgoingCall?.id != id else { return }
         if queuedAnswer == id { queuedAnswer = nil }
         dialDeadlines.removeValue(forKey: id)?.invalidate()
-        if callReconnecting, activeCall.flatMap({ UUID(uuidString: $0.id) }) == id {
+        if recoveryCallID == id {
             finishCallRecovery()
-            activeCall = nil
+            if activeCall?.id == id.uuidString.lowercased() { activeCall = nil }
         }
     }
 
@@ -2533,13 +2673,39 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     func callMuted(_ muted: Bool) {
+        guard self.muted != muted else { return }
+        microphoneMuteChangedAt = .now
         self.muted = muted
         callAudio?.muted = muted
+        audioReport?.finishDownlink()
         audioReport?.add(.microphoneMuted, details: ["muted": muted])
         if muted {
             pendingAudioWrites.removeAll(keepingCapacity: true)
-            coc?.stopWaitingForWritable()
+            coc?.discardUnwrittenAudio()
+            startMutedCoCAudio()
+        } else {
+            mutedCoCAudioTimer?.cancel()
+            mutedCoCAudioTimer = nil
         }
+    }
+
+    private func startMutedCoCAudio() {
+        guard muted, callMedia == .coc, callAudio?.uplink == true, callAudioEngineRunning,
+              mutedCoCAudioTimer == nil else { return }
+        // Keep the duplex link paced when microphone packets stop, even if the input tap stops too.
+        mutedCoCAudioTimer = Task { [weak self] in
+            while !Task.isCancelled, self != nil {
+                self?.sendMutedCoCAudio()
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+    }
+
+    private func sendMutedCoCAudio() {
+        guard muted, callAudioActive, !callReconnecting, handshake == .authenticated, let coc, coc.writable,
+              let packet = callAudio?.mutedCoCPacket() else { return }
+        _ = coc.send(packet)
+        coc.discardUnwrittenAudio()
     }
 
     func callAudioSession(_ active: Bool) {
@@ -2573,6 +2739,7 @@ final class RelayController: NSObject, ObservableObject {
             }
             callAudioEngineRunning = true
             callAudioActive = keepingConnection || audioSession == nil
+            startMutedCoCAudio()
             audioReport?.add(.engineStarted, details: ["uplink": callAudio.uplink])
             if callAudio.uplink {
                 awaitMicrophoneInput(activation)
@@ -2606,6 +2773,8 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private func pauseAudioEngine(keepingConnection: Bool = false) {
+        mutedCoCAudioTimer?.cancel()
+        mutedCoCAudioTimer = nil
         microphoneInputTimeout?.cancel()
         microphoneInputTimeout = nil
         microphoneReadiness.cancel(keepingDeadline: keepingConnection)
@@ -2770,6 +2939,7 @@ final class RelayController: NSObject, ObservableObject {
             if needsCallBaseline { data.callsViewedAt = .now }
             if endedCalls || needsCallBaseline || reconciledSMS { persist() }
             status = connectionPaused ? .paused : .waiting
+            if #available(iOS 18, *) { checkLinkedAccessory() }
             if !connectionPaused { prepareBluetooth() }
             if #available(iOS 16.2, *), Self.supportsLiveStatus,
                let activity = Activity<RelayActivityAttributes>.activities.first(where: {
@@ -2797,7 +2967,184 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private var shouldConnect: Bool {
-        (isPairing && !awaitingAccessorySetup) || (pairing != nil && !connectionPaused)
+        guard accessoryOperation != .migrating, accessoryOperation != .repairing, accessoryOperation != .forgetting else { return false }
+        return (isPairing && !awaitingAccessorySetup) || (pairing != nil && !connectionPaused)
+    }
+
+    var canSetUpLinkedAccessory: Bool {
+        accessoryOperation == nil && !connectionPaused && activeCall == nil && sentOutgoingCall == nil &&
+            audioCallID == nil && !callReconnecting
+    }
+
+    @available(iOS 18, *)
+    func checkLinkedAccessory() {
+        guard Self.supportsAccessoryManagement, pairing != nil else { return }
+        if let session = linkedAccessorySession as? ASAccessorySession {
+            if accessoryAccess != .checking { refreshLinkedAccessory(in: session) }
+            return
+        }
+        let session = ASAccessorySession()
+        let request = UUID()
+        linkedAccessorySession = session
+        linkedAccessorySessionID = request
+        accessoryAccess = .checking
+        linkedAccessoryDeadline = after(8) { relay in
+            relay.resetLinkedAccessory()
+            relay.accessoryAccess = .unavailable
+        }
+        session.activate(on: .main) { [weak self] event in
+            MainActor.assumeIsolated {
+                guard let self, self.linkedAccessorySessionID == request,
+                      let session = self.linkedAccessorySession as? ASAccessorySession else { return }
+                switch event.eventType {
+                case .activated:
+                    self.linkedAccessoryDeadline?.invalidate()
+                    self.linkedAccessoryDeadline = nil
+                    self.refreshLinkedAccessory(in: session)
+                case .accessoryAdded, .accessoryChanged, .accessoryRemoved, .migrationComplete:
+                    if self.accessoryOperation == .repairing, event.eventType == .accessoryAdded {
+                        self.repairAccessoryID = event.accessory?.bluetoothIdentifier
+                    }
+                    self.refreshLinkedAccessory(in: session)
+                    if event.eventType == .migrationComplete, self.accessoryOperation == .migrating,
+                       self.accessoryAccess == .authorized {
+                        self.finishLinkedAccessorySetup()
+                    }
+                case .pickerDidDismiss:
+                    self.linkedAccessoryPickerDismissed(in: session)
+                case .invalidated:
+                    if let operation = self.accessoryOperation {
+                        let message = operation == .forgetting ? "iOS couldn’t remove the accessory. Try Forget again." :
+                            "Couldn’t set up accessory access. Try again."
+                        self.finishLinkedAccessorySetup(error: message)
+                    }
+                    self.resetLinkedAccessory()
+                    self.accessoryAccess = .unavailable
+                default:
+                    break
+                }
+            }
+        }
+    }
+
+    @available(iOS 18, *)
+    private func refreshLinkedAccessory(in session: ASAccessorySession) {
+        guard let record = pairing else { return }
+        let accessory = session.accessories.first { $0.bluetoothIdentifier == record.peripheralID }
+        if accessory?.state == .authorized {
+            accessoryAccess = .authorized
+            offerAccessoryDiscovery = false
+            if record.accessoryRegistered != true {
+                let updated = PairingRecord(secret: record.secret, next: record.next, cacheKey: record.cacheKey,
+                                            peripheralID: record.peripheralID, accessoryRegistered: true)
+                do {
+                    try LocalVault.savePairing(updated)
+                    pairing = updated
+                } catch {
+                    logger.warning("Could not save the iOS accessory registration flag")
+                }
+            }
+        } else {
+            accessoryAccess = accessory != nil || record.accessoryRegistered == true ? .needsRepair : .legacy
+        }
+    }
+
+    @available(iOS 18, *)
+    func setUpLinkedAccessory() {
+        guard canSetUpLinkedAccessory, let id = pairing?.peripheralID,
+              let session = linkedAccessorySession as? ASAccessorySession,
+              let image = UIImage(named: "CallProviderIcon"),
+              accessoryAccess == .legacy || accessoryAccess == .needsRepair else { return }
+        let migration = accessoryAccess == .legacy && !offerAccessoryDiscovery
+        let request = UUID()
+        linkedAccessoryRequest = request
+        accessoryOperation = migration ? .migrating : .repairing
+        accessoryFeedback = nil
+        // AccessorySetupKit requires migration to run before Core Bluetooth starts.
+        releaseBluetoothManager()
+        status = .waiting
+        let item: ASPickerDisplayItem
+        if migration {
+            let existing = ASMigrationDisplayItem(name: ezText("Android"), productImage: image, descriptor: accessoryDescriptor())
+            existing.peripheralIdentifier = id
+            item = existing
+        } else {
+            item = ASPickerDisplayItem(name: ezText("Android"), productImage: image, descriptor: accessoryDescriptor())
+        }
+        session.showPicker(for: [item]) { [weak self] error in
+            guard let error else { return }
+            let cancelled = (error as? ASError)?.code == .userCancelled
+            Task { @MainActor in
+                guard let self, self.linkedAccessoryRequest == request,
+                      self.accessoryOperation != .verifying else { return }
+                if migration, !cancelled { self.offerAccessoryDiscovery = true }
+                self.finishLinkedAccessorySetup(error: cancelled ? nil : self.accessorySetupRetryMessage)
+            }
+        }
+    }
+
+    @available(iOS 18, *)
+    private func linkedAccessoryPickerDismissed(in session: ASAccessorySession) {
+        guard pairing != nil, accessoryOperation == .migrating || accessoryOperation == .repairing else { return }
+        refreshLinkedAccessory(in: session)
+        if accessoryAccess == .authorized {
+            finishLinkedAccessorySetup()
+        } else if accessoryOperation == .repairing, let id = repairAccessoryID,
+                  session.accessories.contains(where: { $0.bluetoothIdentifier == id && $0.state == .authorized }) {
+            // iOS can issue a new identifier after reauthorization. Verify it with the saved pairing keys.
+            pairingAccessoryID = id
+            rejected.removeValue(forKey: id)
+            accessoryOperation = .verifying
+            linkedAccessoryDeadline = after(20) {
+                $0.finishLinkedAccessorySetup(error: "Couldn’t verify this Android. Try again with the linked phone nearby.")
+            }
+            prepareBluetooth()
+        } else if accessoryOperation == .migrating {
+            linkedAccessoryDeadline = after(1) { relay in
+                relay.refreshLinkedAccessory(in: session)
+                let needsDiscovery = relay.accessoryAccess != .authorized
+                if needsDiscovery { relay.offerAccessoryDiscovery = true }
+                relay.finishLinkedAccessorySetup(error: needsDiscovery ? relay.accessorySetupRetryMessage : nil)
+            }
+        } else {
+            finishLinkedAccessorySetup(error: repairAccessoryID == nil ? nil : "Couldn’t set up accessory access. Try again.")
+        }
+    }
+
+    private var accessorySetupRetryMessage: String {
+        offerAccessoryDiscovery ? "Try again and select your linked Android in the iOS picker." :
+            "Couldn’t set up accessory access. Try again."
+    }
+
+    private func finishLinkedAccessorySetup(error: String? = nil) {
+        let operation = accessoryOperation
+        linkedAccessoryDeadline?.invalidate()
+        linkedAccessoryDeadline = nil
+        linkedAccessoryRequest = nil
+        repairAccessoryID = nil
+        accessoryOperation = nil
+        accessoryFeedback = error
+        if operation == .verifying { pairingAccessoryID = nil }
+        if operation == .verifying, error != nil { stopBluetooth() }
+        if operation == .migrating || operation == .repairing || (operation != nil && error != nil) {
+            prepareBluetooth()
+        }
+    }
+
+    private func resetLinkedAccessory() {
+        linkedAccessoryDeadline?.invalidate()
+        linkedAccessoryDeadline = nil
+        linkedAccessorySessionID = nil
+        linkedAccessoryRequest = nil
+        repairAccessoryID = nil
+        if accessoryOperation == .verifying { pairingAccessoryID = nil }
+        accessoryOperation = nil
+        accessoryAccess = .checking
+        offerAccessoryDiscovery = false
+        if #available(iOS 18, *), let session = linkedAccessorySession as? ASAccessorySession {
+            linkedAccessorySession = nil
+            session.invalidate()
+        }
     }
 
     func continueWithoutAccessorySetup() {
@@ -2810,10 +3157,7 @@ final class RelayController: NSObject, ObservableObject {
 
     @available(iOS 18, *)
     private func activateAccessorySession() {
-        stopBluetooth()
-        manager?.delegate = nil
-        manager = nil
-        restoredPeripheral = nil
+        releaseBluetoothManager()
         let session = ASAccessorySession()
         let request = UUID()
         accessorySession = session
@@ -2852,6 +3196,22 @@ final class RelayController: NSObject, ObservableObject {
         }
     }
 
+    private func releaseBluetoothManager() {
+        stopBluetooth()
+        manager?.delegate = nil
+        manager = nil
+        restoredPeripheral = nil
+    }
+
+    @available(iOS 18, *)
+    private func accessoryDescriptor() -> ASDiscoveryDescriptor {
+        let descriptor = ASDiscoveryDescriptor()
+        descriptor.bluetoothServiceUUID = service
+        descriptor.bluetoothServiceDataBlob = Data("EZ".utf8)
+        descriptor.bluetoothServiceDataMask = Data([0xff, 0xff])
+        return descriptor
+    }
+
     @available(iOS 18, *)
     func chooseBluetoothAccessory() {
         guard isPairing, awaitingAccessorySetup, accessorySessionReady, !choosingBluetoothAccessory,
@@ -2879,11 +3239,7 @@ final class RelayController: NSObject, ObservableObject {
         accessoryPickerRequest = request
         choosingBluetoothAccessory = true
         feedback = nil
-        let descriptor = ASDiscoveryDescriptor()
-        descriptor.bluetoothServiceUUID = service
-        descriptor.bluetoothServiceDataBlob = Data("EZ".utf8)
-        descriptor.bluetoothServiceDataMask = Data([0xff, 0xff])
-        let item = ASPickerDisplayItem(name: ezText("Android"), productImage: image, descriptor: descriptor)
+        let item = ASPickerDisplayItem(name: ezText("Android"), productImage: image, descriptor: accessoryDescriptor())
         session.showPicker(for: [item]) { [weak self] error in
             guard let error else { return }
             let cancelled = (error as? ASError)?.code == .userCancelled
@@ -3144,18 +3500,23 @@ final class RelayController: NSObject, ObservableObject {
 
     private func beginCallRecovery() -> Bool {
         guard canResumeCall || callReconnecting else { return false }
+        if let recoveryDeadline { return recoveringPersistentCall || ContinuousClock.now < recoveryDeadline }
         let id: UUID
         let address: String
+        let candidate = audioCallID.flatMap { managedCalls[$0] } ?? activeCall
         if let outgoing = sentOutgoingCall {
             (id, address) = (outgoing.id, outgoing.address)
-        } else if let call = activeCall, let callID = UUID(uuidString: call.id), calls.has(callID),
+        } else if let call = candidate, let callID = UUID(uuidString: call.id), calls.has(callID),
                   call.state == .active || call.state == .dialing ||
+                    (call.state == .held && supportsPersistentCall && call.owned) ||
                     (call.state == .ringing && call.simulated != true && (callControl || callReconnecting)) {
             (id, address) = (callID, call.address)
         } else {
             return false
         }
-        if let recoveryDeadline { return ContinuousClock.now < recoveryDeadline }
+        recoveryCallID = id
+        recoveringPersistentCall = supportsPersistentCall && candidate?.simulated != true &&
+            (sentOutgoingCall != nil || candidate?.state != .ringing)
         recoveryDeadline = ContinuousClock.now.advanced(by: .seconds(18))
         callReconnecting = true
         if audioCallID == id {
@@ -3167,16 +3528,31 @@ final class RelayController: NSObject, ObservableObject {
         calls.setReconnecting(id, name: name(for: address), reconnecting: true)
         logger.info("Call waiting for Bluetooth recovery")
         recoveryTask = UIApplication.shared.beginBackgroundTask(withName: "Bluetooth call recovery") { [weak self] in
-            Task { @MainActor in self?.expireCallRecovery() }
+            Task { @MainActor in self?.callRecoveryWindowElapsed() }
         }
-        recoveryTimer = after(18) { $0.expireCallRecovery() }
+        recoveryTimer = after(18) { $0.callRecoveryWindowElapsed() }
         return true
+    }
+
+    private func callRecoveryWindowElapsed() {
+        guard recoveringPersistentCall else {
+            expireCallRecovery()
+            return
+        }
+        recoveryTimer?.invalidate()
+        recoveryTimer = nil
+        if recoveryTask != .invalid {
+            UIApplication.shared.endBackgroundTask(recoveryTask)
+            recoveryTask = .invalid
+        }
     }
 
     private func finishCallRecovery() {
         recoveryTimer?.invalidate()
         recoveryTimer = nil
         recoveryDeadline = nil
+        recoveringPersistentCall = false
+        recoveryCallID = nil
         callReconnecting = false
         if recoveryTask != .invalid {
             UIApplication.shared.endBackgroundTask(recoveryTask)
@@ -3187,9 +3563,10 @@ final class RelayController: NSObject, ObservableObject {
     private func expireCallRecovery() {
         guard callReconnecting else { return }
         queuedAnswer = nil
+        let id = recoveryCallID
         finishCallRecovery()
         stopAudio()
-        if let id = sentOutgoingCall?.id ?? activeCall.flatMap({ UUID(uuidString: $0.id) }) {
+        if let id {
             closeOutgoingDial(id)
             calls.ended(id, reason: .failed)
             if data.endCalls(matching: id.uuidString.lowercased()) { persistLiveCalls() }
@@ -3198,15 +3575,16 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private func requestCallRecovery() {
-        guard !resumeRequested, let recoveryDeadline, let call = activeCall,
-              call.state == .active || call.state == .dialing,
-              let id = UUID(uuidString: call.id), sentOutgoingCall.map({ $0.id == id }) ?? true else { return }
+        guard !resumeRequested, let recoveryDeadline, let id = recoveryCallID,
+              let call = managedCalls[id] ?? activeCall, UUID(uuidString: call.id) == id,
+              call.state == .active || call.state == .dialing || (recoveringPersistentCall && call.state == .held && call.owned),
+              sentOutgoingCall.map({ $0.id == id }) ?? true else { return }
         if sentOutgoingCall?.id == id, !calls.has(id) {
             finishCallRecovery()
             if needsSync { checkForUpdates() }
             return
         }
-        guard canResumeCall, ContinuousClock.now < recoveryDeadline else {
+        guard canResumeCall, (recoveringPersistentCall && supportsPersistentCall) || ContinuousClock.now < recoveryDeadline else {
             expireCallRecovery()
             return
         }
@@ -3215,9 +3593,9 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private func resumeCall(_ result: CallResumed) {
-        guard resumeRequested, let recoveryDeadline, let call = activeCall,
-              UUID(uuidString: call.id) == result.id else { return }
-        guard ContinuousClock.now < recoveryDeadline else {
+        guard resumeRequested, let recoveryDeadline, recoveryCallID == result.id,
+              let call = managedCalls[result.id] ?? activeCall, UUID(uuidString: call.id) == result.id else { return }
+        guard (recoveringPersistentCall && supportsPersistentCall) || ContinuousClock.now < recoveryDeadline else {
             expireCallRecovery()
             return
         }
@@ -3564,16 +3942,26 @@ final class RelayController: NSObject, ObservableObject {
             return
         }
         let cacheKey = pairing?.cacheKey ?? SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
-        let isAccessory = pairingAccessoryID == peripheral.identifier ||
-            (pairing?.peripheralID == peripheral.identifier && pairing?.accessoryRegistered == true)
+        let wasRegistered = pairing?.accessoryRegistered == true
+        var isAccessory = pairingAccessoryID == peripheral.identifier || (wasRegistered && pairing?.peripheralID == peripheral.identifier)
+        if #available(iOS 18, *), let session = linkedAccessorySession as? ASAccessorySession,
+           accessoryAccess != .checking {
+            isAccessory = session.accessories.contains { $0.bluetoothIdentifier == peripheral.identifier && $0.state == .authorized }
+        }
+        if accessoryOperation == .verifying, !isAccessory {
+            finishLinkedAccessorySetup(error: "Couldn’t set up accessory access. Try again.")
+            return
+        }
         let record = PairingRecord(secret: used, next: next, cacheKey: cacheKey, peripheralID: peripheral.identifier,
-                                   accessoryRegistered: isAccessory ? true : nil)
+                                   accessoryRegistered: isAccessory || wasRegistered ? true : nil)
         do {
             try LocalVault.savePairing(record)
         } catch {
             if isPairing {
                 cancelPairing()
                 feedback = "Couldn’t save the link securely. Unlock this iPhone and try again."
+            } else if accessoryOperation == .verifying {
+                finishLinkedAccessorySetup(error: "Couldn’t save the link securely. Unlock this iPhone and try again.")
             } else {
                 send(RelayWire.readyCapabilities)
             }
@@ -3597,6 +3985,8 @@ final class RelayController: NSObject, ObservableObject {
             indexContacts()
             outgoingSMS = nil
         }
+        if accessoryOperation == .verifying { finishLinkedAccessorySetup() }
+        if #available(iOS 18, *) { checkLinkedAccessory() }
         var ready = RelayWire.readyCapabilities
         ready["rekey"] = "1"
         ready["device_name"] = UIDevice.current.model
@@ -3712,6 +4102,7 @@ final class RelayController: NSObject, ObservableObject {
                     phoneCall = PhoneCall(id: pushedID, address: call.address)
                     sendQueuedAnswer(pushedID)
                 }
+                if call.state == .ended || call.call_control == false { resumeSyncAfterCall() }
             }
             if call.state != .ringing && callReplyNotifications.remove(call.id) != nil {
                 let center = UNUserNotificationCenter.current()
@@ -3795,11 +4186,10 @@ final class RelayController: NSObject, ObservableObject {
             enhancedCalls = capabilities.call_controls == true
             canDial = capabilities.dial
             canResumeCall = capabilities.resume_call == true
+            supportsPersistentCall = capabilities.persistent_call == true
+            supportsRingPresentation = capabilities.ring_presented == true
             supportsAudioRedirect = capabilities.audio_route == true
             supportsAudioRouteV2 = capabilities.audio_route_v2 == true
-            if !receivedCapabilities, capabilities.audio_retry == true {
-                send(type: "audio_retry_support", id: UUID().uuidString.lowercased())
-            }
             if !enhancedCalls, managedCalls.isEmpty, let currentID = capabilities.active_call_id {
                 if let outgoing = sentOutgoingCall {
                     if callReconnecting, outgoing.connectedAt != nil, UUID(uuidString: currentID) != outgoing.id {
@@ -3818,6 +4208,9 @@ final class RelayController: NSObject, ObservableObject {
                 if data.endCalls(except: currentID) { persistLiveCalls() }
             }
             if callReconnecting { requestCallRecovery() }
+            if firstCapabilities, capabilities.audio_retry == true {
+                send(type: "audio_retry_support", id: UUID().uuidString.lowercased())
+            }
             audioMode = AudioMode(rawValue: capabilities.audio) ?? .off
             canSendSMS = capabilities.send_sms ?? false
             canDeleteSMS = capabilities.texts == true && capabilities.sms_delete == true
@@ -4070,7 +4463,7 @@ final class RelayController: NSObject, ObservableObject {
             managedCalls.removeValue(forKey: id)
             managedConnectedAt.removeValue(forKey: id)
             if takeoverID == id { takeoverID = nil }
-            if callReconnecting, activeCall?.id == call.id { finishCallRecovery() }
+            if recoveryCallID == id { finishCallRecovery() }
             route(call, isNew: isNew)
         } else {
             managedCalls[id] = call
@@ -4096,6 +4489,7 @@ final class RelayController: NSObject, ObservableObject {
             } else if previous?.owned == true || previous?.state == .ringing {
                 if audioCallID == id { stopAudio() }
                 if takeoverID == id { takeoverID = nil }
+                if recoveryCallID == id { finishCallRecovery() }
                 calls.ended(id, reason: previous?.state == .ringing ? .answeredElsewhere : .remoteEnded)
             }
         }
@@ -4127,6 +4521,7 @@ final class RelayController: NSObject, ObservableObject {
         case .ringing:
             if let id, sentOutgoingCall?.id == id { return }
             if isNew { logger.info("Authenticated ringing event received") }
+            if callTrafficHasPriority { armSyncDeadline() }
             if isNew && (call.simulated == true || (callControl && audioMode == .twoWay)) {
                 requestMicrophone()
             }
@@ -4270,7 +4665,8 @@ final class RelayController: NSObject, ObservableObject {
                 let deadline = capturedAt.advanced(by: CallAudio.microphoneBudget)
                 DispatchQueue.main.async {
                     guard let self, self.audioStreamID == streamID, self.audioActivation == activation,
-                          self.callAudio?.uplink == true, self.callAudioActive, !self.muted else { return }
+                          self.callAudio?.uplink == true, self.callAudioActive, !self.muted,
+                          capturedAt >= self.microphoneMuteChangedAt else { return }
                     self.audioReport?.encoded += 1
                     guard ContinuousClock.now < deadline else {
                         self.audioReport?.expired += 1
@@ -5069,10 +5465,13 @@ extension RelayController: @preconcurrency PKPushRegistryDelegate {
                 guard let self, self.pushRings.remove(id) != nil else { return }
                 if self.queuedAnswer == id { self.queuedAnswer = nil }
                 self.calls.ended(id, reason: .failed)
+                self.resumeSyncAfterCall()
             }
         }
         logger.notice("Authenticated PushKit call wake-up received")
-        tryConnect()
+        armSyncDeadline()
+        if manager == nil { prepareBluetooth() }
+        else { tryConnect() }
     }
 }
 

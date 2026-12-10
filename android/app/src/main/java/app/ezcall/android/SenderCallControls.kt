@@ -114,6 +114,11 @@ internal class SenderCallControls(private val context: Context) {
         return runCatching { native.answerAudio() }.isSuccess.also { if (!it) release(id, receiver) }
     }
 
+    fun answerOnHandset(id: String): Boolean {
+        val native = ringingDestination(id)?.native ?: return false
+        return runCatching { native.answerAudio() }.isSuccess.also { if (it) ownership.end(id) }
+    }
+
     data class RingingDestination(val number: String, val subscription: Int?, val native: Call)
 
     fun ringingDestination(id: String): RingingDestination? =

@@ -1,5 +1,6 @@
 import AVFoundation
 import SwiftUI
+import UIKit
 
 @MainActor
 struct InCallView: View {
@@ -141,6 +142,7 @@ struct InCallView: View {
                                         keypad = false
                                         return
                                     }
+                                    UISelectionFeedbackGenerator().selectionChanged()
                                 } label: {
                                     Text(String(digit)).font(.title)
                                         .frame(width: 62, height: 48)
@@ -161,7 +163,10 @@ struct InCallView: View {
 
     private func control(_ title: LocalizedStringKey, _ icon: String, _ size: CGFloat, selected: Bool = false,
                          enabled: Bool = true, tint: Color? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            action()
+        } label: {
             VStack(spacing: 7) {
                 let symbol = Image(systemName: icon)
                     .font(.system(size: size * 0.36, weight: .semibold))

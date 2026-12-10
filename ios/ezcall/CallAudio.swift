@@ -68,6 +68,8 @@ final class CallAudio: @unchecked Sendable {
     static let sampleRate = 48_000.0
     static let frameLength = 960
     static let microphoneBudget: Duration = .milliseconds(160)
+    // libopus encoding of 20 ms of zero PCM at 48 kHz mono.
+    private static let opusSilence = Data([0xf8, 0xff, 0xfe])
     private static let logger = Logger(subsystem: "app.xcall.relay", category: "CallAudio")
 
     let uplink: Bool
@@ -95,7 +97,7 @@ final class CallAudio: @unchecked Sendable {
     private let microphoneEvent: (@Sendable (Int?, ContinuousClock.Instant) -> Void)?
     private let send: @Sendable (Data, UUID, ContinuousClock.Instant) -> Void
     private var receiver: AudioSeal
-    // Used only on the microphone tap thread.
+    // Accessed under captureActivation by the microphone tap and muted CoC writes.
     private var sender: AudioSeal
     private var resampler: AVAudioConverter?
     private var lastMicrophoneTap: ContinuousClock.Instant?
@@ -108,7 +110,17 @@ final class CallAudio: @unchecked Sendable {
         get { mute.withLockUnchecked { $0 } }
         set {
             mute.withLockUnchecked { $0 = newValue }
-            if newValue { tones.withLockUnchecked { $0 = [] } }
+            if newValue {
+                captureActivation.withLockUnchecked { _ in pending.removeAll(keepingCapacity: true) }
+                tones.withLockUnchecked { $0 = [] }
+            }
+        }
+    }
+
+    func mutedCoCPacket() -> Data? {
+        captureActivation.withLockUnchecked { activation in
+            guard activation != nil, muted else { return nil }
+            return try? sender.seal(Self.opusSilence)
         }
     }
 

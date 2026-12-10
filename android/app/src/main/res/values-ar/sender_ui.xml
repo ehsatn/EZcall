@@ -11,7 +11,7 @@
     <string name="s_ui_new_qr">عرض رمز QR جديد</string>
     <string name="s_ui_bluetooth_off">فعّل البلوتوث للمتابعة.</string>
     <string name="s_ui_test_connect">صِل هاتفًا مستلِمًا لإجراء اختبار الصوت.</string>
-    <string name="s_ui_start_test">بدء الاختبار</string>
+    <string name="s_ui_automatic_setup">الإعداد التلقائي</string>
     <string name="s_ui_no_test">لم يُجرَ أي اختبار بعد</string>
     <string name="s_ui_back_to_audio">العودة إلى الصوت</string>
     <string name="s_ui_audio_setup_choices">Shizuku أو تصحيح الأخطاء لاسلكيًا أو عبر USB</string>
@@ -42,7 +42,6 @@
     <string name="s_audio_two_way_required">تتطلب المكالمات صوتًا ثنائي الاتجاه.</string>
     <string name="s_audio_restart">إعادة تشغيل الصوت</string>
     <string name="s_audio_handset_only">الصوت على هذا الهاتف فقط</string>
-    <string name="s_sharing_advanced">خيارات متقدمة</string>
     <string name="s_permission_needed_short">الإذن مطلوب</string>
     <string name="s_phone_app_optional">تعليق المكالمة وانتظارها وتحويلها</string>
     <string name="s_call_alerts_required">تنبيهات المكالمات مطلوبة</string>

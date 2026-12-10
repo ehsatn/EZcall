@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="s_setup_device_permissions">أذونات الجهاز</string>
-    <string name="s_sharing_permissions">تطبيق الأذونات</string>
+    <string name="s_sharing_permissions">تطبيق كل الأذونات</string>
     <string name="s_sharing_permissions_continue">السماح بالأذونات والمتابعة</string>
     <string name="s_sharing_permissions_detail">سيطلب أندرويد تأكيد التغييرات المحددة وأي إذن للأجهزة القريبة يلزم للإعداد.</string>
     <string name="s_guide_audio_test_intro">اختبر وضعي الصوت باستخدام هاتف ثالث. تساعد نتائجك في اختيار وضع صوت المكالمات.</string>

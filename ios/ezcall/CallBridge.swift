@@ -11,6 +11,7 @@ final class CallBridge: NSObject {
         let outgoing: Bool
         var answered = false
         var connected = false
+        var incomingPresented = false
         var appEndAction: UUID?
     }
 
@@ -71,16 +72,22 @@ final class CallBridge: NSObject {
                         fallback: @escaping @MainActor () -> Void) {
         let details = update(address: address, name: name, hold: hold, dtmf: !simulated && relay?.enhancedCalls == true)
         if simulated { details.remoteHandle = CXHandle(type: .generic, value: name) }
-        if entries[id] != nil {
+        if let entry = entries[id] {
             provider.reportCall(with: id, updated: details)
+            if entry.incomingPresented { relay?.ringPresented(id) }
             return
         }
         entries[id] = Entry(outgoing: false)
         provider.reportNewIncomingCall(with: id, update: details) { [weak self] error in
-            guard error != nil else { return }
             Task { @MainActor in
-                self?.entries[id] = nil
-                fallback()
+                guard let self, self.entries[id] != nil else { return }
+                if error == nil {
+                    self.entries[id]?.incomingPresented = true
+                    self.relay?.ringPresented(id)
+                } else {
+                    self.entries[id] = nil
+                    fallback()
+                }
             }
         }
     }
@@ -95,7 +102,12 @@ final class CallBridge: NSObject {
         provider.reportNewIncomingCall(with: id, update: details) { [weak self] error in
             Task { @MainActor in
                 if !valid, error == nil { self?.provider.reportCall(with: id, endedAt: nil, reason: .failed) }
-                if valid, !wasReported, error != nil { self?.entries[id] = nil }
+                if valid, !wasReported {
+                    if error == nil {
+                        self?.entries[id]?.incomingPresented = true
+                        self?.relay?.ringPresented(id)
+                    } else { self?.entries[id] = nil }
+                }
                 completion()
             }
         }
@@ -227,6 +239,7 @@ final class CallBridge: NSObject {
         }
         try? session.setPreferredSampleRate(CallAudio.sampleRate)
         try? session.setPreferredIOBufferDuration(0.01)
+        try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
     }
 }
 

@@ -37,6 +37,7 @@
         57D000000000000000000028 /* sms-digital-pulse.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D000000000000000000029 /* sms-digital-pulse.wav */; };
         AA00000000000000000000E7 /* DialLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000E8 /* DialLink.swift */; };
         AA0000000000000000000008 /* CallBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000019 /* CallBridge.swift */; };
+        CA2A00000000000000000001 /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA2A00000000000000000002 /* CarPlaySceneDelegate.swift */; };
         AA0000000000000000000009 /* CallAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001A /* CallAudio.swift */; };
         C71000000000000000000001 /* LanAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71000000000000000000002 /* LanAudio.swift */; };
         C71000000000000000000003 /* LanSmsSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71000000000000000000004 /* LanSmsSync.swift */; };
@@ -47,6 +48,7 @@
         AA000000000000000000000D /* EzcallLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001E /* EzcallLanguage.swift */; };
         AA000000000000000000000E /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001F /* Localizable.xcstrings */; };
         57D00000000000000000002A /* NotificationSettings.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 57D00000000000000000002B /* NotificationSettings.xcstrings */; };
+        57D00000000000000000002C /* AccessorySettings.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 57D00000000000000000002D /* AccessorySettings.xcstrings */; };
         AA000000000000000000000F /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000023 /* InfoPlist.xcstrings */; };
         AA0000000000000000000090 /* SiriShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000091 /* SiriShortcuts.swift */; };
         AA0000000000000000000092 /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000093 /* AppShortcuts.strings */; };
@@ -130,6 +132,7 @@
         AA0000000000000000000018 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
         AA00000000000000000000E8 /* DialLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DialLink.swift; sourceTree = "<group>"; };
         AA0000000000000000000019 /* CallBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallBridge.swift; sourceTree = "<group>"; };
+        CA2A00000000000000000002 /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
         AA000000000000000000001A /* CallAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallAudio.swift; sourceTree = "<group>"; };
         C71000000000000000000002 /* LanAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanAudio.swift; sourceTree = "<group>"; };
         C71000000000000000000004 /* LanSmsSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanSmsSync.swift; sourceTree = "<group>"; };
@@ -140,6 +143,7 @@
         AA000000000000000000001E /* EzcallLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EzcallLanguage.swift; sourceTree = "<group>"; };
         AA000000000000000000001F /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
         57D00000000000000000002B /* NotificationSettings.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = NotificationSettings.xcstrings; sourceTree = "<group>"; };
+        57D00000000000000000002D /* AccessorySettings.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = AccessorySettings.xcstrings; sourceTree = "<group>"; };
         57D000000000000000000003 /* sms-soft-chime.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-soft-chime.wav"; sourceTree = "<group>"; };
         57D000000000000000000004 /* sms-double-chime.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-double-chime.wav"; sourceTree = "<group>"; };
         57D000000000000000000011 /* sms-bright-ping.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-bright-ping.wav"; sourceTree = "<group>"; };
@@ -222,6 +226,7 @@
                 AA0000000000000000000014 /* LocalData.swift */,
                 AA0000000000000000000015 /* ScannerSheet.swift */,
                 AA0000000000000000000019 /* CallBridge.swift */,
+                CA2A00000000000000000002 /* CarPlaySceneDelegate.swift */,
                 AA00000000000000000000E8 /* DialLink.swift */,
                 AA000000000000000000001A /* CallAudio.swift */,
                 C71000000000000000000002 /* LanAudio.swift */,
@@ -235,6 +240,7 @@
                 AA0000000000000000000095 /* IOSUpdatePolicy.swift */,
                 AA000000000000000000001F /* Localizable.xcstrings */,
                 57D00000000000000000002B /* NotificationSettings.xcstrings */,
+                57D00000000000000000002D /* AccessorySettings.xcstrings */,
                 AA0000000000000000000023 /* InfoPlist.xcstrings */,
                 AA0000000000000000000093 /* AppShortcuts.strings */,
                 7C1000000000000000000002 /* AppIntentVocabulary.plist */,
@@ -409,6 +415,7 @@
                 57D000000000000000000028 /* sms-digital-pulse.wav in Resources */,
                 AA000000000000000000000E /* Localizable.xcstrings in Resources */,
                 57D00000000000000000002A /* NotificationSettings.xcstrings in Resources */,
+                57D00000000000000000002C /* AccessorySettings.xcstrings in Resources */,
                 AA000000000000000000000F /* InfoPlist.xcstrings in Resources */,
                 AA0000000000000000000092 /* AppShortcuts.strings in Resources */,
                 7C1000000000000000000001 /* AppIntentVocabulary.plist in Resources */,
@@ -442,6 +449,7 @@
                 AA0000000000000000000004 /* LocalData.swift in Sources */,
                 AA0000000000000000000005 /* ScannerSheet.swift in Sources */,
                 AA0000000000000000000008 /* CallBridge.swift in Sources */,
+                CA2A00000000000000000001 /* CarPlaySceneDelegate.swift in Sources */,
                 AA00000000000000000000E7 /* DialLink.swift in Sources */,
                 AA0000000000000000000009 /* CallAudio.swift in Sources */,
                 C71000000000000000000001 /* LanAudio.swift in Sources */,
@@ -565,7 +573,7 @@
                 CLANG_ENABLE_MODULES = YES;
                 DEBUG_INFORMATION_FORMAT = dwarf;
                 ENABLE_TESTABILITY = YES;
-                CURRENT_PROJECT_VERSION = 144;
+                CURRENT_PROJECT_VERSION = 154;
                 EZCALL_BUNDLE_IDENTIFIER = app.xcall.relay;
                 MARKETING_VERSION = 0.1.38;
                 SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -578,7 +586,7 @@
             buildSettings = {
                 CLANG_ENABLE_MODULES = YES;
                 DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-                CURRENT_PROJECT_VERSION = 144;
+                CURRENT_PROJECT_VERSION = 154;
                 EZCALL_BUNDLE_IDENTIFIER = app.xcall.relay;
                 MARKETING_VERSION = 0.1.38;
                 SWIFT_COMPILATION_MODE = wholemodule;
