@@ -199,9 +199,10 @@ jobs:
                      if device["name"].startswith("iPhone") and device["isAvailable"]))
           ')
           test -n "$udid"
+          # The retained-history tests use the simulator's Keychain.
           xcodebuild -project ios/ezcall.xcodeproj -scheme ezcall -destination "id=$udid" \
             -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/iphone-ui.xcresult" \
-            CODE_SIGNING_ALLOWED=NO test
+            CODE_SIGN_IDENTITY=- test
       - name: Export Settings screenshots
         if: always()
         run: |
