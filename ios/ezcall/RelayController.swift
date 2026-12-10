@@ -163,6 +163,13 @@ private final class RelayCoC: NSObject, @preconcurrency StreamDelegate {
         if bound && pending == nil { cancelDeadline() }
     }
 
+    func discardUnwrittenAudio() {
+        // A partially written frame must finish to preserve the framing of the byte stream.
+        guard bound, offset == 0 else { return }
+        pending = nil
+        stopWaitingForWritable()
+    }
+
     func send(_ packet: Data) -> Bool {
         guard writable, let frame = CoCAudioFrames.encode(packet) else { return false }
         pending = frame
@@ -859,6 +866,8 @@ final class RelayController: NSObject, ObservableObject {
     private var pendingAudioWrites: [(packet: Data, readyAt: ContinuousClock.Instant, expires: ContinuousClock.Instant)] = []
     private var nextAudioWriteAt = ContinuousClock.now
     private var audioWriteTimer: Task<Void, Never>?
+    private var mutedCoCAudioTimer: Task<Void, Never>?
+    private var microphoneMuteChangedAt = ContinuousClock.now
     private var audioStreamID = UUID()
     private var audioActivation = UUID()
     private var microphoneReadiness = MicrophoneReadiness()
@@ -2636,13 +2645,39 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     func callMuted(_ muted: Bool) {
+        guard self.muted != muted else { return }
+        microphoneMuteChangedAt = .now
         self.muted = muted
         callAudio?.muted = muted
+        audioReport?.finishDownlink()
         audioReport?.add(.microphoneMuted, details: ["muted": muted])
         if muted {
             pendingAudioWrites.removeAll(keepingCapacity: true)
-            coc?.stopWaitingForWritable()
+            coc?.discardUnwrittenAudio()
+            startMutedCoCAudio()
+        } else {
+            mutedCoCAudioTimer?.cancel()
+            mutedCoCAudioTimer = nil
         }
+    }
+
+    private func startMutedCoCAudio() {
+        guard muted, callMedia == .coc, callAudio?.uplink == true, callAudioEngineRunning,
+              mutedCoCAudioTimer == nil else { return }
+        // Keep the duplex link paced when microphone packets stop, even if the input tap stops too.
+        mutedCoCAudioTimer = Task { [weak self] in
+            while !Task.isCancelled, self != nil {
+                self?.sendMutedCoCAudio()
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+    }
+
+    private func sendMutedCoCAudio() {
+        guard muted, callAudioActive, !callReconnecting, handshake == .authenticated, let coc, coc.writable,
+              let packet = callAudio?.mutedCoCPacket() else { return }
+        _ = coc.send(packet)
+        coc.discardUnwrittenAudio()
     }
 
     func callAudioSession(_ active: Bool) {
@@ -2676,6 +2711,7 @@ final class RelayController: NSObject, ObservableObject {
             }
             callAudioEngineRunning = true
             callAudioActive = keepingConnection || audioSession == nil
+            startMutedCoCAudio()
             audioReport?.add(.engineStarted, details: ["uplink": callAudio.uplink])
             if callAudio.uplink {
                 awaitMicrophoneInput(activation)
@@ -2709,6 +2745,8 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private func pauseAudioEngine(keepingConnection: Bool = false) {
+        mutedCoCAudioTimer?.cancel()
+        mutedCoCAudioTimer = nil
         microphoneInputTimeout?.cancel()
         microphoneInputTimeout = nil
         microphoneReadiness.cancel(keepingDeadline: keepingConnection)
@@ -4574,7 +4612,8 @@ final class RelayController: NSObject, ObservableObject {
                 let deadline = capturedAt.advanced(by: CallAudio.microphoneBudget)
                 DispatchQueue.main.async {
                     guard let self, self.audioStreamID == streamID, self.audioActivation == activation,
-                          self.callAudio?.uplink == true, self.callAudioActive, !self.muted else { return }
+                          self.callAudio?.uplink == true, self.callAudioActive, !self.muted,
+                          capturedAt >= self.microphoneMuteChangedAt else { return }
                     self.audioReport?.encoded += 1
                     guard ContinuousClock.now < deadline else {
                         self.audioReport?.expired += 1
