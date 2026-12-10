@@ -16,16 +16,16 @@
 
 سرور ایزی‌کال آیفونِ جفت‌شده را هنگام تماس ورودی با PushKit اپل بیدار می‌کند و گزارش‌های فنی را با تأیید شما دریافت می‌کند. در هر سه برنامه می‌توانید نتیجهٔ آزمون اتصال را بفرستید. فرستندهٔ اندروید گزارش جداگانهٔ دستگاه هم دارد. صدای تماس، پیامک و مخاطبان مستقیم بین گوشی‌ها منتقل می‌شوند.
 
-[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.71-0.1.47/ezcall-sender-0.1.71-release.apk
-[download-receiver]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.71-0.1.47/ezcall-receiver-0.1.47-release.apk
+[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.72-0.1.49/ezcall-sender-0.1.72-release.apk
+[download-receiver]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.72-0.1.49/ezcall-receiver-0.1.49-release.apk
 [join-testflight]: https://testflight.apple.com/join/gRnJCZ5E
 
 ## روی هر گوشی چه چیزی نصب کنم؟
 
 | دستگاه | فایل | پیش‌نیاز |
 | --- | --- | --- |
-| اندروید دارای سیم‌کارت | [فرستنده ۰٫۱٫۷۱ · APK][download-sender] | اندروید ۸ یا بالاتر، قابلیت تماس و پشتیبانی از اعلان حضور با بلوتوث کم‌مصرف (BLE). انتقال صدای تماس سیم‌کارت به اندروید ۱۳ یا بالاتر و سخت‌افزار سازگار نیاز دارد. |
-| گوشی اندرویدی دوم | [گیرنده ۰٫۱٫۴۷ · APK][download-receiver] | اندروید ۱۰ یا بالاتر و BLE |
+| اندروید دارای سیم‌کارت | [فرستنده ۰٫۱٫۷۲ · APK][download-sender] | اندروید ۸ یا بالاتر، قابلیت تماس و پشتیبانی از اعلان حضور با بلوتوث کم‌مصرف (BLE). انتقال صدای تماس سیم‌کارت به اندروید ۱۳ یا بالاتر و سخت‌افزار سازگار نیاز دارد. |
+| گوشی اندرویدی دوم | [گیرنده ۰٫۱٫۴۹ · APK][download-receiver] | اندروید ۱۰ یا بالاتر و BLE |
 | آیفون | [پیوستن به EasyCall Relay در TestFlight][join-testflight] | iOS ۱۶ یا بالاتر و برنامهٔ TestFlight |
 
 در اندروید، APK مربوط به نقش گوشی را روی همان دستگاه باز کنید و مراحل نصب را انجام دهید. در صفحهٔ هر انتشار فایل SHA-256 برای بررسی صحت دانلود موجود است. شمارهٔ نسخهٔ سه برنامه مستقل است. اگر از فرستندهٔ ۰٫۱٫۸ به نسخهٔ جدید می‌روید، اندروید آن را به‌عنوان برنامه‌ای جدا نصب می‌کند. جفت‌سازی گیرنده و در صورت استفاده، راه‌اندازی صدای تماس را تکرار کنید. [یادداشت انتشار و هش فایل‌ها](https://github.com/ehsatn/EZcall/releases/latest)
