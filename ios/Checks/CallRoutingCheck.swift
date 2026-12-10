@@ -477,4 +477,30 @@ expectOrder(method(app, "private func sendCarrierEntry()"), "entry.command(for: 
 let carrierCommand = method(phoneTools, "func command(for input:")
 expectOrder(carrierCommand, "guard text.range(of: pattern", #""ussd_send" : "ussd_reply""#)
 
+let carPlay = try read("CarPlaySceneDelegate")
+let carPlayDial = method(carPlay, "private func placeCall(")
+expectOrder(carPlayDial, "if let issue = callIssue", "relay.dial(number, sim: sim, prefersSystemUI: true)")
+expect(carPlayDial, "routes.requiresCallChoice(alwaysAsk: alwaysAsk)")
+expect(carPlayDial, "guard routes.canUseCallDefault")
+expect(method(carPlay, "private var callIssue:"), "RelayMicrophonePermission.current != .granted")
+expect(method(carPlay, "private func currentContent()"), "call.state == .ended && call.simulated != true")
+expect(method(carPlay, "private func handleCallActivity("), "intent.destinationType != .emergency")
+
+func plist(_ file: String) throws -> [String: Any] {
+    let data = try Data(contentsOf: URL(fileURLWithPath: "ios/\(file)"))
+    return try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
+}
+
+let appInfo = try plist("ezcall/Info.plist")
+let scenes = appInfo["UIApplicationSceneManifest"] as! [String: Any]
+let configs = scenes["UISceneConfigurations"] as! [String: [[String: String]]]
+let carPlayScene = configs["CPTemplateApplicationSceneSessionRoleApplication"]?.first
+precondition(carPlayScene?["UISceneClassName"] == "CPTemplateApplicationScene")
+precondition(carPlayScene?["UISceneDelegateClassName"] == "$(PRODUCT_MODULE_NAME).CarPlaySceneDelegate")
+let carPlayGrant = "com.apple.developer.carplay-communication"
+var carPlayEntitlements = try plist("EzcallCarPlay.entitlements")
+precondition(carPlayEntitlements.removeValue(forKey: carPlayGrant) as? Bool == true)
+let releaseEntitlements = try plist("EzcallDefaultCalling.entitlements")
+precondition(NSDictionary(dictionary: carPlayEntitlements).isEqual(to: releaseEntitlements))
+
 print("Call routing checks passed.")

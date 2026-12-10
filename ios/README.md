@@ -49,6 +49,14 @@ If Siri says it can’t access EasyCall, check the app’s access under **Settin
 
 To add the shortcut widget, edit the iPhone Home Screen, tap **Add Widget**, search for **ezcall**, and add **Calls & Messages**. On iOS and iPadOS 16, tap the widget to open Calls. On later versions, use the phone or message shortcut to open Calls or Messages in ezcall. The widget shows the last reported Android connection status below the shortcuts. If the previous standalone **Messages** widget is still on the Home Screen after updating, remove it.
 
+## CarPlay
+
+EasyCall on CarPlay offers calls from Favorites and Recents through the paired Android. The car displays the system CallKit interface for the call. When the Android or EasyCall settings require a SIM choice, choose the SIM on the CarPlay display. Complete pairing, enable two-way Call Audio on Android, and grant the iPhone microphone permission before driving. Siri calling uses the existing `INStartCallIntent` support.
+
+Enable [Apple’s CarPlay Communication entitlement](https://developer.apple.com/documentation/carplay/preparing-your-ios-app-for-carplay-development) for the app ID and regenerate its provisioning profile. Then set `EZCALL_CALLING_APP_ENTITLEMENTS=EzcallCarPlay.entitlements` on the ezcall target or pass the setting to `xcodebuild`. Use the existing Release entitlements for profiles awaiting approval.
+
+After signing with the entitlement, test calling from Favorites and Recents, Siri, incoming-call controls, SIM selection, and two-way vehicle audio. Disconnect the Sender while viewing the list and confirm dialing becomes unavailable.
+
 ## Device checks
 
 1. Open ezcall on an already paired iPhone. Check that Calls opens first and that the bottom tabs switch to Contacts, Keypad and Messages. Open Messages, search and open a thread, send an SMS and check the Sending… and Sent states, then return to the list. In Calls, tap a row to call and the info button for details. On the keypad, hold 0 for + and hold delete to erase. Use VoiceOver to open Settings. Verify that a permission change on Android updates capabilities without re-pairing.
