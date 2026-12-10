@@ -334,17 +334,6 @@ enum SMSReaction: String, CaseIterable {
         }
     }
 
-    var emoji: String {
-        switch self {
-        case .love: return "❤️"
-        case .like: return "👍"
-        case .dislike: return "👎"
-        case .laugh: return "😂"
-        case .emphasize: return "‼️"
-        case .question: return "❓"
-        }
-    }
-
     func message(quoting body: String) -> String { "\(rawValue) “\(body)”" }
 
     static func targets(in chronologicalMessages: [RelaySMS], showing messageID: String? = nil) -> [String: String] {
