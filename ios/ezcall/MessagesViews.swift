@@ -273,7 +273,9 @@ struct MessagesView: View {
         HStack(spacing: 12) {
             Avatar(name: relay.contactName(for: thread.id), size: 44)
                 .overlay(alignment: .bottomTrailing) {
-                    if thread.unread { Circle().fill(Color.accentColor).frame(width: 10, height: 10) }
+                    if thread.unread {
+                        Circle().fill(Color(uiColor: .systemBlue)).frame(width: 10, height: 10)
+                    }
                 }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -705,12 +707,18 @@ struct ConversationView: View {
     }
 
     private func bubbleRow(_ row: Row) -> some View {
+        let unattachedReaction = row.pending ? nil : SMSReaction.parse(row.body)
         let text = Self.linked(row.body)
         let url = text.runs.count == 1 ? text.runs.first?.link : nil
         let webLink = url?.scheme?.lowercased() == "https" || url?.scheme?.lowercased() == "http"
         let shape = BubbleShape(received: row.received)
         let bubble = Group {
-                if webLink, let url {
+                if let (reaction, quoted) = unattachedReaction {
+                    HStack(spacing: 8) {
+                        reactionIcon(reaction, size: 18)
+                        Text(verbatim: quoted).foregroundStyle(.secondary)
+                    }
+                } else if webLink, let url {
                     Link(destination: url) {
                         HStack(spacing: 10) {
                             Text(verbatim: row.body)
@@ -728,7 +736,8 @@ struct ConversationView: View {
                 .frame(minWidth: 14)
                 .padding(.horizontal, 15)
                 .padding(.vertical, 9)
-                .background(shape.fill(row.received || webLink ? Color(uiColor: .systemGray5) : Color(uiColor: .systemGreen)))
+                .background(shape.fill(row.received || webLink || unattachedReaction != nil ?
+                                       Color(uiColor: .systemGray5) : Color(uiColor: .systemGreen)))
                 .contentShape(.contextMenuPreview, shape)
                 .contextMenu {
                     Button {
@@ -761,7 +770,8 @@ struct ConversationView: View {
                             .disabled(relay.deletingSMS)
                     }
                 }
-                .accessibilityLabel(row.received ? relay.name(for: address) + ", " + row.body : ezText("You") + ", " + row.body)
+                .accessibilityLabel((row.received ? relay.name(for: address) : ezText("You")) + ", " +
+                                    (unattachedReaction.map { ezText($0.0.label) + ", " + $0.1 } ?? row.body))
         return HStack(alignment: .center, spacing: 8) {
             if #available(iOS 17, *) {
                 bubble.containerRelativeFrame(.horizontal, count: 4, span: 3, spacing: 0,

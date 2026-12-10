@@ -142,26 +142,26 @@ struct Avatar: View {
     var size: CGFloat = 40
 
     @ViewBuilder var body: some View {
+        let blue = Color(uiColor: .systemBlue)
         let label = Group {
             if let initials = Self.initials(name) {
                 Text(initials)
                     .font(.system(size: size * 0.4, weight: .medium))
-                    .foregroundStyle(.primary)
                     .minimumScaleFactor(0.5)
                     .padding(size * 0.1)
             } else {
                 Image(systemName: "person.fill")
                     .font(.system(size: size * 0.5))
-                    .foregroundStyle(.tint)
             }
         }
+        .foregroundStyle(blue)
         .frame(width: size, height: size)
         .accessibilityHidden(true)
 
         if #available(iOS 26, *) {
-            label.glassEffect(.regular.tint(Color.accentColor.opacity(0.20)), in: Circle())
+            label.glassEffect(.regular.tint(blue.opacity(0.20)), in: Circle())
         } else {
-            label.background(Color.accentColor.opacity(0.13), in: Circle())
+            label.background(blue.opacity(0.13), in: Circle())
         }
     }
 

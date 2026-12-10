@@ -324,6 +324,7 @@ expect(inboxDock, #".environment(\.layoutDirection, .leftToRight)"#)
 let messages = try read("MessagesViews")
 expect(method(messages, "private func reactionRail("), "reactionIcon(reaction, size: 25)")
 expect(method(messages, "private func bubbleList("), "reactionIcon(reaction, size: 15)")
+expectOrder(method(messages, "private func bubbleRow("), "SMSReaction.parse(row.body)", "reactionIcon(reaction, size: 18)")
 precondition(!messages.contains("toolbar(.hidden, for: .tabBar)"))
 let inbox = messages.components(separatedBy: "struct MessagesView: View")[1]
 let inboxBody = method(inbox, "var body: some View")
