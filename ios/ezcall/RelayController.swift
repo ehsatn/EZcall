@@ -2263,13 +2263,13 @@ final class RelayController: NSObject, ObservableObject {
         guard id == smsRequest else { return }
         smsDeadline?.invalidate()
         smsDeadline = nil
-        LocalVault.clearPendingSMS()
         smsRequest = nil
         smsChecking = false
         let completion = smsCompletion
         smsCompletion = nil
         sendingSMS = false
         smsStatus = (id, sent, message)
+        var keepPendingReaction = false
         if sent {
             if let outgoing = outgoingSMS, outgoing.id == id,
                outgoing.canStoreInHistory || outgoing.reactionTargetID != nil, sharing?.texts != false {
@@ -2289,6 +2289,7 @@ final class RelayController: NSObject, ObservableObject {
                     }
                     next.reconcileSentSMS()
                     if saveLocalData(next) { outgoingSMS = nil }
+                    else { keepPendingReaction = outgoing.reactionTargetID != nil }
                 }
             }
             needsSync = true
@@ -2297,6 +2298,7 @@ final class RelayController: NSObject, ObservableObject {
             outgoingSMS = nil
             notice = ezText("Could not send this reaction. Check the connection and message length.")
         }
+        if !keepPendingReaction { LocalVault.clearPendingSMS() }
         completion?(sent, message)
     }
 

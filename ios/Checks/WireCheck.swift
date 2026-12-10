@@ -427,12 +427,15 @@ struct WireCheck {
         let reactionBody = SMSReaction.like.message(quoting: reactionText)
         let localReaction = RelaySMS(id: "sent:reaction", address: "1234567", body: reactionBody, date: 3_000,
                                      direction: "out", reactionTargetID: olderReactionTarget.id)
-        let providerReaction = RelaySMS(id: "provider-reaction", address: "1234567", body: reactionBody, date: 3_100,
+        let providerBody = "Liked \"Line 1\r\nسلام\""
+        let providerReaction = RelaySMS(id: "provider-reaction", address: "1234567", body: providerBody, date: 3_100,
                                         direction: "out", row: 3)
         try check(SMSReaction.targets(in: [olderReactionTarget, newerReactionTarget, localReaction]) ==
                   [localReaction.id: olderReactionTarget.id], "Identical SMS bodies do not retarget a local reaction")
         try check(SMSReaction.targets(in: [olderReactionTarget, newerReactionTarget, providerReaction]).isEmpty,
                   "An ambiguous old reaction does not guess the newest matching message")
+        try check(SMSReaction.targets(in: [olderReactionTarget, providerReaction]) == [providerReaction.id: olderReactionTarget.id],
+                  "A legacy reaction with straight quotes and CRLF attaches to its unambiguous original")
         var reactionInbox = RelayData(messages: [localReaction, newerReactionTarget, olderReactionTarget])
         reactionInbox.mergeSMS([providerReaction], cursor: nil, more: false)
         reactionInbox = try JSONDecoder().decode(RelayData.self, from: JSONEncoder().encode(reactionInbox))
@@ -441,6 +444,8 @@ struct WireCheck {
                   SMSReaction.targets(in: Array(reactionInbox.messages.reversed())) ==
                   [providerReaction.id: olderReactionTarget.id],
                   "Provider reconciliation and a second sync preserve the selected reaction without a duplicate SMS row")
+        try check(SMSInbox(messages: reactionInbox.messages, settings: nil)?.threads.first?.latest.id == newerReactionTarget.id,
+                  "An attached reaction does not replace the conversation's SMS preview")
         let deleteRequest = SMSDeleteRequest(id: "delete-test", items: [.init(id: "sms", row: 9)])
         let deleteJSON = try JSONSerialization.jsonObject(with: JSONEncoder().encode(deleteRequest)) as? [String: Any]
         precondition(deleteJSON?["type"] as? String == "sms_delete")

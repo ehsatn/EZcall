@@ -348,29 +348,47 @@ enum SMSReaction: String, CaseIterable {
     func message(quoting body: String) -> String { "\(rawValue) “\(body)”" }
 
     static func targets(in chronologicalMessages: [RelaySMS], showing messageID: String? = nil) -> [String: String] {
+        let messageIDs = Set(chronologicalMessages.map(\.id))
         var targetByBody: [String: String] = [:]
         var duplicates = Set<String>()
         var targets: [String: String] = [:]
         for sms in chronologicalMessages {
-            if let target = sms.reactionTargetID {
+            if let target = sms.reactionTargetID, messageIDs.contains(target) {
                 targets[sms.id] = target
-            } else if sms.id != messageID, let (_, quoted) = parse(sms.body),
-                      let target = targetByBody[quoted], !duplicates.contains(quoted) {
-                targets[sms.id] = target
-            } else {
-                if targetByBody.updateValue(sms.id, forKey: sms.body) != nil { duplicates.insert(sms.body) }
+                continue
             }
+            if sms.id != messageID, let (_, quoted) = parse(sms.body) {
+                let body = normalizedQuote(quoted)
+                if let target = targetByBody[body], !duplicates.contains(body) {
+                    targets[sms.id] = target
+                    continue
+                }
+            }
+            let body = normalizedQuote(sms.body)
+            if targetByBody.updateValue(sms.id, forKey: body) != nil { duplicates.insert(body) }
         }
         return targets
     }
 
     static func parse(_ body: String) -> (SMSReaction, String)? {
         for reaction in allCases {
-            let prefix = reaction.rawValue + " “"
-            if body.hasPrefix(prefix), body.hasSuffix("”"), body.count > prefix.count + 1 {
-                return (reaction, String(body.dropFirst(prefix.count).dropLast()))
-            }
+            let prefix = reaction.rawValue + " "
+            guard body.hasPrefix(prefix) else { continue }
+            let quoted = body.dropFirst(prefix.count)
+            guard quoted.count > 2,
+                  (quoted.first == "“" && quoted.last == "”") || (quoted.first == "\"" && quoted.last == "\"")
+            else { return nil }
+            return (reaction, String(quoted.dropFirst().dropLast()))
         }
         return nil
+    }
+
+    static func sameReply(_ first: String, _ second: String) -> Bool {
+        guard let (firstReaction, firstQuote) = parse(first), let (secondReaction, secondQuote) = parse(second) else { return false }
+        return firstReaction == secondReaction && normalizedQuote(firstQuote) == normalizedQuote(secondQuote)
+    }
+
+    private static func normalizedQuote(_ body: String) -> String {
+        body.replacingOccurrences(of: "\r\n", with: "\n")
     }
 }

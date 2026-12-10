@@ -16,7 +16,7 @@ import UIKit
 struct MessageInboxActions: View {
     @Binding var search: String
     let canCompose: Bool
-    var height: CGFloat = 50
+    let height: CGFloat
     let compose: () -> Void
     @FocusState private var searching: Bool
 
@@ -24,7 +24,6 @@ struct MessageInboxActions: View {
         HStack(spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 TextField("Search messages", text: $search)
                     .focused($searching)
@@ -41,10 +40,10 @@ struct MessageInboxActions: View {
             .padding(.leading, 14)
             .padding(.trailing, 8)
             .frame(maxWidth: .infinity, minHeight: height)
-            .capsuleGlass()
 
             newMessage
         }
+        .capsuleGlass()
     }
 
     private var newMessage: some View {
@@ -53,9 +52,8 @@ struct MessageInboxActions: View {
             compose()
         } label: {
             Image(systemName: "square.and.pencil")
-                .font(.title3.weight(.semibold))
+                .font(.system(size: height * 0.4, weight: .semibold))
                 .frame(width: height, height: height)
-                .capsuleGlass()
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -392,11 +390,15 @@ struct ConversationView: View {
                             .padding(.top, row.separator ? 0 : 10)
                     }
                     if !row.reactions.isEmpty {
-                        Text(row.reactions.map(\.emoji).joined(separator: " "))
-                            .font(.footnote)
+                        HStack(spacing: 4) {
+                            ForEach(Array(row.reactions.enumerated()), id: \.offset) { _, reaction in
+                                reactionIcon(reaction, size: 15)
+                            }
+                        }
                             .padding(6)
                             .background(.thinMaterial, in: Capsule())
                             .frame(maxWidth: .infinity, alignment: row.received ? .leading : .trailing)
+                            .accessibilityElement(children: .ignore)
                             .accessibilityLabel(row.reactions.map { ezText($0.label) }.joined(separator: ", "))
                     }
                     if !selectingMessages, row.received, SMSCode.copyable(row.body, receivedAt: row.date) != nil {
@@ -665,8 +667,7 @@ struct ConversationView: View {
                         relay.notice = ezText("Could not send this reaction. Check the connection and message length.")
                     }
                 } label: {
-                    Text(verbatim: reaction.emoji)
-                        .font(.system(size: 24))
+                    reactionIcon(reaction, size: 25)
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -680,6 +681,27 @@ struct ConversationView: View {
                 .frame(height: 44)
         }
         .accessibilityAction(.escape) { reactionMessageID = nil }
+    }
+
+    @ViewBuilder
+    private func reactionIcon(_ reaction: SMSReaction, size: CGFloat) -> some View {
+        switch reaction {
+        case .love, .like, .dislike:
+            Text(verbatim: reaction.emoji).font(.system(size: size))
+        case .laugh:
+            Text(verbatim: "HA\nHA")
+                .font(.system(size: size * 0.43, weight: .black, design: .rounded))
+                .lineSpacing(-1)
+                .foregroundStyle(.purple)
+        case .emphasize:
+            Image(systemName: "exclamationmark.2")
+                .font(.system(size: size * 0.78, weight: .heavy, design: .rounded))
+                .foregroundStyle(.orange)
+        case .question:
+            Image(systemName: "questionmark")
+                .font(.system(size: size * 0.78, weight: .heavy, design: .rounded))
+                .foregroundStyle(.purple)
+        }
     }
 
     private func bubbleRow(_ row: Row) -> some View {

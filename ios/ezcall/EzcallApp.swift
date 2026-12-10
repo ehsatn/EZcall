@@ -84,6 +84,7 @@ struct EzcallApp: App {
     @State private var searchListID = UUID()
     @State private var messagePath: [MessageDestination] = []
     @State private var messageSearch = ""
+    @State private var messageDockSafeBottom: CGFloat = 0
     @State private var selectingMessageThreads = false
     @State private var messageFilter = "inbox"
     @State private var showingScheduledSMS = false
@@ -688,7 +689,9 @@ struct EzcallApp: App {
         return TabView(selection: $tab) {
             ForEach(HomeTab.allCases.filter { $0 != .messages }, id: \.self) { item in
                 Tab(LocalizedStringKey(item.rawValue), systemImage: item.icon, value: item) {
-                    homeContent(item).environment(\.layoutDirection, language.direction)
+                    homeContent(item)
+                        .tint(Color.accentColor)
+                        .environment(\.layoutDirection, language.direction)
                 }
             }
             Tab("Messages", systemImage: HomeTab.messages.icon, value: HomeTab.messages, role: messagesRole) {
@@ -698,6 +701,7 @@ struct EzcallApp: App {
             }
         }
         .tabBarMinimizeBehavior(.never)
+        .tint(Color.primary)
         .environment(\.layoutDirection, .leftToRight)
     }
 
@@ -743,32 +747,51 @@ struct EzcallApp: App {
                         }
                     }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { messageDockSafeBottom = $0 }
         }
     }
 
+    @ViewBuilder
     private var messageInboxDock: some View {
-        HStack(spacing: 8) {
-            MessageInboxActions(search: $messageSearch, canCompose: relay.isPaired) {
+        if #available(iOS 26, *) {
+            glassMessageInboxDock
+        } else {
+            MessageInboxActions(search: $messageSearch, canCompose: relay.isPaired, height: 50) {
                 composingMessage = true
             }
-            .environment(\.layoutDirection, language.direction)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+        }
+    }
 
-            if #available(iOS 26, *) {
+    @available(iOS 26, *)
+    private var glassMessageInboxDock: some View {
+        // The native iPhone tab bar extends into the home-indicator safe area.
+        let height: CGFloat = 63
+        let offset = (21..<60).contains(messageDockSafeBottom) ? messageDockSafeBottom - 17 : 0
+        return GlassEffectContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                MessageInboxActions(search: $messageSearch, canCompose: relay.isPaired, height: height) {
+                    composingMessage = true
+                }
+                .environment(\.layoutDirection, language.direction)
                 Button {
                     tab = lastPhoneTab
                 } label: {
-                    Image(systemName: HomeTab.messages.icon)
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
-                        .frame(width: 50, height: 50)
+                    Image(systemName: "phone.fill")
+                        .font(.system(size: 26, weight: .semibold))
+                        .frame(width: height, height: height)
+                        .contentShape(Circle())
                         .capsuleGlass()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Back to Calls")
             }
         }
-        .padding(.horizontal, 12)
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, 20)
         .padding(.vertical, 4)
+        .offset(y: offset)
         .environment(\.layoutDirection, .leftToRight)
     }
 

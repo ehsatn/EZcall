@@ -39,8 +39,10 @@ struct SMSInbox: Sendable {
         var local = settings ?? SMSLocal()
         local.normalizeThreadSettings()
         var grouped: [String: Thread] = [:]
+        let ids = Set(messages.map(\.id))
         for sms in messages {
             guard !Task.isCancelled else { return nil }
+            if let target = sms.reactionTargetID, ids.contains(target) { continue }
             let key = smsThreadKey(sms.address)
             if var thread = grouped[key] {
                 if sms.date > thread.latest.date { thread.latest = sms }
@@ -327,8 +329,8 @@ struct RelayData: Codable, Sendable {
                 return provider.direction == "out" && (provider.row != nil || provider.read != nil) &&
                     provider.confirmedSend != true &&
                     keptMessageIDs?.contains(provider.id) != true &&
-                    (-2_000...30_000).contains(provider.date - copy.date) && provider.body == copy.body &&
-                    smsThreadKey(provider.address) == address
+                    (-2_000...30_000).contains(provider.date - copy.date) && smsThreadKey(provider.address) == address &&
+                    (provider.body == copy.body || (copy.reactionTargetID != nil && SMSReaction.sameReply(provider.body, copy.body)))
             }).min(by: { abs(messages[$0].date - copy.date) < abs(messages[$1].date - copy.date) }) else { continue }
             messages[index].confirmedSend = true
             messages[index].reactionTargetID = copy.reactionTargetID ?? messages[index].reactionTargetID
