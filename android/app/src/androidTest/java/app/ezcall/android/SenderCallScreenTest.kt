@@ -35,13 +35,13 @@ class SenderCallScreenTest {
 
     @Test
     @Suppress("DEPRECATION")
-    fun senderRequestsNeitherMicrophoneNorGlobalOverlayPermission() {
+    fun senderDeclaresOptionalCallOverlayWithoutMicrophonePermissions() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val app = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
         val permissions = app.requestedPermissions.orEmpty()
         assertFalse(permission.RECORD_AUDIO in permissions)
         assertFalse(permission.FOREGROUND_SERVICE_MICROPHONE in permissions)
-        assertFalse(permission.SYSTEM_ALERT_WINDOW in permissions)
+        assertTrue(permission.SYSTEM_ALERT_WINDOW in permissions)
     }
 
     @Test

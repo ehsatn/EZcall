@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="s_floating_call_controls">Controlli chiamata mobili</string>
+    <string name="s_floating_call_description">Tieni a portata di mano i controlli audio durante le chiamate</string>
+    <string name="s_floating_call_permission">Consenti la visualizzazione sopra altre app</string>
+    <string name="s_floating_call_failed">Impossibile trasferire l’audio della chiamata su questo telefono.</string>
+    <string name="s_floating_call_expanded">Espanso</string>
+    <string name="s_floating_call_collapsed">Compresso</string>
+</resources>

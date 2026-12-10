@@ -245,4 +245,6 @@
     <string name="s_test_manual_playback">تم تأكيد التشغيل يدويًا</string>
     <string name="s_test_manual_result">تم تأكيد التشغيل والصدى يدويًا</string>
     <string name="s_test_confirm_echo">سمعت صوتي على جهاز الاستقبال</string>
+    <string name="s_receiver_rings_first">كتم رنين المرسل عندما يرن المستقبل</string>
+    <string name="s_receiver_rings_first_detail">يستمر الرنين هنا إلى أن يؤكد EZcall على الهاتف المستقبل المرتبط عرض تنبيه المكالمة الواردة.</string>
 </resources>

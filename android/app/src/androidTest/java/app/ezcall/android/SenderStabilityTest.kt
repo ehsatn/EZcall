@@ -34,12 +34,12 @@ class SenderStabilityTest {
             lateinit var notice: String
             var previous: Boolean? = null
             fun label(resource: Int) = By.text(instrumentation.targetContext.getString(resource))
-            fun openReport() {
+            fun reportButton(): androidx.test.uiautomator.UiObject2 {
                 if (!device.hasObject(By.text(report))) {
                     UiScrollable(UiSelector().className(ScrollView::class.java).scrollable(true))
                         .scrollIntoView(UiSelector().text(report))
                 }
-                requireNotNull(device.wait(Until.findObject(By.text(report)), 5_000)).click()
+                return requireNotNull(device.wait(Until.findObject(By.text(report)), 5_000))
             }
 
             scenario.onActivity { activity ->
@@ -52,23 +52,23 @@ class SenderStabilityTest {
             }
             try {
                 device.wait(Until.findObject(label(R.string.s_ui_skip_setup)), 3_000)?.click()
-                openReport()
+                reportButton().click()
                 assertTrue(device.wait(Until.hasObject(By.text(notice)), 5_000))
                 requireNotNull(device.findObject(label(R.string.ez_cancel))).click()
                 assertTrue(device.wait(Until.gone(By.text(notice)), 5_000))
                 assertTrue(uploads.isEmpty())
-                openReport()
+                reportButton().click()
                 requireNotNull(device.wait(Until.findObject(label(R.string.s_connection_report_acknowledge)), 5_000)).click()
                 val payload = requireNotNull(uploads.poll(12, TimeUnit.SECONDS))
                 assertTrue(device.wait(Until.hasObject(label(R.string.s_connection_report_sending)), 5_000))
                 finishUpload.release()
-                assertTrue(device.wait(Until.hasObject(By.text(report)), 5_000))
+                assertTrue(device.wait(Until.gone(label(R.string.s_connection_report_sending)), 5_000))
                 assertEquals(1, payload.getInt("schema"))
                 assertFalse(payload.getJSONObject("profile").getJSONObject("device").has("fingerprint"))
                 assertFalse(payload.getJSONObject("profile").has("recent_exits"))
                 scenario.recreate()
                 scenario.onActivity { it.uploadConnectionReport = ::upload }
-                openReport()
+                reportButton().click()
                 requireNotNull(uploads.poll(12, TimeUnit.SECONDS))
                 assertTrue(device.wait(Until.hasObject(label(R.string.s_connection_report_sending)), 5_000))
                 finishUpload.release()
@@ -101,7 +101,8 @@ class SenderStabilityTest {
                 assertTrue(device.wait(Until.hasObject(label(R.string.s_turn_on_bluetooth)), 5_000))
                 scenario.recreate()
                 assertTrue(device.wait(Until.hasObject(label(R.string.s_turn_on_bluetooth)), 5_000))
-                assertFalse(device.hasObject(label(R.string.s_reconnect)))
+                val receiverAction = instrumentation.targetContext.getString(R.string.s_reconnect_receiver, "Receiver fixture")
+                assertTrue(device.wait(Until.hasObject(By.desc(receiverAction)), 5_000))
             } finally {
                 scenario.onActivity { RelayState.set(previous) }
             }

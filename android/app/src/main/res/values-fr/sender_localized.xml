@@ -242,4 +242,6 @@
     <string name="s_test_manual_playback">Lecture confirmée manuellement</string>
     <string name="s_test_manual_result">Lecture et écho confirmés manuellement</string>
     <string name="s_test_confirm_echo">J’ai entendu ma voix sur le récepteur</string>
+    <string name="s_receiver_rings_first">Couper la sonnerie de l’émetteur quand le récepteur sonne</string>
+    <string name="s_receiver_rings_first_detail">L’émetteur continue de sonner jusqu’à ce qu’EZcall confirme l’affichage de l’appel entrant sur un téléphone récepteur associé.</string>
 </resources>

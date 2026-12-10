@@ -14,4 +14,5 @@
     <string name="s_calibration_gatt">Bluetooth GATT</string>
     <string name="s_calibration_update_receiver">Mettez ezcall à jour sur le téléphone récepteur pour utiliser la configuration automatique. Les appels habituels restent disponibles.</string>
     <string name="s_calibration_audio_unavailable">Android ne fournit pas de chemin audio d’appel sur ce téléphone. Vous pouvez envoyer un rapport de diagnostic.</string>
+    <string name="s_calibration_choose_receiver">Choisissez le téléphone récepteur à tester</string>
 </resources>

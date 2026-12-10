@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="s_floating_call_controls">Commandes d’appel flottantes</string>
+    <string name="s_floating_call_description">Gardez les commandes audio à portée de main pendant les appels</string>
+    <string name="s_floating_call_permission">Autoriser l’affichage par-dessus les autres applications</string>
+    <string name="s_floating_call_failed">Impossible de transférer le son de l’appel sur ce téléphone.</string>
+    <string name="s_floating_call_expanded">Développé</string>
+    <string name="s_floating_call_collapsed">Réduit</string>
+</resources>

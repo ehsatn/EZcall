@@ -14,4 +14,5 @@
     <string name="s_calibration_gatt">بلوتوث GATT</string>
     <string name="s_calibration_update_receiver">حدّث تطبيق ezcall على الهاتف المستقبِل لاستخدام الإعداد التلقائي. لا تزال المكالمات العادية متاحة.</string>
     <string name="s_calibration_audio_unavailable">لا يتيح أندرويد مسار صوت المكالمة على هذا الهاتف. يمكنك إرسال تقرير تشخيص.</string>
+    <string name="s_calibration_choose_receiver">اختر الهاتف المستقبل الذي تريد اختباره</string>
 </resources>

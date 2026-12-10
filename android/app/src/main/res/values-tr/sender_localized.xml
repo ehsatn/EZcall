@@ -241,4 +241,6 @@
     <string name="s_test_manual_playback">Oynatma elle doğrulandı</string>
     <string name="s_test_manual_result">Oynatma ve yankı elle doğrulandı</string>
     <string name="s_test_confirm_echo">Sesimi alıcıda duydum</string>
+    <string name="s_receiver_rings_first">Alıcı çaldığında göndericinin zilini sustur</string>
+    <string name="s_receiver_rings_first_detail">Bağlı alıcı telefondaki EZcall gelen arama bildirimini onaylayana kadar gönderici çalmaya devam eder.</string>
 </resources>

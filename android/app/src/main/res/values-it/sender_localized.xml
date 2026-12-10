@@ -242,4 +242,6 @@
     <string name="s_test_manual_playback">Riproduzione confermata manualmente</string>
     <string name="s_test_manual_result">Riproduzione ed eco confermati manualmente</string>
     <string name="s_test_confirm_echo">Ho sentito la mia voce sul ricevitore</string>
+    <string name="s_receiver_rings_first">Silenzia il mittente quando squilla il ricevente</string>
+    <string name="s_receiver_rings_first_detail">Il mittente continua a squillare finché EZcall sul telefono ricevente associato non conferma la visualizzazione dell’avviso di chiamata.</string>
 </resources>

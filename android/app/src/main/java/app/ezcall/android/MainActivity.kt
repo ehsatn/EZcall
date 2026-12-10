@@ -52,6 +52,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.doOnNextLayout
 import androidx.core.view.isNotEmpty
 import androidx.core.widget.NestedScrollView
+import androidx.core.widget.TextViewCompat
 import com.google.android.material.R as MaterialR
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.bottomnavigation.BottomNavigationView
@@ -2847,7 +2848,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             includeFontPadding = false
             maxLines = 1
-            setAutoSizeTextTypeUniformWithConfiguration(8, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(this, 8, 11, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             background = rounded(color(MaterialR.attr.colorPrimaryContainer), 10).apply {
                 setStroke(dp(1), color(MaterialR.attr.colorSurface))
             }

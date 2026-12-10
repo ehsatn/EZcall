@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="s_floating_call_controls">Controles de llamada flotantes</string>
+    <string name="s_floating_call_description">Ten a mano los controles de audio durante las llamadas</string>
+    <string name="s_floating_call_permission">Permitir mostrar sobre otras aplicaciones</string>
+    <string name="s_floating_call_failed">No se ha podido mover el audio de la llamada a este teléfono.</string>
+    <string name="s_floating_call_expanded">Expandido</string>
+    <string name="s_floating_call_collapsed">Contraído</string>
+</resources>

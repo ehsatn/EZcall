@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="r_answer_microphone_needed">Consenti a EZcall di accedere al microfono per rispondere su questo telefono.</string>
+    <string name="r_call_restoring_audio">Chiamata riconnessa. Ripristino dell’audio…</string>
+    <string name="r_call_audio_unavailable">L’audio della chiamata non è disponibile su questo telefono.</string>
+    <string name="r_call_waiting_to_reconnect">Connessione della chiamata interrotta. In attesa di riconnessione…</string>
+    <string name="r_call_connection_lost">La connessione della chiamata è stata interrotta.</string>
+</resources>

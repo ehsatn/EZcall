@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="r_answer_microphone_needed">Autorisez EZcall à accéder au micro pour répondre sur ce téléphone.</string>
+    <string name="r_call_restoring_audio">Appel reconnecté. Rétablissement du son…</string>
+    <string name="r_call_audio_unavailable">Le son de l’appel n’est pas disponible sur ce téléphone.</string>
+    <string name="r_call_waiting_to_reconnect">Connexion de l’appel perdue. En attente de reconnexion…</string>
+    <string name="r_call_connection_lost">La connexion de l’appel a été perdue.</string>
+</resources>

@@ -242,4 +242,6 @@
     <string name="s_test_manual_playback">Reproducción confirmada manualmente</string>
     <string name="s_test_manual_result">Reproducción y eco confirmados manualmente</string>
     <string name="s_test_confirm_echo">Oí mi voz en el receptor</string>
+    <string name="s_receiver_rings_first">Silenciar el emisor cuando suene el receptor</string>
+    <string name="s_receiver_rings_first_detail">El emisor sigue sonando hasta que EZcall confirma el aviso de llamada entrante en un teléfono receptor vinculado.</string>
 </resources>
