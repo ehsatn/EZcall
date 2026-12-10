@@ -50,6 +50,14 @@ class BleSubscriptionTest {
         assertFalse(SenderFirmware.profile("SM-A175F", "A175FXXU8").requestsBalancedLink("iphone_receiver"))
     }
 
+    @Test fun a17WithIphoneGivesTheControllerDisconnectCallbackTimeBeforeRestartingGatt() {
+        val affected = SenderFirmware.profile("SM-A175F", "A175FXXU7DZJ7")
+        assertEquals(5_250L, affected.gattSendWatchdogDelayMs(5_000L, "iphone_receiver"))
+        assertEquals(5_000L, affected.gattSendWatchdogDelayMs(5_000L, "android_receiver"))
+        assertEquals(5_000L, affected.gattSendWatchdogDelayMs(5_000L, null))
+        assertEquals(5_000L, SenderFirmware.STANDARD.gattSendWatchdogDelayMs(5_000L, "iphone_receiver"))
+    }
+
     @Test fun onlyTheReportedNothingBuildDefersOtherPeersAndSkipsThePhyRequest() {
         val affected = SenderFirmware.profile("A142", "2611121938")
         val otherBuild = SenderFirmware.profile("A142", "2612031127")

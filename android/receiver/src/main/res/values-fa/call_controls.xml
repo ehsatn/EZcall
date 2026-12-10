@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="r_answer_microphone_needed">برای پاسخ روی این گوشی، دسترسی میکروفون ایزی‌کال را فعال کنید.</string>
+    <string name="r_call_restoring_audio">تماس دوباره وصل شد. در حال بازیابی صدا…</string>
+    <string name="r_call_audio_unavailable">صدای تماس روی این گوشی در دسترس نیست.</string>
+    <string name="r_call_waiting_to_reconnect">ارتباط تماس قطع شد. در انتظار اتصال دوباره…</string>
+    <string name="r_call_connection_lost">ارتباط تماس قطع شد.</string>
     <string name="r_call_held">در انتظار</string>
     <string name="r_call_waiting">تماس پشت خط</string>
     <string name="r_call_hold">نگه‌داشتن تماس</string>

@@ -211,7 +211,6 @@ internal class Peripheral(
         var lanAudio = false
         var lanAudioRefresh = false
         var lanPcm = false
-        var handsetIsolation = false
         var callProgress = false
         var callControls = false
         var callOwnership = false
@@ -634,7 +633,6 @@ internal class Peripheral(
     fun supportsLanAudio() = audioPeer?.lanAudio == true
     fun supportsLanAudioRefresh(id: String? = audioReceiver) = id?.let(::readyPeer)?.lanAudioRefresh == true
     fun supportsLanPcm() = audioPeer?.lanPcm == true
-    fun requiresHandsetIsolation() = audioPeer?.handsetIsolation == true
     fun supportsCallProgress(id: String) = readyPeer(id)?.callProgress == true
     fun supportsCallOwnership(id: String) = readyPeer(id)?.callOwnership == true
 
@@ -823,7 +821,6 @@ internal class Peripheral(
             connection.lanAudio = readyFlag("lan_audio")
             connection.lanAudioRefresh = message.optString(LanAudio.REFRESH_CAPABILITY) == "1"
             connection.lanPcm = readyFlag(LanPcm.CAPABILITY)
-            connection.handsetIsolation = readyFlag("handset_isolation")
             connection.callProgress = readyFlag("call_progress")
             connection.callControls = readyFlag("call_controls")
             connection.callOwnership = readyFlag("call_ownership")
@@ -840,6 +837,7 @@ internal class Peripheral(
                 supportsSmsLan = readyFlag(LanSmsSync.CAPABILITY),
                 supportsCalibration = connection.audioRouteV2 && readyFlag("audio_calibration"),
                 supportsEndReceipt = readyFlag("call_end_ack"),
+                persistentCall = message.optString("persistent_call") == "1",
                 diagnosticRole = (message.opt("diagnostics") as? String)
                     ?.takeIf { it == "android_receiver" || it == "iphone_receiver" })
             try {
@@ -1294,6 +1292,8 @@ internal class Peripheral(
 
     private fun watch(connection: Peer, reason: String) {
         val submitted = transmitSlot.pending
+        // On this A17 link, the five-second controller timeout can race the app watchdog.
+        val delay = firmware.gattSendWatchdogDelayMs(GATT_TIMEOUT_MS, connection.link?.diagnosticRole)
         handler.postDelayed({
             if (transmitSlot.release(submitted)) {
                 connection.outputPongId?.takeUnless { connection.audioInFlight }?.let {
@@ -1310,7 +1310,7 @@ internal class Peripheral(
                     disconnect(connection, reason)
                 }
             }
-        }, GATT_TIMEOUT_MS)
+        }, delay)
     }
 
     private fun submit(connection: Peer, characteristic: BluetoothGattCharacteristic, value: ByteArray,

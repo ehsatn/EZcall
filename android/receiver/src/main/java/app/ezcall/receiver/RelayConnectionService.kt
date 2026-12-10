@@ -23,7 +23,11 @@ internal class RelayConnectionService : ConnectionService() {
         val relay = ReceiverService.current
         if (relay == null || call == null || request.accountHandle !in accountHandles(this) ||
             !ReceiverState.canPresentIncoming(id) || relay.awaitingSystemCall != id || relay.systemCalls[id] != null) return failed()
-        return RelayConnection(relay, call.id, outgoing = false).apply { display(call); setRinging() }
+        return RelayConnection(relay, call.id, outgoing = false).apply {
+            display(call)
+            setRinging()
+            relay.ringPresented(call.id)
+        }
     }
 
     override fun onCreateIncomingConnectionFailed(manager: PhoneAccountHandle?, request: ConnectionRequest) {

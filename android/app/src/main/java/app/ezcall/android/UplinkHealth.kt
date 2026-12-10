@@ -70,13 +70,16 @@ internal object UplinkHealth {
     }
 
     fun mediaPreference(context: Context, receiver: String): CallMediaPreference =
-        overrides(context, receiver).media ?: calibration(context, receiver)?.media?.let(CallMediaPreference::only)
-            ?: CallAudio.Setup.mediaPreference(context)
+        overrides(context, receiver).media ?: CallAudio.Setup.mediaPreference(context)
 
     fun preferredAutomaticRouteIsNormal(context: Context) = preferredAutomaticRoute(
         lastAutomaticRouteIsNormal(context), readRoute(context, FAILED_ROUTE),
         heard(context, RealCallAudioTest.Mode.NORMAL), heard(context, RealCallAudioTest.Mode.REDIRECT)
     )
+
+    fun preferredAutomaticRouteIsNormal(context: Context, receiver: String?) = receiver?.let {
+        preferredAutomaticRoute(readRoute(context, "${LAST_ROUTE}_$it"), readRoute(context, "${FAILED_ROUTE}_$it"), null, null)
+    }
 
     fun preferredAutomaticRoute(remembered: Boolean?, failed: Boolean?, normal: RealCallAudioTest.Result?,
                                 redirect: RealCallAudioTest.Result?): Boolean? {
@@ -93,21 +96,25 @@ internal object UplinkHealth {
             else -> null
         }
 
-    fun rememberAutomaticRoute(context: Context, normal: Boolean) {
+    fun rememberAutomaticRoute(context: Context, receiver: String, normal: Boolean) {
         val saved = routeRecord(normal)
         val preferences = prefs(context)
-        val recovered = readRoute(context, FAILED_ROUTE) == normal
-        if (recovered || preferences.getString(LAST_ROUTE, null) != saved) {
-            val edit = preferences.edit().putString(LAST_ROUTE, saved)
-            if (recovered) edit.remove(FAILED_ROUTE)
+        val last = "${LAST_ROUTE}_$receiver"
+        val failed = "${FAILED_ROUTE}_$receiver"
+        val recovered = readRoute(context, failed) == normal
+        if (recovered || preferences.getString(last, null) != saved) {
+            val edit = preferences.edit().putString(last, saved)
+            if (recovered) edit.remove(failed)
             edit.apply()
         }
     }
 
-    fun recordFailedAutomaticRoute(context: Context, normal: Boolean, hasAlternate: Boolean) {
+    fun recordFailedAutomaticRoute(context: Context, receiver: String, normal: Boolean, hasAlternate: Boolean) {
         val edit = prefs(context).edit()
-        if (lastAutomaticRouteIsNormal(context) == normal) edit.remove(LAST_ROUTE)
-        if (hasAlternate) edit.putString(FAILED_ROUTE, routeRecord(normal)) else edit.remove(FAILED_ROUTE)
+        val last = "${LAST_ROUTE}_$receiver"
+        val failed = "${FAILED_ROUTE}_$receiver"
+        if (readRoute(context, last) == normal) edit.remove(last)
+        if (hasAlternate) edit.putString(failed, routeRecord(normal)) else edit.remove(failed)
         edit.apply()
     }
 

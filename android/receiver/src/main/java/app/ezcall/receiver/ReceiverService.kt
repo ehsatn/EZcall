@@ -187,25 +187,31 @@ internal class CallAction(val id: String, val command: String, val startedAt: Lo
             (command == "call_dial" && state == "dialing"))
 }
 
-internal class ReceiverCallRecovery(val id: String, private val deadline: Long) {
+internal class ReceiverCallRecovery(val id: String, private val deadline: Long, val persistent: Boolean = false) {
     var confirmedActive = false
     var requested = false
     var ending = false
         private set
+    private var endDeadline = deadline
 
-    fun canQueueEnd(callID: String, now: Long) = id == callID && now < deadline && !ending
+    fun canQueueEnd(callID: String, now: Long) = id == callID && (persistent || now < deadline) && !ending
 
     fun queueEnd(callID: String, now: Long): Boolean {
         if (!canQueueEnd(callID, now)) return false
         ending = true
+        if (persistent) endDeadline = now + WINDOW_MS
         requested = false
         return true
     }
 
     fun nextCommand(now: Long): String? = when {
-        requested || now >= deadline -> null
+        requested || !persistent && now >= deadline || ending && now >= endDeadline -> null
         ending -> "call_end"
         else -> "call_resume"
+    }
+
+    companion object {
+        const val WINDOW_MS = 18_000L
     }
 }
 
@@ -322,6 +328,9 @@ internal class ReceiverService : Service() {
     }
     private var recovery: ReceiverCallRecovery? = null
     private var resumeSupported = false
+    private var persistentCallSupported = false
+    private var ringPresentationSupported = false
+    private var presentedRing: String? = null
     private var supportsAudioRoute = false
     private var supportsAudioRouteV2 = false
     private var dtmfOffered = false
@@ -590,6 +599,10 @@ internal class ReceiverService : Service() {
     fun answer(callID: String, allowMic: Boolean) {
         testLog(callID)?.add("Receiver action: answer, microphoneRequested=$allowMic")
         if (!state.canControlCurrentCall || state.call(callID)?.state != "ringing" || state.pendingCall) return
+        if (!canAnswerWithAudio(callID)) {
+            show(getString(R.string.r_answer_microphone_needed))
+            return
+        }
         state.callError = null
         val microphoneReady = prepareMicrophone(allowMic)
         if (send("call_answer", callID)) {
@@ -607,6 +620,9 @@ internal class ReceiverService : Service() {
         }
     }
 
+    private fun canAnswerWithAudio(id: String) = !persistentCallSupported || state.call(id)?.simulated == true ||
+        state.audioMode != "two_way" || checkSelfPermission(permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
     fun canEnd(callID: String): Boolean {
         val call = state.call(callID)
         if (!state.canEndRealCalls && call?.simulated != true) return false
@@ -622,8 +638,11 @@ internal class ReceiverService : Service() {
         if (recovery?.let { it.id == callID && it.ending } == true) return true
         if (!canEnd(callID)) return false
         state.callError = null
-        recovery?.takeIf { it.id == callID }?.let {
-            if (!it.queueEnd(callID, SystemClock.elapsedRealtime())) return false
+        recovery?.takeIf { it.id == callID }?.let { interrupted ->
+            if (!interrupted.queueEnd(callID, SystemClock.elapsedRealtime())) return false
+            if (interrupted.persistent) handler.postDelayed({
+                if (recovery === interrupted) finishUnconfirmedRecoveryEnd(interrupted)
+            }, ReceiverCallRecovery.WINDOW_MS)
             testStep(ReceiverTestStep.END_QUEUED, callID)
             show("Ending the call…")
             requestCallRecovery()
@@ -1090,6 +1109,8 @@ internal class ReceiverService : Service() {
                 supportsAudioRoute = message.optBoolean("audio_route")
                 supportsAudioRouteV2 = message.optBoolean("audio_route_v2")
                 resumeSupported = message.optBoolean("resume_call")
+                persistentCallSupported = message.optBoolean("persistent_call")
+                ringPresentationSupported = message.optBoolean("ring_presented")
                 if (!audioRetryAcknowledged && message.optBoolean("audio_retry")) {
                     audioRetryAcknowledged = send("audio_retry_support", Companion.id())
                 }
@@ -1234,7 +1255,7 @@ internal class ReceiverService : Service() {
                     updateAudioReadiness()
                 } else {
                     stopPlayback(notifySender = false)
-                    show("Call reconnected.")
+                    show(if (state.call(id)?.state == "active") getString(R.string.r_call_restoring_audio) else "Call reconnected.")
                 }
             }
             "sms" -> {
@@ -1305,7 +1326,7 @@ internal class ReceiverService : Service() {
                 if (preserveMic) stopPlayback(notifySender = false) else stopAudio(notifySender = false)
                 val messageText = if (retrying) "Connecting…" else message.optString("message")
                 if (state.call(id)?.state != "held" || messageText.isNotEmpty()) {
-                    show(messageText.ifEmpty { "Call audio is on the sending phone." }.take(250))
+                    show(messageText.ifEmpty { getString(R.string.r_call_audio_unavailable) }.take(250))
                 }
             }
             "sync_lan", "sync_begin", "sms_batch", "sms_deleted_batch", "sms_unread_batch",
@@ -1348,7 +1369,7 @@ internal class ReceiverService : Service() {
         }
         recovery?.let {
             if (it.id == call.id && call.controlOffered == false) finishRecovery()
-            else if (it.id == call.id) it.confirmedActive = call.state == "active" || call.state == "dialing"
+            else if (it.id == call.id) it.confirmedActive = call.canRecoverControl()
             else if (call.control == null && call.state != "ended") finishRecovery()
         }
         if (call.control != null) {
@@ -1380,7 +1401,7 @@ internal class ReceiverService : Service() {
                 audioIntentID = null
             } else stopAudio()
         }
-        if (recovery?.id == call.id && call.acceptsAudio()) requestCallRecovery()
+        if (recovery?.id == call.id && call.canRecoverControl()) requestCallRecovery()
         updateCallPriority()
         val ringingID = state.inCall?.takeIf { it.state == "ringing" && it.controlOffered != false }?.id
         if (lastCallAlert != ringingID) {
@@ -1395,9 +1416,7 @@ internal class ReceiverService : Service() {
             }
         }
         if (call.state == "ended") {
-            recovery?.takeIf { it.id == call.id }?.let {
-                if (it.ending) finishRecovery("Call ended.") else finishRecovery()
-            }
+            if (recovery?.id == call.id) finishRecovery("Call ended.")
             if (audioID == call.id || audioID == null && audioIntentID == call.id) {
                 val preserveMic = call.control != null && state.managedCalls.values.any { it.control?.owned == true }
                 if (preserveMic) stopPlayback() else stopAudio()
@@ -1900,7 +1919,7 @@ internal class ReceiverService : Service() {
                     testStep(ReceiverTestStep.PLAYBACK_FAILED, id)
                     if (state.call(id)?.simulated == true) {
                         stopAudio()
-                        show("Audio stopped. Continue the call on the sending phone.")
+                        show(getString(R.string.r_call_audio_unavailable))
                     } else {
                         stopPlayback()
                         show("Connecting…")
@@ -2187,10 +2206,16 @@ internal class ReceiverService : Service() {
         smsMessageIDSupported = false
         latestAudioSession = 0
         audioRetryAcknowledged = false
-        val interruptedID = audioID ?: audioIntentID
+        val interruptedCall = state.call(audioID)?.takeIf { it.canRecoverControl() }
+            ?: state.call(audioIntentID)?.takeIf { it.canRecoverControl() }
+            ?: state.inCall?.takeIf { persistentCallSupported && it.canRecoverControl() }
+            ?: state.managedCalls.values.firstOrNull { persistentCallSupported && it.canRecoverControl() }
+        val pendingDial = pendingCall?.takeIf { persistentCallSupported && it.command == "call_dial" }
+        val interruptedID = interruptedCall?.id ?: pendingDial?.id
         if (recovery == null && state.connected && resumeSupported && !leaving && !closing &&
-            interruptedID != null && state.call(interruptedID)?.acceptsAudio() == true) {
-            val interrupted = ReceiverCallRecovery(interruptedID, SystemClock.elapsedRealtime() + 18_000)
+            interruptedID != null) {
+            val interrupted = ReceiverCallRecovery(interruptedID, SystemClock.elapsedRealtime() + ReceiverCallRecovery.WINDOW_MS,
+                persistent = persistentCallSupported && interruptedCall?.simulated != true)
             recovery = interrupted
             if (audioSession != null) {
                 stopPlayback(notifySender = false)
@@ -2201,13 +2226,12 @@ internal class ReceiverService : Service() {
             handler.postDelayed({
                 if (recovery === interrupted) {
                     testStep(ReceiverTestStep.RECOVERY_TIMEOUT, interrupted.id)
-                    if (interrupted.ending) {
-                        val detail = "Call status was not confirmed. Check the sending phone."
-                        state.callError = interrupted.id to detail
-                        finishRecovery(detail)
-                    } else finishRecovery()
+                    if (interrupted.persistent) {
+                        if (!interrupted.ending) show(getString(R.string.r_call_waiting_to_reconnect))
+                    } else if (interrupted.ending) finishUnconfirmedRecoveryEnd(interrupted)
+                    else finishRecovery()
                 }
-            }, 18_000)
+            }, ReceiverCallRecovery.WINDOW_MS)
         } else if (recovery == null || leaving || closing) {
             recovery = null
             state.inCall = null
@@ -2220,13 +2244,18 @@ internal class ReceiverService : Service() {
         state.callError = null
         state.smsReadIssue = 0
         state.managedCalls = recovery?.let { interrupted ->
-            state.managedCalls.filterKeys { it == interrupted.id }
+            state.managedCalls.filter { (id, call) ->
+                id == interrupted.id || interrupted.persistent && call.control?.owned == true && call.canRecoverControl()
+            }
         }.orEmpty()
         if (leaving || closing) {
             locallyAnswered.clear()
         }
         state.callControls = false
         resumeSupported = false
+        persistentCallSupported = false
+        ringPresentationSupported = false
+        presentedRing = null
         state.perSimAccounts = false
         state.canControl = false
         state.canDial = false
@@ -2258,7 +2287,6 @@ internal class ReceiverService : Service() {
         state.networkPending = false
         pendingNetworkID = null
         state.audioMode = "none"
-        state.pendingCall = false
         if (hadUnconfirmedSms || leaving || closing) {
             if (pendingSmsID != null) setSmsStatus(SMS_UNCONFIRMED)
             pendingSmsID = null
@@ -2286,7 +2314,8 @@ internal class ReceiverService : Service() {
         handler.removeCallbacks(syncTimeout)
         lastCallAlert = null
         awaitingSystemCall = null
-        pendingCall = null
+        pendingCall = pendingDial?.takeIf { recovery?.id == it.id }
+        state.pendingCall = pendingCall != null
         if (hadUnconfirmedSms) smsUnconfirmed = true
         alerts.cancel(CALL_ALERT)
         if (state.paired && !leaving && !closing) saveLiveCalls(state.data.closeCallHistory(recovery?.id.orEmpty()))
@@ -2296,10 +2325,17 @@ internal class ReceiverService : Service() {
 
     private var smsUnconfirmed = false
 
+    private fun finishUnconfirmedRecoveryEnd(interrupted: ReceiverCallRecovery) {
+        val detail = "Call status was not confirmed. Check the sending phone."
+        state.callError = interrupted.id to detail
+        finishRecovery(detail)
+    }
+
     private fun requestCallRecovery() {
         handler.removeCallbacks(retryCallRecovery)
         val interrupted = recovery ?: return
         if (!state.connected || !resumeSupported) return
+        if (!interrupted.ending && state.call(interrupted.id) == null && pendingCall?.id == interrupted.id) return
         val command = interrupted.nextCommand(SystemClock.elapsedRealtime()) ?: return
         if (command == "call_end" && !state.canEndRealCalls && state.call(interrupted.id)?.simulated != true) {
             finishRecovery("Call status was not confirmed. Check the sending phone.")
@@ -2310,7 +2346,7 @@ internal class ReceiverService : Service() {
         if (!interrupted.requested) handler.postDelayed(retryCallRecovery, 300)
     }
 
-    private fun finishRecovery(detail: String = "Call audio returned to the sending phone.") {
+    private fun finishRecovery(detail: String = getString(R.string.r_call_connection_lost)) {
         val interrupted = recovery ?: return
         recovery = null
         stopAudio()
@@ -2407,6 +2443,14 @@ internal class ReceiverService : Service() {
         isCurrentCallNotification(callID, lastCallAlert, state.pendingCall) && state.canPresentIncoming(callID) &&
             awaitingSystemCall != callID && systemCalls[callID] == null
 
+    fun ringPresented(callID: String) {
+        val call = state.call(callID) ?: return
+        if (!ringPresentationSupported || presentedRing == callID || !state.connected || !state.canControlCurrentCall ||
+            call.state != "ringing" || call.simulated || call.controlOffered == false || !canAnswerWithAudio(callID) ||
+            alerts.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL) return
+        if (send("ring_presented", callID)) presentedRing = callID
+    }
+
     fun ringFallback(callID: String) {
         val call = state.inCall
         if (awaitingSystemCall != callID || call?.id != callID ||
@@ -2467,6 +2511,12 @@ internal class ReceiverService : Service() {
         val notification = builder.setPublicVersion(public.build()).build()
         notification.flags = notification.flags or Notification.FLAG_INSISTENT
         alerts.notify(CALL_ALERT, notification)
+        if (alerts.getNotificationChannel(callChannel)?.let { it.importance >= NotificationManager.IMPORTANCE_HIGH &&
+                it.sound != null } == true) {
+            handler.postDelayed({
+                if (lastCallAlert == callID && alerts.activeNotifications.any { it.id == CALL_ALERT }) ringPresented(callID)
+            }, 250)
+        }
     }
 
     private fun alertSms(sms: ReceivedSms) {

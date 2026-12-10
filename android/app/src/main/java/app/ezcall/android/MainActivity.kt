@@ -1097,7 +1097,7 @@ class MainActivity : AppCompatActivity() {
                     else requestPhoneRole.launch(roles.createRequestRoleIntent(android.app.role.RoleManager.ROLE_DIALER))
                 }.view), space(top = 12))
                 if (held) panel.addView(surfaceCard(sharingToggle(
-                    getString(R.string.s_linked_call_notice), getString(R.string.s_linked_call_notice_detail),
+                    getString(R.string.s_receiver_rings_first), getString(R.string.s_receiver_rings_first_detail),
                     visibleSummary = null, enabled = true, checked = SenderInCallService.notificationOnlyWhenLinked(this)
                 ) { SenderInCallService.setNotificationOnlyWhenLinked(this, it) }), space(top = 8))
                 if (held) panel.addView(textButton(getString(R.string.s_native_open)) {
@@ -1879,7 +1879,8 @@ class MainActivity : AppCompatActivity() {
         val calibration = RelayState.calibration
         val calibrating = calibration.running || calibration.phase == CallAudioCalibration.Phase.WAITING
         val receivers = pairedReceiverDevices(relay)
-        val receiverId = (receivers.singleOrNull { it.connected } ?: receivers.singleOrNull())?.id
+        val receiverId = receivers.firstOrNull { it.id == calibration.waitingFor }?.id
+            ?: (receivers.singleOrNull { it.connected } ?: receivers.singleOrNull())?.id
         val display = AudioDisplay(audioTitle(), active, configured, audioBusy, paired,
             relay.connected, callSharingReady() && hasPermission(permission.CALL_PHONE),
             paired || (configured && LocalAdb.hasKey()),
@@ -2254,7 +2255,20 @@ class MainActivity : AppCompatActivity() {
                 .setMessage(R.string.s_real_audio_end_first).setPositiveButton(android.R.string.ok, null).show()
             return
         }
-        RelayService.armAudioCalibration()
+        val receivers = RelayService.calibrationReceivers()
+        if (receivers.size <= 1) {
+            RelayService.armAudioCalibration(receivers.singleOrNull())
+            return
+        }
+        val devices = pairedReceiverDevices(RelayState.current).associateBy { it.id }
+        val names = receivers.map { id ->
+            val suffix = id.takeLast(4)
+            devices[id]?.name?.let { getString(R.string.s_paired_device_named, deviceLabel(it), suffix) }
+                ?: getString(R.string.s_paired_device_number, suffix)
+        }
+        ModalSheetBuilder(this).setTitle(R.string.s_calibration_choose_receiver)
+            .setItems(names.toTypedArray()) { _, index -> RelayService.armAudioCalibration(receivers[index]) }
+            .setNegativeButton(R.string.ez_cancel, null).show()
     }
 
     private fun LinearLayout.addManualEchoConfirmation(test: TestCallReport) {

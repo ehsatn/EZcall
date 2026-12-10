@@ -227,7 +227,8 @@ class CallAudioTest {
             rememberedNormal = true, calibratedNormal = false)
         assertFalse(saved.normal)
         assertFalse(saved.canRemember)
-        assertNull(saved.alternate())
+        assertTrue(checkNotNull(saved.alternate()).normal)
+        assertNull(saved.alternate()?.alternate())
 
         val a57Trial = CallAudioRoute.initial("call", false, RealCallAudioTest.Mode.NORMAL, "SM-A576B", "A576BXXU1AZC2",
             calibratedNormal = false)

@@ -122,12 +122,13 @@ internal class CallAudio(private val context: Context, private val events: Event
         }
     }
 
-    fun end(reason: String? = null, restoreHandset: Boolean = true) = post {
+    fun end(reason: String? = null, restoreHandset: Boolean = false) = post {
+        if (restoreHandset && link == null) ensureLink(launch = false)
         endStream(reason, restoreHandset = restoreHandset)
     }
 
     fun setReceiverReady(readiness: Int, silenceHandset: Boolean = false) = post {
-        val current = link ?: return@post
+        val current = (link ?: if (silenceHandset) ensureLink(launch = true) else null) ?: return@post
         val audio = stream
         if (audio == null && !silenceHandset) return@post
         if (audio != null) synchronized(audio) {
@@ -174,7 +175,7 @@ internal class CallAudio(private val context: Context, private val events: Event
 
     fun close() {
         post {
-            endStream(null, restoreHandset = true)
+            endStream(null)
             link?.let(::drop)
         }
         control.shutdown()
@@ -233,7 +234,7 @@ internal class CallAudio(private val context: Context, private val events: Event
                     }
                     AudioBridge.ERROR, AudioBridge.ROUTE_FAILED -> post {
                         if (stream === audio) endStream(String(payload, Charsets.UTF_8).take(160),
-                             routeFailed = type == AudioBridge.ROUTE_FAILED, restoreHandset = true)
+                             routeFailed = type == AudioBridge.ROUTE_FAILED)
                     }
                 }
             }
@@ -259,7 +260,7 @@ internal class CallAudio(private val context: Context, private val events: Event
             current.encoder is NativeCallOpus
         }
         if (current.encoder == null || current.decoder == null) {
-            endStream("Android couldn't start the Opus codec.", restoreHandset = true)
+            endStream("Android couldn't start the Opus codec.")
             return
         }
         events.onAudioStarted(current.attempt, current.key.copyOf(), uplink = injectionOpened,

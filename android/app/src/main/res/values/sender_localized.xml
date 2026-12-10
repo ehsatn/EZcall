@@ -1,4 +1,6 @@
 <resources>
+    <string name="s_receiver_rings_first">Silence Sender when Receiver rings</string>
+    <string name="s_receiver_rings_first_detail">Keep ringing here until ezcall on a linked receiving phone confirms the incoming call alert.</string>
     <string name="s_connection_report_sending">Sending connection report…</string>
     <string name="s_guide_sharing">Choose what your other phone can receive. Android asks for access when you turn a feature on.</string>
     <string name="s_guide_link">Turn on Bluetooth on both phones. Allow Nearby devices on this phone, then scan its QR code from the receiver.</string>
@@ -219,7 +221,7 @@
     <string name="s_audio_media_hybrid">Hybrid · L2CAP or Bluetooth GATT at setup</string>
     <string name="s_audio_media_coc">L2CAP only</string>
     <string name="s_audio_media_wifi">Wi-Fi only</string>
-    <string name="s_audio_coc_unavailable">L2CAP audio is unavailable. Use the sending phone or choose a different call audio connection.</string>
+    <string name="s_audio_coc_unavailable">L2CAP audio is unavailable. Choose a different call audio connection or move the call audio to the Sender.</string>
     <string name="s_audio_wifi_unavailable">Wi-Fi call audio is unavailable. Check that both phones are on the same network or choose a different call audio connection.</string>
     <string name="s_audio_requires_android_13">On this Android version, call audio stays on the Sender. You can continue setup and use call controls, texts and contacts. Relayed call audio requires Android 13 or later and a compatible Sender.</string>
     <string name="s_call_history">Call history</string>

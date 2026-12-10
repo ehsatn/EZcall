@@ -103,6 +103,12 @@ class RelayRecoveryTest {
         assertFalse(recovery.accepts("active-call", now = 21_000L))
     }
 
+    @Test fun persistentRecoveryWaitsForTheSameCallPastTheLegacyWindow() {
+        val recovery = CallRecovery("active-call", disconnectedAt = 1_000L, persistent = true)
+        assertTrue(recovery.accepts("active-call", now = 90_000L))
+        assertFalse(recovery.accepts("different-call", now = 90_000L))
+    }
+
     @Test fun theReceiversOutgoingCallIsRecoverableBeforeAndAfterTheAnswer() {
         val dialing = RelayService.Call("outgoing", "1234567", 0, "dialing", fromReceiver = true)
         assertTrue(dialing.isReceiverDialing)

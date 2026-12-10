@@ -125,6 +125,10 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                     AudioBridge.SHUTDOWN -> {
                         log("Shutdown requested")
                         synchronized(this) {
+                            if (handset.holdingSilence) {
+                                AudioBridge.write(output, AudioBridge.ERROR, ByteArray(0))
+                                return
+                            }
                             media?.close()
                             handset.resumeHandset()
                         }
@@ -138,10 +142,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         } finally {
             runCatching { socket.close() }
             synchronized(this) {
-                owner?.takeIf { it === media }?.let {
-                    stop(it)
-                    handset.resumeHandset()
-                }
+                owner?.takeIf { it === media }?.let(::stop)
             }
             clients.decrementAndGet()
         }
@@ -160,12 +161,10 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             if (opened.isFailure || next.record == null || (!redirect && next.track == null)) {
                 if (opened.exceptionOrNull() is HandsetIsolationException) next.stage = Stage.ISOLATION
                 next.close()
-                if (opened.exceptionOrNull() is HandsetIsolationException) handset.resumeHandset()
                 val reason = when {
                     opened.exceptionOrNull() is HandsetIsolationException -> AudioBridge.HANDSET_ISOLATION_FAILED
                     next.telephonyAudioUnavailable -> AudioBridge.TELEPHONY_AUDIO_UNAVAILABLE
-                    request.fastCapture -> "Call audio is unavailable on the receiver."
-                    else -> "Call audio is on the sending phone."
+                    else -> "Call audio is unavailable on the receiver."
                 }
                 next.send(AudioBridge.ROUTE_FAILED, reason.toByteArray())
                 log("Two-way call audio route unavailable")
@@ -255,6 +254,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 val mode = audio?.mode
                 val inCall = mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_CALL_REDIRECT
                 if (inCall) {
+                    if (requireIsolation && !handset.holdingSilence) handset.keepSilentUntilIdle()
                     if (!interceptionChecked) {
                         if (!checkInterception()) return
                         interceptionChecked = true
@@ -347,8 +347,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 activeRoute = if (mode == AudioBridge.MODE_REDIRECT) "redirect" else "normal"
                 stage = Stage.ISOLATION
                 muteRequested = muteMic || holdHandsetSilence
-                if (requireIsolation) handset.isolate()
-                else if (holdHandsetSilence) handset.keepSilentUntilIdle()
+                if (requireIsolation || holdHandsetSilence) handset.keepSilentUntilIdle()
                 else if (isolateHandset) handset.silence(muteMic)
                 stage = Stage.ENDED
                 send(AudioBridge.ROUTE_ACTIVE, AudioBridge.tagged(next, byteArrayOf(mode.toByte())))
@@ -359,7 +358,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         if (readiness == next) {
                             if ((requireIsolation || holdHandsetSilence) && !handset.isSilent()) {
                                 val isolation = runCatching {
-                                    if (requireIsolation) handset.isolate() else handset.keepSilentUntilIdle()
+                                    handset.keepSilentUntilIdle()
                                 }
                                 if (isolation.isFailure) {
                                     mediaFailed(Stage.ISOLATION, AudioBridge.HANDSET_ISOLATION_FAILED, checkNotNull(isolation.exceptionOrNull()))
@@ -920,6 +919,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private var mutedByRelay = false
         private var micMutedByRelay = false
         private var idleCheck: ScheduledFuture<*>? = null
+        val holdingSilence get() = idleCheck != null
 
         @Suppress("DEPRECATION") // The helper observes carrier call state independently of Wi-Fi routing.
         fun keepSilentUntilIdle() = runCatching {

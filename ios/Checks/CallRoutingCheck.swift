@@ -109,7 +109,9 @@ for signature in ["func callObserver(", "timedOutPerforming action: CXAction)"] 
     expect(method(bridge, signature), "relay?.callPresentationEnded(")
 }
 let hangup = method(relay, "func callHangUp(")
-let queueAssignment = "pendingHangUp = (id, recoveryDeadline, simulated)"
+let queueAssignment = "pendingHangUp = (id, deadline, simulated)"
+expectOrder(hangup, "recoveryCallID == id || sentOutgoingCall?.id == id", queueAssignment)
+expect(hangup, "recoveringPersistentCall ? ContinuousClock.now.advanced(by: .seconds(18)) : recoveryDeadline")
 expect(hangup, queueAssignment)
 let assignmentPattern = try NSRegularExpression(pattern: #"pendingHangUp = (?!nil\b)[^\r\n]*"#)
 let assignments = assignmentPattern.matches(in: relay, range: NSRange(relay.startIndex..., in: relay))
@@ -193,6 +195,13 @@ expect(callStates[1], "closeOutgoingDial(id)")
 expect(method(relay, "func closeOutgoingDial("), "outgoingDial?.id == id")
 
 expect(method(relay, "func beginCallRecovery("), "if let outgoing = sentOutgoingCall")
+let persistentRecovery = method(relay, "private func callRecoveryWindowElapsed(")
+expectOrder(persistentRecovery, "guard recoveringPersistentCall else", "expireCallRecovery()")
+expect(method(relay, "private func resumeCall(_ result:"), "recoveryCallID == result.id")
+let presentation = method(relay, "func ringPresented(")
+expectOrder(presentation, "handshake == .authenticated", #"send(type: "ring_presented""#)
+expect(presentation, "call.simulated != true")
+expectOrder(method(bridge, "func reportIncoming("), "if error == nil", "entries[id]?.incomingPresented = true")
 let events = method(relay, "func handle(_ header:")
 expect(events, "if matchesOutgoing, callReconnecting, call.state == .active")
 expect(events, "!outgoingCallIDs.contains(id) || sentOutgoingCall?.id == id")

@@ -1,4 +1,6 @@
 <resources>
+    <string name="s_receiver_rings_first">بی‌صدا شدن فرستنده پس از زنگ گیرنده</string>
+    <string name="s_receiver_rings_first_detail">فرستنده زنگ می‌زند تا ایزی‌کال روی گوشی گیرندهٔ متصل، ارائهٔ اعلان همین تماس را تأیید کند.</string>
     <string name="s_connection_report_sending">در حال ارسال گزارش اتصال…</string>
     <string name="s_guide_sharing">انتخاب کنید گوشی دیگر چه چیزهایی دریافت کند. با روشن کردن هر قابلیت، اندروید دسترسی لازم را از شما می‌خواهد.</string>
     <string name="s_guide_link">بلوتوث هر دو گوشی را روشن کنید. روی این گوشی اجازهٔ «دستگاه‌های نزدیک» را بدهید، سپس با برنامهٔ گیرنده کد QR را اسکن کنید.</string>
@@ -219,7 +221,7 @@
     <string name="s_audio_media_hybrid">ترکیبی · انتخاب L2CAP یا GATT هنگام شروع</string>
     <string name="s_audio_media_coc">فقط L2CAP</string>
     <string name="s_audio_media_wifi">فقط وای‌فای</string>
-    <string name="s_audio_coc_unavailable">صدای L2CAP در دسترس نیست. از گوشی فرستنده استفاده کنید یا مسیر دیگری برای صدای تماس انتخاب کنید.</string>
+    <string name="s_audio_coc_unavailable">صدای L2CAP در دسترس نیست. مسیر دیگری انتخاب کنید یا صدای تماس را به فرستنده منتقل کنید.</string>
     <string name="s_audio_wifi_unavailable">صدای تماس روی وای‌فای در دسترس نیست. بررسی کنید هر دو گوشی به یک شبکه وصل باشند یا مسیر دیگری برای صدای تماس انتخاب کنید.</string>
     <string name="s_audio_requires_android_13">در این نسخه از اندروید، صدای تماس روی فرستنده می‌ماند. می‌توانید راه‌اندازی را ادامه دهید و از کنترل تماس، پیامک و مخاطبان استفاده کنید. انتقال صدای تماس به اندروید ۱۳ یا جدیدتر و فرستندهٔ سازگار نیاز دارد.</string>
     <string name="s_call_history">تاریخچهٔ تماس</string>

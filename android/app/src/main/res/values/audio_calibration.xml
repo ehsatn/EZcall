@@ -1,4 +1,5 @@
 <resources>
+    <string name="s_calibration_choose_receiver">Choose the receiving phone to test</string>
     <string name="s_calibration_make_call">Make a test call</string>
     <string name="s_calibration_waiting_call">Waiting for your call</string>
     <string name="s_calibration_call_steps">1. From a third phone, call this Android phone’s SIM number.\n\n2. Answer in ezcall on the receiving phone.\n\n3. Keep the call open and follow the listening and speaking prompts on the receiving phone.</string>

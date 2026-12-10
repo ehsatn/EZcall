@@ -91,7 +91,12 @@ import java.text.Collator
 import java.util.Date
 import kotlin.concurrent.thread
 
-internal class IncomingCallActivity : ReceiverActivity()
+internal class IncomingCallActivity : ReceiverActivity() {
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) intent.identifier?.let { ReceiverService.current?.ringPresented(it) }
+    }
+}
 
 internal const val ANSWER_CALL_NOTIFICATION = "app.ezcall.receiver.ANSWER_CALL_NOTIFICATION"
 

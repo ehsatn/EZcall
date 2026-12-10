@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="r_answer_microphone_needed">Allow microphone access in EZcall to answer on this phone.</string>
+    <string name="r_call_restoring_audio">Call reconnected. Restoring audio…</string>
+    <string name="r_call_audio_unavailable">Call audio is unavailable on this phone.</string>
+    <string name="r_call_waiting_to_reconnect">Call connection lost. Waiting to reconnect…</string>
+    <string name="r_call_connection_lost">The call connection was lost.</string>
     <string name="r_call_held">On hold</string>
     <string name="r_call_waiting">Call waiting</string>
     <string name="r_call_hold">Hold call</string>

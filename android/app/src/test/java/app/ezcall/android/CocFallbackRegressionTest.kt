@@ -9,6 +9,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CocFallbackRegressionTest {
+    @Test fun calibratedMediaIsPreferredAndAnExplicitLockStillWins() {
+        val hybrid = CallMediaPreference.HYBRID
+        val select = RelayService.CoCGattRecovery.Companion
+        assertEquals(CallMedia.WIFI, select.selectForAttempt(hybrid, null, true, 100, true, true, CallMedia.WIFI))
+        assertEquals(CallMedia.COC, select.selectForAttempt(hybrid, null, true, 100, false, true, CallMedia.WIFI))
+        assertEquals(CallMedia.GATT, select.selectForAttempt(hybrid, CallMedia.COC, false, 100, false, true, CallMedia.COC))
+        assertEquals(CallMedia.GATT, select.selectForAttempt(CallMediaPreference.GATT, null, true, 100, true, true, CallMedia.WIFI))
+    }
     @Test fun failedCoCOfferDoesNotDelayNewLinkForTheSameReceiver() {
         val lost = ReceiverLink("receiver").apply { cocRetryAfter = 60_000L }
         val reconnected = ReceiverLink(lost.id)
@@ -83,31 +91,31 @@ class CocFallbackRegressionTest {
     }
 
     @Test fun reconnectCanDowngradeAnOldCoCPinWhenGattReturnsFirst() {
-        val select = RelayService.CoCGattRecovery.Companion::selectForAttempt
+        val media = RelayService.CoCGattRecovery.Companion
         val hybrid = CallMediaPreference.HYBRID
-        assertEquals(CallMedia.COC, select(hybrid, CallMedia.COC, false, 0, false, true))
-        val resumed = select(hybrid, CallMedia.COC, false, 96, false, true)
+        assertEquals(CallMedia.COC, media.selectForAttempt(hybrid, CallMedia.COC, false, 0, false, true))
+        val resumed = media.selectForAttempt(hybrid, CallMedia.COC, false, 96, false, true)
         assertEquals(CallMedia.GATT, resumed)
-        assertEquals(CallMedia.GATT, select(hybrid, resumed, true, 96, false, true))
-        assertEquals(CallMedia.COC, select(hybrid, CallMedia.COC, true, 96, false, true))
+        assertEquals(CallMedia.GATT, media.selectForAttempt(hybrid, resumed, true, 96, false, true))
+        assertEquals(CallMedia.COC, media.selectForAttempt(hybrid, CallMedia.COC, true, 96, false, true))
     }
 
     @Test fun forcedGattIgnoresAStaleCoCPinAndWaitsForGatt() {
-        val select = RelayService.CoCGattRecovery.Companion::selectForAttempt
+        val media = RelayService.CoCGattRecovery.Companion
         val gatt = CallMediaPreference.only(CallMedia.GATT)
-        assertEquals(CallMedia.GATT, select(gatt, CallMedia.COC, true, 96, true, true))
-        assertNull(select(gatt, CallMedia.COC, true, 0, true, true))
+        assertEquals(CallMedia.GATT, media.selectForAttempt(gatt, CallMedia.COC, true, 96, true, true))
+        assertNull(media.selectForAttempt(gatt, CallMedia.COC, true, 0, true, true))
     }
 
     @Test fun aCoCCloseDuringStreamTeardownCanDowngradeAtTheNextAttempt() {
-        val select = RelayService.CoCGattRecovery.Companion::selectForAttempt
+        val media = RelayService.CoCGattRecovery.Companion
         val hybrid = CallMediaPreference.HYBRID
-        val stopping = select(hybrid, null, true, 96, false, true)
+        val stopping = media.selectForAttempt(hybrid, null, true, 96, false, true)
         assertEquals(CallMedia.COC, stopping)
-        assertEquals(CallMedia.GATT, select(hybrid, stopping, false, 96, false, true))
-        assertEquals(CallMedia.COC, select(hybrid, stopping, false, 96, false, false))
-        assertEquals(CallMedia.COC, select(CallMediaPreference.COC, stopping, false, 96, true, true))
-        assertEquals(CallMedia.WIFI, select(CallMediaPreference.WIFI, stopping, false, 96, true, true))
+        assertEquals(CallMedia.GATT, media.selectForAttempt(hybrid, stopping, false, 96, false, true))
+        assertEquals(CallMedia.COC, media.selectForAttempt(hybrid, stopping, false, 96, false, false))
+        assertEquals(CallMedia.COC, media.selectForAttempt(CallMediaPreference.COC, stopping, false, 96, true, true))
+        assertEquals(CallMedia.WIFI, media.selectForAttempt(CallMediaPreference.WIFI, stopping, false, 96, true, true))
     }
 
     @Test fun stoppingOnEitherSideOfCallResumeLeavesTheNewControlLinkIndependent() {

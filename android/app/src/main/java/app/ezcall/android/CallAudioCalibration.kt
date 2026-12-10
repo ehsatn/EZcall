@@ -14,6 +14,8 @@ internal class CallAudioCalibration {
         private set
     var route: Route? = null
         private set
+    var waitingFor: String? = null
+        private set
     private var remaining = ArrayDeque<Route>()
     private var listenAt = Long.MAX_VALUE
     private var speakAt = Long.MAX_VALUE
@@ -27,9 +29,13 @@ internal class CallAudioCalibration {
     val uplinkReached get() = uplink
     val directionsVerified get() = downlink && lateDownlink && uplink
 
-    fun arm() {
+    fun arm(receiver: String? = null) {
         reset(Phase.WAITING)
+        waitingFor = receiver
     }
+
+    fun accepts(receiver: String, incoming: Boolean) =
+        phase == Phase.WAITING && waitingFor == receiver && incoming
 
     fun cancel() {
         reset(Phase.IDLE)
@@ -102,6 +108,7 @@ internal class CallAudioCalibration {
     private fun reset(next: Phase) {
         phase = next
         callId = null
+        waitingFor = null
         route = null
         remaining.clear()
         tryOtherModeOnMissingUplink = false

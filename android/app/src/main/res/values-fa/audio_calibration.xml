@@ -1,4 +1,5 @@
 <resources>
+    <string name="s_calibration_choose_receiver">گوشی گیرنده را برای آزمایش انتخاب کنید</string>
     <string name="s_calibration_make_call">یک تماس آزمایشی بگیرید</string>
     <string name="s_calibration_waiting_call">در انتظار تماس شما</string>
     <string name="s_calibration_call_steps">۱. با یک گوشی سوم، به شمارهٔ سیم‌کارت همین گوشی اندرویدی زنگ بزنید.\n\n۲. در برنامهٔ ایزی‌کال روی گوشی گیرنده پاسخ دهید.\n\n۳. تماس را باز نگه دارید و راهنمای گوش‌دادن و صحبت‌کردن را روی گوشی گیرنده دنبال کنید.</string>

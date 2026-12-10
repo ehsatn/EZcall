@@ -7,6 +7,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CallAudioCalibrationTest {
+    @Test fun armedCalibrationAcceptsOnlyAnIncomingCallFromTheSelectedReceiver() {
+        val calibration = CallAudioCalibration()
+        calibration.arm("receiver-a")
+        assertTrue(calibration.accepts("receiver-a", incoming = true))
+        assertFalse(calibration.accepts("receiver-b", incoming = true))
+        assertFalse(calibration.accepts("receiver-a", incoming = false))
+        calibration.cancel()
+        assertFalse(calibration.accepts("receiver-a", incoming = true))
+    }
     private val first = CallAudioCalibration.Route(true, CallMedia.GATT)
     private val second = CallAudioCalibration.Route(false, CallMedia.WIFI)
 

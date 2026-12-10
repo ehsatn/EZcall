@@ -9,13 +9,13 @@ internal data class CallAudioRoute(val callId: String, val normal: Boolean, val 
                     rememberedNormal: Boolean? = null, calibratedNormal: Boolean? = null,
                     manualNormal: Boolean? = null): CallAudioRoute {
             val lockedNormal = normalOnly || (manualNormal == null && SenderFirmware.profile(model, build).automaticNormalOnly)
-            val automatic = trial == null && !lockedNormal && calibratedNormal == null && manualNormal == null
+            val automatic = trial == null && !lockedNormal && manualNormal == null
             val normal = when {
                 trial != null -> trial == RealCallAudioTest.Mode.NORMAL
                 lockedNormal -> true
                 else -> manualNormal ?: calibratedNormal ?: rememberedNormal ?: true
             }
-            return CallAudioRoute(callId, normal, canSwitch = automatic, canRemember = automatic)
+            return CallAudioRoute(callId, normal, canSwitch = automatic, canRemember = automatic && calibratedNormal == null)
         }
     }
 }

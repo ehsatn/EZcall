@@ -59,6 +59,9 @@ internal enum class SenderFirmware(
     fun requestsBalancedLink(receiverRole: String?) =
         this == GALAXY_A17_CALL_DISCOVERY && receiverRole == "iphone_receiver"
 
+    fun gattSendWatchdogDelayMs(timeoutMs: Long, receiverRole: String?) =
+        timeoutMs + if (requestsBalancedLink(receiverRole)) 250L else 0L
+
     fun keepsHandsetMicState(redirect: Boolean, guidedTrial: Boolean) =
         !redirect && (keepNormalMic || (guidedTrial && keepGuidedNormalMic))
 

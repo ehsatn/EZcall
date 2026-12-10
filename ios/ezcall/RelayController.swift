@@ -382,6 +382,8 @@ final class RelayController: NSObject, ObservableObject {
         let sim_phone_accounts: Bool?
         let audio: String
         let resume_call: Bool?
+        let persistent_call: Bool?
+        let ring_presented: Bool?
         let call_controls: Bool?
         let audio_route: Bool?
         let audio_route_v2: Bool?
@@ -887,6 +889,10 @@ final class RelayController: NSObject, ObservableObject {
     private var downlinkPacketMs = 20
     @Published private(set) var muted = false
     private var canResumeCall = false
+    private var supportsPersistentCall = false
+    private var recoveringPersistentCall = false
+    private var recoveryCallID: UUID?
+    private var supportsRingPresentation = false
     private var supportsAudioRedirect = false
     private var supportsAudioRouteV2 = false
     private var queuedAnswer: UUID?
@@ -975,7 +981,7 @@ final class RelayController: NSObject, ObservableObject {
         refreshLiveStatus()
         refreshPasscodes()
         microphone = RelayMicrophonePermission.current
-        if let recoveryDeadline, ContinuousClock.now >= recoveryDeadline { expireCallRecovery() }
+        if let recoveryDeadline, ContinuousClock.now >= recoveryDeadline, !recoveringPersistentCall { expireCallRecovery() }
         if peripheral?.state == .disconnected {
             peripheral = nil
             clearSession()
@@ -2400,6 +2406,10 @@ final class RelayController: NSObject, ObservableObject {
         guard let call = managedCalls[id] ?? activeCall, call.state == .ringing, call.call_control != false, UUID(uuidString: call.id) == id,
               call.managed == true || outgoingDial == nil,
               (handshake == .authenticated && (callControl || call.simulated == true)) || callReconnecting else { return false }
+        guard canAnswerWithAudio(call) else {
+            report("Allow the microphone for ezcall in iPhone Settings to talk on calls.")
+            return false
+        }
         callMuted(false)
         queuedAnswer = id
         if !callReconnecting { sendQueuedAnswer(id) }
@@ -2411,11 +2421,28 @@ final class RelayController: NSObject, ObservableObject {
 
     private func sendQueuedAnswer(_ id: UUID) {
         guard queuedAnswer == id, calls.isAnswering(id), handshake == .authenticated else { return }
+        if let call = managedCalls[id] ?? activeCall, !canAnswerWithAudio(call) {
+            queuedAnswer = nil
+            calls.ended(id, reason: .failed)
+            report("Allow the microphone for ezcall in iPhone Settings to talk on calls.")
+            return
+        }
         send(type: "call_answer", id: id.uuidString.lowercased())
         if handshake == .authenticated {
             queuedAnswer = nil
             logger.info("Sent answer request to Android")
         }
+    }
+
+    private func canAnswerWithAudio(_ call: RelayCall) -> Bool {
+        !supportsPersistentCall || call.simulated == true || audioMode != .twoWay || RelayMicrophonePermission.current == .granted
+    }
+
+    func ringPresented(_ id: UUID) {
+        guard handshake == .authenticated, supportsRingPresentation, callControl,
+              let call = managedCalls[id] ?? activeCall, call.id == id.uuidString.lowercased(),
+              call.state == .ringing, call.call_control != false, call.simulated != true, canAnswerWithAudio(call) else { return }
+        send(type: "ring_presented", id: call.id)
     }
 
     func canEndRelayCall(_ id: UUID) -> Bool {
@@ -2458,9 +2485,10 @@ final class RelayController: NSObject, ObservableObject {
             }
         }
         if handshake != .authenticated, callReconnecting,
-           sentOutgoingCall?.id == id || activeCall.flatMap({ UUID(uuidString: $0.id) }) == id,
+           recoveryCallID == id || sentOutgoingCall?.id == id,
            let recoveryDeadline {
-            pendingHangUp = (id, recoveryDeadline, simulated)
+            let deadline = recoveringPersistentCall ? ContinuousClock.now.advanced(by: .seconds(18)) : recoveryDeadline
+            pendingHangUp = (id, deadline, simulated)
             logger.notice("Queued SIM hangup during Bluetooth recovery")
         }
         if !keepPresentation { clearCallPresentation(id) }
@@ -2514,9 +2542,9 @@ final class RelayController: NSObject, ObservableObject {
         guard sentOutgoingCall?.id != id else { return }
         if queuedAnswer == id { queuedAnswer = nil }
         dialDeadlines.removeValue(forKey: id)?.invalidate()
-        if callReconnecting, activeCall.flatMap({ UUID(uuidString: $0.id) }) == id {
+        if recoveryCallID == id {
             finishCallRecovery()
-            activeCall = nil
+            if activeCall?.id == id.uuidString.lowercased() { activeCall = nil }
         }
     }
 
@@ -3472,18 +3500,23 @@ final class RelayController: NSObject, ObservableObject {
 
     private func beginCallRecovery() -> Bool {
         guard canResumeCall || callReconnecting else { return false }
+        if let recoveryDeadline { return recoveringPersistentCall || ContinuousClock.now < recoveryDeadline }
         let id: UUID
         let address: String
+        let candidate = audioCallID.flatMap { managedCalls[$0] } ?? activeCall
         if let outgoing = sentOutgoingCall {
             (id, address) = (outgoing.id, outgoing.address)
-        } else if let call = activeCall, let callID = UUID(uuidString: call.id), calls.has(callID),
+        } else if let call = candidate, let callID = UUID(uuidString: call.id), calls.has(callID),
                   call.state == .active || call.state == .dialing ||
+                    (call.state == .held && supportsPersistentCall && call.owned) ||
                     (call.state == .ringing && call.simulated != true && (callControl || callReconnecting)) {
             (id, address) = (callID, call.address)
         } else {
             return false
         }
-        if let recoveryDeadline { return ContinuousClock.now < recoveryDeadline }
+        recoveryCallID = id
+        recoveringPersistentCall = supportsPersistentCall && candidate?.simulated != true &&
+            (sentOutgoingCall != nil || candidate?.state != .ringing)
         recoveryDeadline = ContinuousClock.now.advanced(by: .seconds(18))
         callReconnecting = true
         if audioCallID == id {
@@ -3495,16 +3528,31 @@ final class RelayController: NSObject, ObservableObject {
         calls.setReconnecting(id, name: name(for: address), reconnecting: true)
         logger.info("Call waiting for Bluetooth recovery")
         recoveryTask = UIApplication.shared.beginBackgroundTask(withName: "Bluetooth call recovery") { [weak self] in
-            Task { @MainActor in self?.expireCallRecovery() }
+            Task { @MainActor in self?.callRecoveryWindowElapsed() }
         }
-        recoveryTimer = after(18) { $0.expireCallRecovery() }
+        recoveryTimer = after(18) { $0.callRecoveryWindowElapsed() }
         return true
+    }
+
+    private func callRecoveryWindowElapsed() {
+        guard recoveringPersistentCall else {
+            expireCallRecovery()
+            return
+        }
+        recoveryTimer?.invalidate()
+        recoveryTimer = nil
+        if recoveryTask != .invalid {
+            UIApplication.shared.endBackgroundTask(recoveryTask)
+            recoveryTask = .invalid
+        }
     }
 
     private func finishCallRecovery() {
         recoveryTimer?.invalidate()
         recoveryTimer = nil
         recoveryDeadline = nil
+        recoveringPersistentCall = false
+        recoveryCallID = nil
         callReconnecting = false
         if recoveryTask != .invalid {
             UIApplication.shared.endBackgroundTask(recoveryTask)
@@ -3515,9 +3563,10 @@ final class RelayController: NSObject, ObservableObject {
     private func expireCallRecovery() {
         guard callReconnecting else { return }
         queuedAnswer = nil
+        let id = recoveryCallID
         finishCallRecovery()
         stopAudio()
-        if let id = sentOutgoingCall?.id ?? activeCall.flatMap({ UUID(uuidString: $0.id) }) {
+        if let id {
             closeOutgoingDial(id)
             calls.ended(id, reason: .failed)
             if data.endCalls(matching: id.uuidString.lowercased()) { persistLiveCalls() }
@@ -3526,15 +3575,16 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private func requestCallRecovery() {
-        guard !resumeRequested, let recoveryDeadline, let call = activeCall,
-              call.state == .active || call.state == .dialing,
-              let id = UUID(uuidString: call.id), sentOutgoingCall.map({ $0.id == id }) ?? true else { return }
+        guard !resumeRequested, let recoveryDeadline, let id = recoveryCallID,
+              let call = managedCalls[id] ?? activeCall, UUID(uuidString: call.id) == id,
+              call.state == .active || call.state == .dialing || (recoveringPersistentCall && call.state == .held && call.owned),
+              sentOutgoingCall.map({ $0.id == id }) ?? true else { return }
         if sentOutgoingCall?.id == id, !calls.has(id) {
             finishCallRecovery()
             if needsSync { checkForUpdates() }
             return
         }
-        guard canResumeCall, ContinuousClock.now < recoveryDeadline else {
+        guard canResumeCall, (recoveringPersistentCall && supportsPersistentCall) || ContinuousClock.now < recoveryDeadline else {
             expireCallRecovery()
             return
         }
@@ -3543,9 +3593,9 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private func resumeCall(_ result: CallResumed) {
-        guard resumeRequested, let recoveryDeadline, let call = activeCall,
-              UUID(uuidString: call.id) == result.id else { return }
-        guard ContinuousClock.now < recoveryDeadline else {
+        guard resumeRequested, let recoveryDeadline, recoveryCallID == result.id,
+              let call = managedCalls[result.id] ?? activeCall, UUID(uuidString: call.id) == result.id else { return }
+        guard (recoveringPersistentCall && supportsPersistentCall) || ContinuousClock.now < recoveryDeadline else {
             expireCallRecovery()
             return
         }
@@ -4136,6 +4186,8 @@ final class RelayController: NSObject, ObservableObject {
             enhancedCalls = capabilities.call_controls == true
             canDial = capabilities.dial
             canResumeCall = capabilities.resume_call == true
+            supportsPersistentCall = capabilities.persistent_call == true
+            supportsRingPresentation = capabilities.ring_presented == true
             supportsAudioRedirect = capabilities.audio_route == true
             supportsAudioRouteV2 = capabilities.audio_route_v2 == true
             if !enhancedCalls, managedCalls.isEmpty, let currentID = capabilities.active_call_id {
@@ -4411,7 +4463,7 @@ final class RelayController: NSObject, ObservableObject {
             managedCalls.removeValue(forKey: id)
             managedConnectedAt.removeValue(forKey: id)
             if takeoverID == id { takeoverID = nil }
-            if callReconnecting, activeCall?.id == call.id { finishCallRecovery() }
+            if recoveryCallID == id { finishCallRecovery() }
             route(call, isNew: isNew)
         } else {
             managedCalls[id] = call
@@ -4437,6 +4489,7 @@ final class RelayController: NSObject, ObservableObject {
             } else if previous?.owned == true || previous?.state == .ringing {
                 if audioCallID == id { stopAudio() }
                 if takeoverID == id { takeoverID = nil }
+                if recoveryCallID == id { finishCallRecovery() }
                 calls.ended(id, reason: previous?.state == .ringing ? .answeredElsewhere : .remoteEnded)
             }
         }
