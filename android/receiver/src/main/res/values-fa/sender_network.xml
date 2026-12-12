@@ -3,7 +3,6 @@
     <string name="r_sender_phone">گوشی فرستنده</string>
     <string name="r_sender_battery">باتری</string>
     <string name="r_enable_internet">روشن کردن اینترنت</string>
-    <string name="r_sender_hotspot_ready">هات‌اسپات آماده است</string>
     <string name="r_sender_unavailable">در دسترس نیست</string>
     <string name="r_sender_network_pending">در حال تغییر تنظیمات گوشی فرستنده…</string>
     <string name="r_sender_network_failed">تغییر تأیید نشد. پیش از تلاش دوباره، گوشی فرستنده را بررسی کنید.</string>

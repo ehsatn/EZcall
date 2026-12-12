@@ -16,7 +16,7 @@ class ReceiverDataTest {
         val sender = ReceivedContact("sender", "Sender", listOf("1234567"))
         val local = ReceivedContact("local", "Local", listOf("7654321"))
         val sms = ReceivedSms("sms", "1234567", "Test", 1, "in")
-        val call = ReceivedCall("history", "1234567", 1, "ended", false)
+        val call = ReceivedCall("history", "1234567", 1, "ended")
         val data = ReceiverData(messages = listOf(sms), contacts = listOf(sender), deviceContacts = listOf(local),
             smsCursor = SmsCursor(1, 1), importedCalls = listOf(call), callHistoryVersion = "history")
 
@@ -87,7 +87,7 @@ class ReceiverDataTest {
     }
 
     @Test fun explicitPhoneDispositionsWinAndReconnectClosesStaleCalls() {
-        val ringing = ReceivedCall("ringing", "1234567", 1, "ringing", false)
+        val ringing = ReceivedCall("ringing", "1234567", 1, "ringing")
         val active = ringing.copy(id = "active", state = "active")
         val ended = ringing.copy(state = "ended", kind = CallKind.INCOMING)
         assertEquals(CallKind.MISSED, ended.historyKind(ringing, null))
@@ -99,11 +99,10 @@ class ReceiverDataTest {
     }
 
     @Test fun callTonesRespectLegacyReadinessAndManagedOwnership() {
-        val active = ReceivedCall("active", "1234567", 1, "active", false, controlOffered = true)
+        val active = ReceivedCall("active", "1234567", 1, "active", controlOffered = true)
         assertTrue(active.allowsTone(managedControls = false, legacyAudioReady = true))
         assertFalse(active.allowsTone(managedControls = false, legacyAudioReady = false))
         assertFalse(active.copy(controlOffered = false).allowsTone(false, true))
-        assertFalse(active.copy(simulated = true).allowsTone(false, true))
         val managed = active.copy(control = RemoteCallControl("receiver", hold = true, take = false, incoming = false))
         assertTrue(managed.allowsTone(managedControls = true, legacyAudioReady = false))
         assertFalse(managed.copy(control = managed.control?.copy(owner = "other")).allowsTone(true, true))
@@ -132,7 +131,7 @@ class ReceiverDataTest {
         try {
             state.paired = true
             state.connected = true
-            state.inCall = ReceivedCall("new", "", 0, "ringing", false)
+            state.inCall = ReceivedCall("new", "", 0, "ringing")
             assertFalse(state.canPresentIncoming("new"))
             state.canControl = true
             assertTrue(state.canPresentIncoming("new"))
@@ -231,7 +230,7 @@ class ReceiverDataTest {
     }
 
     @Test fun importedHistoryMatchesOneLiveCallAndKeepsItsDuration() {
-        val live = ReceivedCall("live", "1234567", 20_000, "ended", simulated = false, kind = CallKind.OUTGOING)
+        val live = ReceivedCall("live", "1234567", 20_000, "ended", kind = CallKind.OUTGOING)
         val history = live.copy(id = "history:42", date = 19_000, duration = 60)
         val other = live.copy(id = "other", date = 60_000)
         val data = ReceiverData(calls = listOf(live, other), importedCalls = listOf(history))
@@ -239,7 +238,7 @@ class ReceiverDataTest {
     }
 
     @Test fun closingAnInterruptedCallLetsImportedHistoryReplaceIt() {
-        val interrupted = ReceivedCall("interrupted", "1234567", 20_000, "active", false, kind = CallKind.OUTGOING)
+        val interrupted = ReceivedCall("interrupted", "1234567", 20_000, "active", kind = CallKind.OUTGOING)
         val other = interrupted.copy(id = "other", date = 50_000)
         val imported = interrupted.copy(id = "history:42", state = "ended", duration = 60)
         val data = ReceiverData(calls = listOf(interrupted, other), importedCalls = listOf(imported))
@@ -254,20 +253,9 @@ class ReceiverDataTest {
         assertFalse(Wire.validSmsBody("   "))
     }
 
-    @Test fun simulatedCallHasControlsOnlyWhileConnected() {
-        val state = ReceiverState
-        try {
-            state.inCall = ReceivedCall("test", "", 0, "ringing", simulated = true)
-            state.connected = true
-            assertTrue(state.canControlCurrentCall)
-            state.connected = false
-            assertFalse(state.canControlCurrentCall)
-            state.connected = true
-            state.inCall = state.inCall?.copy(simulated = false)
-            assertFalse(state.canControlCurrentCall)
-        } finally {
-            state.connected = false
-            state.inCall = null
-        }
+    @Test fun simulatedCallsFromOlderSendersAreIgnored() {
+        val ringing = org.json.JSONObject().put("type", "call").put("id", "test").put("state", "ringing")
+        assertEquals("test", ringing.call()?.id)
+        org.junit.Assert.assertNull(ringing.put("simulated", true).call())
     }
 }

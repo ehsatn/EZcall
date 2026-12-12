@@ -10,17 +10,12 @@ import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
-import app.ezcall.android.AudioTestLog
 import app.ezcall.android.NativeCallOpus
 import app.ezcall.android.Opus
 import app.ezcall.android.LanPcm
 import app.ezcall.android.PcmLevel
 import app.ezcall.android.PcmCaptureClock
-import app.ezcall.android.ReceiverTestStep
-import app.ezcall.android.TestSignal
-import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.Future
-import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 internal class MicrophoneMute {
@@ -59,21 +54,12 @@ internal class ReceiverAudio(
     private val routing: Future<*>,
     private val onPlaying: () -> Unit,
     private val onError: (Throwable) -> Unit,
-    private val onTestStep: ((ReceiverTestStep) -> Unit)? = null,
     private val onTestDetail: ((String) -> Unit)? = null,
-    private val onTestPlayedPacket: ((Long) -> Unit)? = null,
     private val onCalibrationSpeech: (() -> Unit)? = null,
-    private val testLog: AudioTestLog? = null,
-    private val echoSequence: Long? = null,
     paired: Boolean = false,
     private val directOpus: Boolean = false
 ) {
-    private data class Packet(val bytes: ByteArray, val sequence: Long?)
-
-    // Give the finite test cue room to arrive while Android opens the audio route.
-    private val testDownlink = if (echoSequence != null || testLog != null)
-        ArrayBlockingQueue<Packet>(if (echoSequence != null) 16 else 5) else null
-    private val live = if (testDownlink == null) AdaptiveSpeechPlayback(paired) else null
+    private val live = AdaptiveSpeechPlayback(paired)
     private val devices = Any()
     private var playbackDevice: AudioTrack? = null
     private var recordingDevice: AudioRecord? = null
@@ -93,15 +79,8 @@ internal class ReceiverAudio(
         }
     }
 
-    fun offer(bytes: ByteArray, sequence: Long?, receivedAt: Long, raw: Boolean = false): Boolean {
-        live?.let { return it.offer(bytes, sequence, receivedAt, raw) }
-        val queue = checkNotNull(testDownlink)
-        val packet = Packet(bytes, sequence)
-        if (queue.offer(packet)) return false
-        val dropped = queue.poll() != null
-        queue.offer(packet)
-        return dropped
-    }
+    fun offer(bytes: ByteArray, sequence: Long?, receivedAt: Long, raw: Boolean = false): Boolean =
+        live.offer(bytes, sequence, receivedAt, raw)
 
     fun close() {
         synchronized(devices) {
@@ -110,13 +89,12 @@ internal class ReceiverAudio(
             runCatching { playbackDevice?.pause() }
             runCatching { recordingDevice?.stop() }
         }
-        testDownlink?.clear()
-        live?.clear()
+        live.clear()
     }
 
-    fun discardPlayback() { live?.clear() }
+    fun discardPlayback() { live.clear() }
 
-    fun playbackSummary() = live?.report()
+    fun playbackSummary() = live.report()
 
     private fun play() {
         routing.get()
@@ -129,24 +107,12 @@ internal class ReceiverAudio(
             AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
         ).setAudioFormat(format).setBufferSizeInBytes(maxOf(minimum, Opus.FRAME_BYTES * 3)).build()
-        var decodedFrames = 0
-        var emptyDecodes = 0
-        var writtenFrames = 0
-        var playbackPeak = 0
-        var silentPlaybackFrames = 0
-        val toneSignal = TestSignal()
-        val echoSignal = TestSignal()
-        var cueEnd = Long.MAX_VALUE
-        var echoEnd = Long.MAX_VALUE
-        var samplesWritten = 0L
-        var usingEchoDecoder = false
         try {
-            val nativeDecoder = if (live != null && directOpus) NativeCallOpus.Decoder.openOrNull() else null
-            var decoder: Opus.CallDecoder? = nativeDecoder ?: Opus.Decoder()
+            val nativeDecoder = if (directOpus) NativeCallOpus.Decoder.openOrNull() else null
+            val decoder: Opus.CallDecoder = nativeDecoder ?: Opus.Decoder()
             try {
-                val startFrames = if (live == null) 3 else 1
                 val startThreshold = if (Build.VERSION.SDK_INT >= 31) {
-                    sink.setStartThresholdInFrames(minOf(sink.bufferSizeInFrames, Opus.FRAME_SAMPLES * startFrames))
+                    sink.setStartThresholdInFrames(minOf(sink.bufferSizeInFrames, Opus.FRAME_SAMPLES))
                 } else sink.bufferSizeInFrames
                 synchronized(devices) {
                     if (!running) return
@@ -159,83 +125,14 @@ internal class ReceiverAudio(
                 Log.i("EzcallReceiver", "Downlink codec: $codec")
                 onTestDetail?.invoke("Downlink codec: $codec")
                 onPlaying()
-                if (live != null) {
-                    playLive(sink, checkNotNull(decoder), live, startThreshold)
-                    return
-                }
-                val downlink = checkNotNull(testDownlink)
-                var pcmWritten = false
-                while (running) {
-                    if (testLog != null) {
-                        val played = sink.playbackHeadPosition.toLong() and 0xFFFF_FFFFL
-                        if (played >= cueEnd) {
-                            onTestStep?.invoke(ReceiverTestStep.CUE_PLAYED)
-                            cueEnd = Long.MAX_VALUE
-                        }
-                        if (played >= echoEnd) {
-                            onTestStep?.invoke(ReceiverTestStep.ECHO_PLAYED)
-                            echoEnd = Long.MAX_VALUE
-                        }
-                    }
-                    val packet = downlink.poll(100, TimeUnit.MILLISECONDS) ?: continue
-                    val isEcho = echoSequence != null && packet.sequence != null && packet.sequence >= echoSequence
-                    if (isEcho && !usingEchoDecoder) {
-                        // The tones and returned microphone packets come from different Opus encoders.
-                        val oldDecoder = decoder
-                        decoder = null
-                        oldDecoder?.release()
-                        decoder = Opus.Decoder()
-                        usingEchoDecoder = true
-                    }
-                    val pcm = try {
-                        checkNotNull(decoder).decode(packet.bytes)
-                    } catch (error: Exception) {
-                        onTestStep?.invoke(ReceiverTestStep.DECODE_REJECTED)
-                        throw error
-                    }
-                    if (pcm == null) {
-                        emptyDecodes++
-                        continue
-                    }
-                    decodedFrames++
-                    var offset = 0
-                    while (running && offset < pcm.size) {
-                        val written = sink.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
-                        if (written <= 0) onTestDetail?.invoke("AudioTrack write failed: code=$written")
-                        check(written > 0) { "Call playback write failed ($written)" }
-                        offset += written
-                    }
-                    if (offset == pcm.size) {
-                        writtenFrames++
-                        if (testLog != null) {
-                            val level = PcmLevel.read(pcm)
-                            testLog.remoteWaveform.add(level)
-                            playbackPeak = maxOf(playbackPeak, level.peak)
-                            if (level.peak == 0) silentPlaybackFrames++
-                            samplesWritten += pcm.size / 2
-                            if (isEcho) {
-                                if (echoSignal.observe(level)) echoEnd = samplesWritten
-                            } else if (echoSequence != null && toneSignal.observe(level)) cueEnd = samplesWritten
-                        }
-                        packet.sequence?.let { onTestPlayedPacket?.invoke(it) }
-                        if (!pcmWritten && onTestStep != null) {
-                            pcmWritten = true
-                            onTestDetail?.invoke("AudioTrack first write: routed device type=${sink.routedDevice?.type ?: "unknown"}")
-                            onTestStep.invoke(ReceiverTestStep.PCM_WRITTEN)
-                        }
-                    }
-                }
+                playLive(sink, decoder, live, startThreshold)
             } finally {
-                decoder?.release()
+                decoder.release()
             }
         } finally {
             if (onTestDetail != null) {
                 val underruns = runCatching { sink.underrunCount }.getOrDefault(-1)
-                if (live == null) {
-                    onTestDetail.invoke("AudioTrack totals: decoded=$decodedFrames emptyDecodes=$emptyDecodes PCM writes=$writtenFrames underruns=$underruns silent=$silentPlaybackFrames peak=$playbackPeak/32768")
-                } else {
-                    onTestDetail.invoke("AudioTrack totals: underruns=$underruns")
-                }
+                onTestDetail.invoke("AudioTrack totals: underruns=$underruns")
             }
             synchronized(devices) {
                 playbackDevice = null
@@ -346,9 +243,6 @@ internal class ReceiverAudio(
             AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, buffer.size * 3))
         var recordedFrames = 0
         var encodedPackets = 0
-        var microphonePeak = 0
-        var silentMicrophoneFrames = 0
-        val micSignal = TestSignal()
         val interruption = MicrophoneInterruption()
         var encoder: Opus.Encoder? = null
         fun discardCapturedAudio() {
@@ -441,13 +335,6 @@ internal class ReceiverAudio(
                     }
                     if (!microphoneMute.accepts(capture)) continue
                     recordedFrames++
-                    if (testLog != null) {
-                        val level = PcmLevel.read(buffer)
-                        testLog.localWaveform.add(level)
-                        microphonePeak = maxOf(microphonePeak, level.peak)
-                        if (level.peak == 0) silentMicrophoneFrames++
-                        if (micSignal.observe(level)) onTestStep?.invoke(ReceiverTestStep.MIC_SIGNAL)
-                    }
                     if (sendRaw?.invoke(buffer, capturedAt, capture) == true) {
                         halves.clear()
                         continue
@@ -462,8 +349,7 @@ internal class ReceiverAudio(
                 discardCapturedAudio()
             }
         } finally {
-            val totals = "AudioRecord totals: recordedFrames=$recordedFrames encodedPackets=$encodedPackets"
-            onTestDetail?.invoke(if (testLog == null) totals else "$totals silent=$silentMicrophoneFrames peak=$microphonePeak/32768")
+            onTestDetail?.invoke("AudioRecord totals: recordedFrames=$recordedFrames encodedPackets=$encodedPackets")
             synchronized(devices) {
                 recordingDevice = null
                 source.release()

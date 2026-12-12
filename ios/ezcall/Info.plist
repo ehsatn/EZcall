@@ -43,14 +43,6 @@
     <false/>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>Connect to your Android and receive the calls, SMS, and contacts you share.</string>
-    <key>NSAccessorySetupKitSupports</key>
-    <array>
-        <string>Bluetooth</string>
-    </array>
-    <key>NSAccessorySetupBluetoothServices</key>
-    <array>
-        <string>1C79EA10-64D7-4F93-94EE-881ACB0D5E74</string>
-    </array>
     <key>NSCameraUsageDescription</key>
     <string>Scan the pairing code on your Android.</string>
     <key>NSContactsUsageDescription</key>

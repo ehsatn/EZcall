@@ -8,7 +8,7 @@ internal object UplinkHealth {
     enum class Result { REACHED, UNKNOWN }
 
     data class Record(val result: Result, val redirect: Boolean, val at: Long)
-    data class Overrides(val mode: RealCallAudioTest.Mode? = null, val media: CallMediaPreference? = null)
+    data class Overrides(val mode: CallAudioMode? = null, val media: CallMediaPreference? = null)
 
     private const val PREFS = "call_audio"
     private const val LAST_ROUTE = "last_automatic_route"
@@ -16,23 +16,8 @@ internal object UplinkHealth {
 
     fun result(wire: Int) = if (wire == AudioBridge.CHECK_REACHED) Result.REACHED else Result.UNKNOWN
 
-    fun canLearnRoute(downlinkSubmitted: Boolean, uplinkAuthenticated: Boolean, uplinkConfirmed: Boolean, heardBoth: Boolean) =
-        downlinkSubmitted && (heardBoth || uplinkAuthenticated && uplinkConfirmed)
-
-    fun heard(context: Context, mode: RealCallAudioTest.Mode): RealCallAudioTest.Result? {
-        val record = prefs(context).getString(heardKey(mode), null) ?: return null
-        return RealCallAudioTest.Result.entries.find { record == "${Build.FINGERPRINT}|${it.name}" }
-    }
-
-    fun saveHeard(context: Context, mode: RealCallAudioTest.Mode, result: RealCallAudioTest.Result) {
-        val normal = mode == RealCallAudioTest.Mode.NORMAL
-        val preferences = prefs(context)
-        val edit = preferences.edit().putString(heardKey(mode), "${Build.FINGERPRINT}|${result.name}")
-        if (result == RealCallAudioTest.Result.BOTH && readRoute(context, FAILED_ROUTE) == normal) {
-            edit.remove(FAILED_ROUTE)
-        }
-        edit.apply()
-    }
+    fun canLearnRoute(downlinkSubmitted: Boolean, uplinkAuthenticated: Boolean, uplinkConfirmed: Boolean) =
+        downlinkSubmitted && uplinkAuthenticated && uplinkConfirmed
 
     fun confirmed(context: Context, redirect: Boolean): Boolean =
         prefs(context).getString(confirmedBuildKey(redirect), null) == Build.FINGERPRINT ||
@@ -56,7 +41,7 @@ internal object UplinkHealth {
         val saved = prefs(context).getString("audio_overrides_$receiver", null)
             ?.takeIf { it.startsWith(prefix) }?.removePrefix(prefix) ?: return Overrides()
         return Overrides(
-            RealCallAudioTest.Mode.entries.firstOrNull { it.name == saved.substringBefore('|') },
+            CallAudioMode.entries.firstOrNull { it.name == saved.substringBefore('|') },
             CallMediaPreference.entries.firstOrNull { it.name == saved.substringAfter('|', "") }
         )
     }
@@ -72,22 +57,15 @@ internal object UplinkHealth {
     fun mediaPreference(context: Context, receiver: String): CallMediaPreference =
         overrides(context, receiver).media ?: CallAudio.Setup.mediaPreference(context)
 
-    fun preferredAutomaticRouteIsNormal(context: Context) = preferredAutomaticRoute(
-        lastAutomaticRouteIsNormal(context), readRoute(context, FAILED_ROUTE),
-        heard(context, RealCallAudioTest.Mode.NORMAL), heard(context, RealCallAudioTest.Mode.REDIRECT)
-    )
+    fun preferredAutomaticRouteIsNormal(context: Context) =
+        preferredAutomaticRoute(lastAutomaticRouteIsNormal(context), readRoute(context, FAILED_ROUTE))
 
     fun preferredAutomaticRouteIsNormal(context: Context, receiver: String?) = receiver?.let {
-        preferredAutomaticRoute(readRoute(context, "${LAST_ROUTE}_$it"), readRoute(context, "${FAILED_ROUTE}_$it"), null, null)
+        preferredAutomaticRoute(readRoute(context, "${LAST_ROUTE}_$it"), readRoute(context, "${FAILED_ROUTE}_$it"))
     }
 
-    fun preferredAutomaticRoute(remembered: Boolean?, failed: Boolean?, normal: RealCallAudioTest.Result?,
-                                redirect: RealCallAudioTest.Result?): Boolean? {
-        if (failed != null) return !failed
-        val normalVerified = normal == RealCallAudioTest.Result.BOTH
-        val redirectVerified = redirect == RealCallAudioTest.Result.BOTH
-        return if (normalVerified != redirectVerified) normalVerified else remembered
-    }
+    fun preferredAutomaticRoute(remembered: Boolean?, failed: Boolean?): Boolean? =
+        if (failed != null) !failed else remembered
 
     private fun readRoute(context: Context, key: String): Boolean? =
         when (prefs(context).getString(key, null)) {
@@ -149,7 +127,6 @@ internal object UplinkHealth {
 
     private fun confirmedBuildKey(redirect: Boolean) = if (redirect) "uplink_redirect_build" else "uplink_normal_build"
 
-    private fun heardKey(mode: RealCallAudioTest.Mode) = "heard_${mode.name}"
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }

@@ -4,19 +4,7 @@
     <string name="s_real_audio_redirect">Redirection</string>
     <string name="s_real_audio_third_phone">Nécessite un troisième téléphone.</string>
     <string name="s_real_audio_dial">Depuis un troisième téléphone, appelez le numéro de la SIM de cet émetteur et décrochez sur le récepteur associé.\n\nVous pouvez aussi composer le numéro du troisième téléphone dans ezcall sur le récepteur.</string>
-    <string name="s_real_audio_instructions">Choisissez un mode audio, puis passez un appel.\n\n%1$s\n\nPlacez l’émetteur hors de portée de voix. Parlez à tour de rôle sur le récepteur et le troisième téléphone. Raccrochez, puis indiquez ici qui a entendu clairement.</string>
     <string name="s_real_audio_setup">Connectez le récepteur et activez les alertes, le contrôle et l’audio bidirectionnel des appels avant le test.</string>
     <string name="s_real_audio_end_first">Terminez l’appel en cours avant de lancer le test audio.</string>
-    <string name="s_real_audio_waiting">En attente d’un appel de test · %1$s</string>
-    <string name="s_real_audio_in_call">Appel en cours. Revenez ici après avoir raccroché.</string>
-    <string name="s_real_audio_answer">Enregistrer le résultat</string>
-    <string name="s_real_audio_result_title">Qui a entendu clairement en mode %1$s ?</string>
-    <string name="s_real_audio_both">Les deux côtés ont entendu clairement</string>
-    <string name="s_real_audio_receiver_only">Seul le récepteur a entendu clairement</string>
-    <string name="s_real_audio_third_only">Seul le troisième téléphone a entendu clairement</string>
-    <string name="s_real_audio_neither">Aucun côté n’a entendu clairement</string>
-    <string name="s_real_audio_unavailable">Mode indisponible</string>
-    <string name="s_real_audio_unavailable_detail">L’appel n’est pas resté en mode %1$s. Enregistrez ce résultat. Vous pourrez ensuite réessayer ce mode.</string>
-    <string name="s_real_audio_untested">Non testé</string>
     <string name="s_real_audio_cancel">Annuler le test</string>
 </resources>

@@ -4,6 +4,4 @@
     <string name="s_ui_test_ready">Verifica riproduzione e microfono prima della prima chiamata.</string>
     <string name="s_ui_ready_methods">Metodi di configurazione</string>
     <string name="s_ui_ready_methods_detail">Consulta i metodi disponibili.</string>
-    <string name="s_test_waiting_receiver">In attesa del telefono ricevente</string>
-    <string name="s_test_report_detail">Verifica riproduzione, microfono e ritorno della voce.</string>
 </resources>

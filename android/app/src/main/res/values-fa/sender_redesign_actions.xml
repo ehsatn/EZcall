@@ -1,25 +1,13 @@
 <resources>
     <string name="s_redesign_connected">متصل</string>
     <string name="s_redesign_connected_detail">گوشی دریافت‌کننده · بلوتوث</string>
-    <string name="s_redesign_tips">نکته‌ها و پشتیبانی</string>
-    <string name="s_redesign_cant_hear">صدای طرف مقابل را نمی‌شنوید؟</string>
-    <string name="s_redesign_switch_normal">حالت تماس را از خودکار به عادی تغییر دهید.</string>
-    <string name="s_redesign_change_mode">تغییر حالت تماس</string>
-    <string name="s_redesign_report_telegram">گزارش را در تلگرام با ما به اشتراک بگذارید.</string>
     <string name="s_redesign_pairing_nearby">بلوتوث روشن، گوشی‌ها نزدیک</string>
     <string name="s_redesign_messages_contacts">پیام‌ها و مخاطبان</string>
-    <string name="s_redesign_carrier_charges">ممکن است اپراتور هزینه بگیرد.</string>
     <string name="s_redesign_open_android_settings">باز کردن تنظیمات اندروید</string>
-    <string name="s_redesign_real_call_intro">از یک گوشی سوم به سیم‌کارت این گوشی زنگ بزنید و روی گوشی دریافت‌کننده پاسخ دهید.</string>
-    <string name="s_redesign_test_waiting">در انتظار تماس آزمایشی</string>
-    <string name="s_redesign_floating_detail">برگرداندن صدا به این گوشی</string>
-    <string name="s_redesign_audio_signals">سیگنال‌های صدا</string>
     <string name="s_redesign_telegram_feedback">ارسال بازخورد در تلگرام</string>
     <string name="s_redesign_wallets">کیف پول‌ها</string>
     <string name="s_redesign_qr_countdown">اعتبار تا %1$s دیگر</string>
-    <string name="s_redesign_report_privacy">شامل شماره‌ها، مخاطبان یا پیام‌ها نمی‌شود.</string>
     <string name="s_redesign_connected_to">متصل به %1$s</string>
-    <string name="s_redesign_bluetooth">بلوتوث</string>
     <string name="s_paired_devices">دستگاه‌های جفت‌شده</string>
     <string name="s_paired_device_number">گیرندهٔ %1$s</string>
     <string name="s_device_paused">متوقف</string>

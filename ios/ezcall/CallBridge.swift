@@ -68,10 +68,9 @@ final class CallBridge: NSObject {
         provider.reportCall(with: id, updated: details)
     }
 
-    func reportIncoming(_ id: UUID, address: String, name: String, simulated: Bool, hold: Bool = false,
+    func reportIncoming(_ id: UUID, address: String, name: String, hold: Bool = false,
                         fallback: @escaping @MainActor () -> Void) {
-        let details = update(address: address, name: name, hold: hold, dtmf: !simulated && relay?.enhancedCalls == true)
-        if simulated { details.remoteHandle = CXHandle(type: .generic, value: name) }
+        let details = update(address: address, name: name, hold: hold, dtmf: relay?.enhancedCalls == true)
         if let entry = entries[id] {
             provider.reportCall(with: id, updated: details)
             if entry.incomingPresented { relay?.ringPresented(id) }

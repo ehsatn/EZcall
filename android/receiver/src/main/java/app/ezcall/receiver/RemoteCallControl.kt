@@ -14,7 +14,7 @@ internal fun ReceivedCall.waitsForAnswerAudio(action: String?) = action == "call
     controlOffered != false && control?.owner != "other"
 
 internal fun ReceivedCall.allowsTone(managedControls: Boolean, legacyAudioReady: Boolean): Boolean =
-    state == "active" && !simulated && controlOffered != false &&
+    state == "active" && controlOffered != false &&
         (control?.let { managedControls && it.owned } ?: legacyAudioReady)
 
 internal fun ReceivedCall.historyKind(previous: ReceivedCall?, action: String?): CallKind? = when {

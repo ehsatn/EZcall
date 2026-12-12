@@ -27,7 +27,6 @@
     <string name="s_native_no_recent">No recent calls.</string>
     <string name="s_native_unknown">Unknown caller</string>
     <string name="s_native_role_on">Default</string>
-    <string name="s_native_role_off">Optional · Hold, waiting &amp; transfer</string>
     <string name="s_native_open">Open dial pad</string>
     <string name="s_native_swap">Swap calls</string>
 </resources>

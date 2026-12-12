@@ -18,10 +18,4 @@ class BleAudioMetricsTest {
         assertEquals("received=4 missingInSpan=2 missingAudioMs=40", reception.report(20))
         assertEquals("received=4 missingInSpan=2 missingAudioMs=80", reception.report(40))
     }
-
-    @Test fun intentionalEchoSequenceJumpDoesNotLookLikePacketLoss() {
-        val reception = BleAudioReception()
-        listOf(0L, 1L, 4_096L, 4_098L).forEach { reception.record(it, sequenceBreak = 4_096) }
-        assertEquals("received=4 missingInSpan=1 missingAudioMs=40", reception.report(40))
-    }
 }

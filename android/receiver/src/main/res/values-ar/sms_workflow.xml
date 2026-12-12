@@ -34,7 +34,6 @@
     <string name="sms_pinned">مثبّتة</string>
     <string name="sms_changes_failed">تعذّر تحديث المحادثات.</string>
     <string name="sms_options">خيارات الرسالة</string>
-    <string name="sms_filter_active">تصفية الرسائل</string>
     <string name="sms_manage_selected">إدارة التحديد</string>
     <string name="sms_selected">تم التحديد</string>
     <string name="sms_done">تم</string>
@@ -46,7 +45,6 @@
     <string name="sms_mark_read">وضع علامة مقروء</string>
     <string name="sms_mark_unread">وضع علامة غير مقروء</string>
     <string name="sms_delete">حذف</string>
-    <string name="sms_delete_local">هل تريد حذفها من هذا الهاتف؟ ستبقى الرسائل على هاتف Android المُرسِل.</string>
     <string name="sms_no_match">لا توجد محادثات تطابق عامل التصفية</string>
     <string name="sms_copy_code">نسخ الرمز</string>
     <string name="sms_forward">إعادة توجيه</string>

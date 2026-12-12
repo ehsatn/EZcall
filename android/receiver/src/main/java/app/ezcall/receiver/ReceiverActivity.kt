@@ -63,7 +63,6 @@ import app.ezcall.android.PairKey
 import app.ezcall.android.Support
 import app.ezcall.android.UpdatePrompt
 import app.ezcall.android.UpdateRole
-import app.ezcall.android.AudioWaveformView
 import app.ezcall.android.languageName
 import app.ezcall.android.appearanceName
 import app.ezcall.android.phoneClockContext
@@ -140,9 +139,7 @@ open class ReceiverActivity : AppCompatActivity() {
     private lateinit var settingsScreen: ScrollView
     private lateinit var settingsContent: LinearLayout
     private lateinit var alertsContent: LinearLayout
-    private lateinit var audioTestInstructions: LinearLayout
     private var alertsOpen = false
-    private var audioTestOpen = false
     private lateinit var settingsBack: OnBackPressedCallback
     private lateinit var settingsLinkTitle: TextView
     private lateinit var settingsLinkDetail: TextView
@@ -160,7 +157,6 @@ open class ReceiverActivity : AppCompatActivity() {
     private lateinit var callNotificationSetting: SettingRow
     private var lockScreenSetting: SettingRow? = null
     private lateinit var microphoneSetting: SettingRow
-    private lateinit var audioTestSetting: SettingRow
     private lateinit var pairingScreen: ScrollView
     private lateinit var pairingStatus: TextView
     private lateinit var pairingProgress: LinearProgressIndicator
@@ -247,7 +243,6 @@ open class ReceiverActivity : AppCompatActivity() {
     private var listAttempts: List<SmsAttempt>? = null
     private var renderedTab: Destination? = null
     private var callPanelContents: List<Any?>? = null
-    private var displayedAudioTest: List<Any?>? = null
     private lateinit var callScreen: LinearLayout
     private val floatDashboardAction get() = resources.configuration.fontScale < 1.3f
 
@@ -312,15 +307,13 @@ open class ReceiverActivity : AppCompatActivity() {
         pairingScreen = buildPairingScreen()
         dashboard = buildDashboard(savedInstanceState)
         alertsOpen = savedInstanceState?.getBoolean("alerts") == true
-        audioTestOpen = savedInstanceState?.getBoolean("audioTest") ?: intent.getBooleanExtra("audioTest", false)
         settingsScreen = buildSettings()
         settingsBack = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() {
                 if (setupAlerts) {
                     showSettings(false)
-                } else if (alertsOpen || audioTestOpen) {
+                } else if (alertsOpen) {
                     alertsOpen = false
-                    audioTestOpen = false
                     settingsScreen.scrollTo(0, 0)
                     render()
                 } else showSettings(false)
@@ -335,7 +328,7 @@ open class ReceiverActivity : AppCompatActivity() {
             override fun handleOnBackPressed() = closeDial()
         }
         onBackPressedDispatcher.addCallback(this, dialBack)
-        settingsBack.isEnabled = savedInstanceState?.getBoolean("settings") ?: intent.getBooleanExtra("audioTestReturn", false)
+        settingsBack.isEnabled = savedInstanceState?.getBoolean("settings") == true
         content.addView(pairingScreen, FrameLayout.LayoutParams(-1, -1))
         content.addView(dashboard, FrameLayout.LayoutParams(-1, -1))
         content.addView(settingsScreen, FrameLayout.LayoutParams(-1, -1))
@@ -357,9 +350,6 @@ open class ReceiverActivity : AppCompatActivity() {
             setIntent(intent)
             render()
             return
-        }
-        if (intent.getBooleanExtra("audioTestReturn", false)) {
-            if (intent.getBooleanExtra("audioTest", false)) showAudioTestSettings() else showSettings(true)
         }
         openDialRequest(intent)
     }
@@ -432,7 +422,6 @@ open class ReceiverActivity : AppCompatActivity() {
     private fun showSettings(show: Boolean) {
         setupAlerts = false
         alertsOpen = false
-        audioTestOpen = false
         if (show) {
             closeDial()
             settingsScreen.scrollTo(0, 0)
@@ -834,7 +823,6 @@ open class ReceiverActivity : AppCompatActivity() {
         outState.putIntArray("scrollOffsets", scrollOffsets)
         outState.putBoolean("settings", settingsBack.isEnabled)
         outState.putBoolean("alerts", alertsOpen)
-        outState.putBoolean("audioTest", audioTestOpen)
         outState.putBoolean("awaitingPair", awaitingPair)
         outState.putBoolean("setupAlerts", setupAlerts)
         outState.putBoolean("nearbyDenied", nearbyDenied)
@@ -869,10 +857,7 @@ open class ReceiverActivity : AppCompatActivity() {
         if (this is IncomingCallActivity) {
             val id = intent.identifier
             val call = state.call(id)
-            val test = state.audioTest?.takeIf { it.id == id }
-            if (state.paired && test != null && call?.state != "ringing") {
-                renderAudioTestCall(test, call?.state == "active")
-            } else if (state.paired && id != null && (call != null || ReceiverService.current?.isDialing(id) == true)) {
+            if (state.paired && id != null && (call != null || ReceiverService.current?.isDialing(id) == true)) {
                 renderCall()
             } else finishAndRemoveTask()
             return
@@ -1124,15 +1109,13 @@ open class ReceiverActivity : AppCompatActivity() {
     private fun renderCall() {
         val call = if (this is IncomingCallActivity) {
             state.call(intent.identifier) ?: intent.identifier?.let {
-                ReceivedCall(it, intent.getStringExtra("address").orEmpty(), 0, "dialing", false)
+                ReceivedCall(it, intent.getStringExtra("address").orEmpty(), 0, "dialing")
             }
         } else state.inCall
         val name = call?.let {
             val dialName = if (this is IncomingCallActivity) intent.getStringExtra("name") else null
             dialName ?: state.data.name(it.address, getString(R.string.r_unknown))
         }
-        val test = state.audioTest?.takeIf { call?.id == it.id }?.log
-        val checklist = test?.audioChecks()
         val canEnd = call?.let { ReceiverService.current?.canEnd(it.id) } == true
         val canTone = call?.let { ReceiverService.current?.canSendTone(it.id) } == true
         val canReply = call?.let { ReceiverService.current?.canReplyToCall(it.id) } == true
@@ -1141,14 +1124,14 @@ open class ReceiverActivity : AppCompatActivity() {
             ?: when {
                 call == null -> ""
                 state.pendingCall || !state.connected -> receiverNotice(state.detail)
-                !canEnd && !state.canEndRealCalls && !call.simulated && canOperate(call) -> getString(R.string.r_end_on_sender)
+                !canEnd && !state.canEndRealCalls && canOperate(call) -> getString(R.string.r_end_on_sender)
                 call.state != "ringing" && !state.syncing -> receiverNotice(state.detail)
                     .takeUnless { it == getString(R.string.r_synced) }.orEmpty()
                 else -> ""
             }
         val locked = this is IncomingCallActivity && getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val callContents = listOf(call, name, state.pendingCall, state.canControlCurrentCall, callDetail,
-            state.microphoneOffered, state.microphoneAvailable, state.microphoneLive, checklist, locked,
+            state.microphoneOffered, state.microphoneAvailable, state.microphoneLive, locked,
             state.connected, state.canControl, state.callControls, state.managedCalls, state.inCall?.id,
             state.callTransport, canEnd, canTone, canReply, ending)
         if (this !is IncomingCallActivity) presentRingingCall { closeDial() }
@@ -1206,7 +1189,6 @@ open class ReceiverActivity : AppCompatActivity() {
     private fun canOperate(call: ReceivedCall) = call.control?.owned != false || call.state == "ringing"
 
     private fun callStatus(call: ReceivedCall) = when {
-        call.simulated -> R.string.r_settings_audio_test
         call.state == "dialing" -> R.string.r_calling
         call.state == "held" -> R.string.r_call_held
         call.state == "ringing" && state.managedCalls.values.any { it.state == "active" } -> R.string.r_call_waiting
@@ -1260,7 +1242,6 @@ open class ReceiverActivity : AppCompatActivity() {
         val status = callStatus(call)
         val pending = state.pendingCall || ending
         toolbar.visibility = View.GONE
-        displayedAudioTest = null
         callScreen.setBackgroundColor(getColor(R.color.receiver_call_surface))
         ViewCompat.setAccessibilityPaneTitle(callScreen, getString(status))
         ViewCompat.setAccessibilityPaneTitle(callPanel, null)
@@ -1307,7 +1288,7 @@ open class ReceiverActivity : AppCompatActivity() {
         addView(column().apply {
             gravity = Gravity.CENTER_HORIZONTAL
             setPaddingRelative(dp(20), dp(20), dp(20), dp(20))
-            val known = !call.simulated && name.isNotBlank() && name != call.address && call.address.isNotBlank()
+            val known = name.isNotBlank() && name != call.address && call.address.isNotBlank()
             val avatar = if (known) {
                 label(initials(name).take(1), R.style.TextAppearance_ezcall_HeadlineMedium, ink).apply {
                     gravity = Gravity.CENTER
@@ -1317,7 +1298,6 @@ open class ReceiverActivity : AppCompatActivity() {
             } else badge(R.drawable.ic_call, MaterialR.attr.colorSurface, ink)
             addView(avatar, LinearLayout.LayoutParams(dp(64), dp(64)))
             val title = when {
-                call.simulated -> getString(R.string.r_audio_test_sender)
                 name.isNotBlank() && name != call.address -> name
                 call.address.isNotBlank() -> receiverNumberDisplay(call.address)
                 else -> getString(R.string.r_unknown)
@@ -1346,7 +1326,7 @@ open class ReceiverActivity : AppCompatActivity() {
             val notice = when {
                 detail.isNotBlank() -> detail
                 pending -> getString(R.string.r_wait_sender)
-                lockedIncoming && !call.simulated -> getString(R.string.r_call_from_sender)
+                lockedIncoming -> getString(R.string.r_call_from_sender)
                 call.state == "active" && call.control?.owned == false -> getString(R.string.r_audio_sender)
                 else -> ""
             }
@@ -1442,119 +1422,6 @@ open class ReceiverActivity : AppCompatActivity() {
                     }
                 }.show()
         }, fullWidth(top = 8))
-    }
-
-    private fun renderAudioTestCall(test: ReceiverAudioTest, active: Boolean) {
-        val checks = test.log.audioChecks()
-        val passed = checks.all { it }
-        val voiceCheck = checks.first()
-        val callStatus = if (active && (!state.connected || state.pendingCall)) receiverNotice(state.detail) else ""
-        val display = listOf(test.id, active, checks, state.connected, state.pendingCall, callStatus)
-        if (displayedAudioTest == display) return
-        displayedAudioTest = display
-        callPanelContents = null
-        toolbar.visibility = View.VISIBLE
-        callFooter.isVisible = false
-        ViewCompat.setAccessibilityPaneTitle(callScreen, null)
-        callScreen.setBackgroundColor(color(MaterialR.attr.colorSurface))
-        callPanel.setCardBackgroundColor(color(MaterialR.attr.colorSurface))
-        callPanel.removeAllViews()
-        callPanel.visibility = View.VISIBLE
-        callPanel.addView(column().apply {
-            setPaddingRelative(dp(24), dp(16), dp(24), dp(24))
-            when {
-                passed -> addView(audioTestHero(R.drawable.receiver_check, R.string.r_audio_test_complete,
-                    R.string.r_audio_test_passed, R.string.r_audio_test_passed_detail), fullWidth())
-                !active -> addView(audioTestHero(R.drawable.receiver_mic, R.string.ez_test_auto_incomplete,
-                    R.string.r_audio_test_incomplete, R.string.r_audio_test_incomplete_detail), fullWidth())
-                else -> addView(audioTestHero(if (voiceCheck) R.drawable.receiver_mic else R.drawable.ic_call,
-                    R.string.r_audio_test_active, if (voiceCheck) R.string.r_audio_test_check_voice else R.string.r_audio_test_check_audio,
-                    if (voiceCheck) R.string.r_audio_test_voice_detail else R.string.r_audio_test_instructions), fullWidth())
-            }
-            if (active && !passed) {
-                if (callStatus.isNotBlank()) addView(label(callStatus, R.style.TextAppearance_ezcall_BodyMedium,
-                    MaterialR.attr.colorOnSurfaceVariant).apply {
-                    accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                }, fullWidth(top = 12))
-                addView(audioTestCard {
-                    addView(heading(getString(R.string.r_audio_test_levels), R.style.TextAppearance_ezcall_TitleMedium))
-                    val wave = if (voiceCheck) test.log.localWaveform else test.log.remoteWaveform
-                    addView(label(getString(if (voiceCheck) R.string.ez_test_own_wave else R.string.ez_test_incoming_wave),
-                        R.style.TextAppearance_ezcall_BodyMedium, MaterialR.attr.colorOnSurfaceVariant), fullWidth(top = 6))
-                    addView(AudioWaveformView(this@ReceiverActivity, wave, color(androidx.appcompat.R.attr.colorPrimary), live = true)
-                        .apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
-                        LinearLayout.LayoutParams(-1, dp(38)))
-                }, fullWidth(top = 16))
-            }
-            addView(audioTestCard {
-                if (active || passed) {
-                    addView(heading(getString(R.string.r_audio_test_checks), R.style.TextAppearance_ezcall_TitleMedium))
-                    val titles = listOf(R.string.r_audio_test_tone, R.string.r_audio_test_mic, R.string.r_audio_test_echo)
-                    val waiting = listOf(R.string.ez_test_wait_tone, R.string.ez_test_wait_mic, R.string.ez_test_wait_echo)
-                    titles.forEachIndexed { index, title ->
-                        addAudioTestCheck(title, when {
-                            passed -> R.string.r_audio_test_check_confirmed
-                            checks[index] -> R.string.r_audio_test_detected
-                            else -> waiting[index]
-                        })
-                    }
-                } else {
-                    addAudioTestCheck(R.string.r_audio_test_two_way, R.string.r_audio_test_unconfirmed)
-                    addView(heading(getString(R.string.r_audio_test_before_retry), R.style.TextAppearance_ezcall_TitleMedium), fullWidth(top = 16))
-                    addView(label(getString(R.string.r_audio_test_retry_detail), R.style.TextAppearance_ezcall_BodyMedium), fullWidth(top = 6))
-                }
-            }, fullWidth(top = 16))
-            if (active && !passed) {
-                addView(button(getString(R.string.r_audio_test_end), 0, danger = true) {
-                    ReceiverService.current?.end(test.id)
-                }.apply { isEnabled = state.canControlCurrentCall && !state.pendingCall }, fullWidth(top = 12))
-            } else {
-                addView(button(getString(if (passed) R.string.r_audio_test_done else R.string.r_audio_test_retry), 0) {
-                    leaveAudioTest(instructions = !passed)
-                }, fullWidth(top = 12))
-                addView(button(getString(if (passed) R.string.r_audio_test_again else R.string.r_audio_test_back), 0, secondary = true) {
-                    leaveAudioTest(instructions = passed)
-                }, fullWidth(top = 12))
-            }
-        })
-        ViewCompat.setAccessibilityPaneTitle(callPanel, getString(when {
-            passed -> R.string.r_audio_test_passed
-            active -> R.string.r_audio_test_active
-            else -> R.string.r_audio_test_incomplete
-        }))
-    }
-
-    private fun leaveAudioTest(instructions: Boolean) {
-        startActivity(Intent(this, ReceiverActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            .putExtra("audioTest", instructions).putExtra("audioTestReturn", true))
-        finishAndRemoveTask()
-    }
-
-    private fun audioTestCard(accent: Boolean = false, items: LinearLayout.() -> Unit) = card(24).apply {
-        setCardBackgroundColor(color(if (accent) MaterialR.attr.colorPrimaryContainer else MaterialR.attr.colorSurfaceContainerLow))
-        addView(column().apply {
-            setPaddingRelative(dp(20), dp(20), dp(20), dp(20))
-            items()
-        })
-    }
-
-    private fun audioTestHero(icon: Int, caption: Int, title: Int, detail: Int) = audioTestCard(accent = true) {
-        val ink = MaterialR.attr.colorOnPrimaryContainer
-        addView(badge(icon, MaterialR.attr.colorSurface, ink), LinearLayout.LayoutParams(dp(48), dp(48)))
-        addView(label(getString(caption), R.style.TextAppearance_ezcall_LabelMedium, ink), fullWidth(top = 12))
-        addView(heading(getString(title), R.style.TextAppearance_ezcall_HeadlineMedium, ink).apply {
-            typeface = Typeface.create(typeface, 500, false)
-        }, fullWidth(top = 8))
-        addView(label(getString(detail), R.style.TextAppearance_ezcall_BodyMedium, ink).apply { textSize = 15f }, fullWidth(top = 8))
-    }
-
-    private fun LinearLayout.addAudioTestCheck(title: Int, detail: Int) {
-        addView(column().apply {
-            setPaddingRelative(dp(16), dp(8), dp(16), dp(6))
-            addView(heading(getString(title), R.style.TextAppearance_ezcall_TitleSmall))
-            addView(label(getString(detail), R.style.TextAppearance_ezcall_BodyMedium, MaterialR.attr.colorOnSurfaceVariant))
-        }, fullWidth(top = 12))
     }
 
     private fun smsOptions() {
@@ -1858,9 +1725,6 @@ open class ReceiverActivity : AppCompatActivity() {
                 addView(settingsGroup {
                     addView(SettingRow(R.drawable.ic_notifications, getString(R.string.r_calls_and_alerts),
                         opensPage = true, click = ::showAlerts).apply { updateDetail(getString(R.string.r_calls_and_alerts_detail)) })
-                    audioTestSetting = SettingRow(R.drawable.receiver_mic, getString(R.string.r_settings_audio_test),
-                        opensPage = true, click = ::showAudioTestSettings)
-                    addView(audioTestSetting)
                 }, fullWidth(top = 6, bottom = 18))
             }
             addView(pairedSettings)
@@ -1913,17 +1777,14 @@ open class ReceiverActivity : AppCompatActivity() {
             }
         }
         alertsContent = buildAlerts()
-        audioTestInstructions = buildAudioTestInstructions()
         addView(column().apply {
             addView(settingsContent, fullWidth())
             addView(alertsContent, fullWidth())
-            addView(audioTestInstructions, fullWidth())
         })
     }
 
     private fun showAlerts() {
         alertsOpen = true
-        audioTestOpen = false
         settingsScreen.scrollTo(0, 0)
         render()
     }
@@ -2039,18 +1900,11 @@ open class ReceiverActivity : AppCompatActivity() {
     }
 
     private fun renderSettings(paired: Boolean) {
-        if (!paired) {
-            alertsOpen = false
-            audioTestOpen = false
-        }
-        settingsContent.isVisible = !alertsOpen && !audioTestOpen
+        if (!paired) alertsOpen = false
+        settingsContent.isVisible = !alertsOpen
         alertsContent.isVisible = alertsOpen
-        audioTestInstructions.isVisible = audioTestOpen
-        ViewCompat.setAccessibilityPaneTitle(settingsScreen, getString(when {
-            alertsOpen -> R.string.r_calls_and_alerts
-            audioTestOpen -> R.string.r_settings_audio_test
-            else -> R.string.ez_settings
-        }))
+        ViewCompat.setAccessibilityPaneTitle(settingsScreen,
+            getString(if (alertsOpen) R.string.r_calls_and_alerts else R.string.ez_settings))
         pairedSettings.isVisible = paired
         forgetSettings.isVisible = paired
         settingsConnectionCard.isVisible = paired
@@ -2109,8 +1963,6 @@ open class ReceiverActivity : AppCompatActivity() {
         networkNote.isVisible = networkMessage != 0
         if (networkMessage != 0) networkNote.updateText(getString(networkMessage))
         if (alertsOpen) renderAlerts()
-        audioTestSetting.updateDetail(state.audioTest?.let { getString(audioTestStatus(it)) }
-            ?: getString(R.string.r_check_call_audio))
     }
 
     private fun renderAlerts() {
@@ -2127,20 +1979,6 @@ open class ReceiverActivity : AppCompatActivity() {
 
     private fun permissionStatus(allowed: Boolean) = getString(if (allowed) R.string.r_permission_on else R.string.r_permission_off)
 
-    private fun audioTestStatus(test: ReceiverAudioTest) = when {
-        test.log.audioChecks().all { it } -> R.string.r_audio_test_passed
-        state.inCall?.id == test.id -> R.string.r_audio_test_running
-        else -> R.string.ez_test_auto_incomplete
-    }
-
-    private fun showAudioTestSettings() {
-        alertsOpen = false
-        audioTestOpen = true
-        settingsBack.isEnabled = true
-        settingsScreen.scrollTo(0, 0)
-        render()
-    }
-
     private fun shareCallAudioReport() {
         val report = lastCallAudioReport()
         if (report == null) {
@@ -2152,21 +1990,6 @@ open class ReceiverActivity : AppCompatActivity() {
             .putExtra(Intent.EXTRA_SUBJECT, getString(R.string.r_share_call_audio_report))
             .putExtra(Intent.EXTRA_TEXT, report)
         startActivity(Intent.createChooser(share, getString(R.string.r_share_call_audio_report)))
-    }
-
-    private fun buildAudioTestInstructions() = column().apply {
-        setPaddingRelative(dp(24), dp(16), dp(24), dp(24))
-        addView(audioTestHero(R.drawable.receiver_mic, R.string.r_audio_test_receiver,
-            R.string.r_settings_audio_test, R.string.r_audio_test_intro), fullWidth())
-        addView(audioTestCard {
-            addView(heading(getString(R.string.r_audio_test_how), R.style.TextAppearance_ezcall_TitleMedium))
-            addView(label(getString(R.string.r_audio_test_step_sender), R.style.TextAppearance_ezcall_BodyMedium), fullWidth(top = 10))
-            addView(label(getString(R.string.r_audio_test_step_receiver), R.style.TextAppearance_ezcall_BodyMedium), fullWidth(top = 10))
-            addView(label(getString(R.string.r_audio_test_automatic), R.style.TextAppearance_ezcall_BodyMedium,
-                MaterialR.attr.colorOnSurfaceVariant), fullWidth(top = 10))
-        }, fullWidth(top = 16))
-        addView(label(getString(R.string.r_audio_test_waiting), R.style.TextAppearance_ezcall_BodyMedium,
-            MaterialR.attr.colorOnSurfaceVariant), fullWidth(top = 16))
     }
 
     private fun openNotifications() {
@@ -2767,7 +2590,7 @@ open class ReceiverActivity : AppCompatActivity() {
 
     private fun microphone(action: (Boolean) -> Unit) {
         val granted = microphoneAllowed()
-        val needsMic = state.microphoneOffered || state.audioMode == "two_way" || state.inCall?.simulated == true
+        val needsMic = state.microphoneOffered || state.audioMode == "two_way"
         if (!needsMic || granted) action(needsMic && granted)
         else {
             micAction = action

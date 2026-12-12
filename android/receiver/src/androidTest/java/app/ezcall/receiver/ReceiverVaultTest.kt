@@ -71,7 +71,7 @@ class ReceiverVaultTest {
             assertEquals(data, reopened.load())
             val base = directory.resolve("relay.json")
             val before = base.readText()
-            val live = data.copy(calls = listOf(ReceivedCall("live", "123", 44, "ended", false)))
+            val live = data.copy(calls = listOf(ReceivedCall("live", "123", 44, "ended")))
             reopened.saveLiveCalls(live)
             assertEquals(before, base.readText())
             assertEquals(live, ReceiverVault(context).load())

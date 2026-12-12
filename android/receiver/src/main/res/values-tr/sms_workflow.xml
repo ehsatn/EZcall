@@ -34,7 +34,6 @@
     <string name="sms_pinned">Sabitlendi</string>
     <string name="sms_changes_failed">Konuşmalar güncellenemedi.</string>
     <string name="sms_options">Mesaj seçenekleri</string>
-    <string name="sms_filter_active">Mesajları filtrele</string>
     <string name="sms_manage_selected">Seçimi yönet</string>
     <string name="sms_selected">Seçili</string>
     <string name="sms_done">Bitti</string>
@@ -46,7 +45,6 @@
     <string name="sms_mark_read">Okundu olarak işaretle</string>
     <string name="sms_mark_unread">Okunmadı olarak işaretle</string>
     <string name="sms_delete">Sil</string>
-    <string name="sms_delete_local">Bu telefondan silinsin mi? Mesajlar gönderen Android telefonda kalır.</string>
     <string name="sms_no_match">Bu filtreye uyan konuşma yok</string>
     <string name="sms_copy_code">Kodu kopyala</string>
     <string name="sms_forward">İlet</string>

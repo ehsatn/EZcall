@@ -1,5 +1,4 @@
 <resources>
-    <string name="r_pair_intro">SIM kartınızın takılı olduğu Android telefondan arama ve mesaj alın.</string>
     <string name="r_call_brand">EZcall</string>
     <string name="r_calling">Aranıyor…</string>
     <string name="r_history_outgoing">Giden</string>
@@ -8,9 +7,7 @@
     <string name="r_calling_settings">Arama</string>
     <string name="r_calls_and_alerts">Aramalar ve uyarılar</string>
     <string name="r_calls_and_alerts_detail">Bildirimler, kilit ekranı ve mikrofon</string>
-    <string name="r_check_call_audio">Hoparlörü ve mikrofonu kontrol edin</string>
     <string name="r_app_settings">Uygulama</string>
-    <string name="r_keypad">Tuş takımı</string>
     <string name="r_incomplete_number">Telefon numarasının tamamını girin.</string>
     <string name="r_sms_via_sender">Gönderen telefon üzerinden SMS</string>
     <string name="r_text_message">Kısa mesaj</string>

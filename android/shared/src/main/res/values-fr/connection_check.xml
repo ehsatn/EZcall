@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="ez_link_check_title">Tester la connexion</string>
-    <string name="ez_link_check_hint">Vérifiez le Bluetooth et la liaison sécurisée avec l’autre téléphone.</string>
     <string name="ez_link_check_testing">Test en cours : %1$s</string>
     <string name="ez_link_check_attempt">Tentative %1$d · %2$s : %3$s (%4$d ms)</string>
     <string name="ez_link_check_ready">Réglages du téléphone</string>
@@ -23,8 +21,4 @@
     <string name="ez_link_check_link_lost">La liaison Bluetooth a été interrompue</string>
     <string name="ez_link_check_timeout">Le délai d’attente a expiré</string>
     <string name="ez_link_check_send_failed">L’envoi du message de test a échoué</string>
-    <string name="ez_link_check_send">Envoyer le rapport de test</string>
-    <string name="ez_link_check_consent">Envoyer à EZcall le modèle du téléphone, les versions de l’application et du système, les réglages Bluetooth et de batterie et les résultats du test pour améliorer la connexion ? Le rapport ne contient ni contacts, ni numéros, ni messages, ni adresses Bluetooth, ni clés d’association.</string>
-    <string name="ez_link_check_sent">Rapport de test envoyé.</string>
-    <string name="ez_link_check_failed">Impossible d’envoyer le rapport de test. Réessayez.</string>
 </resources>

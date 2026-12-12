@@ -1,25 +1,13 @@
 <resources>
     <string name="s_redesign_connected">Connesso</string>
     <string name="s_redesign_connected_detail">Telefono ricevente · Bluetooth</string>
-    <string name="s_redesign_tips">Consigli e assistenza</string>
-    <string name="s_redesign_cant_hear">Non riesci a sentire l’altra persona?</string>
-    <string name="s_redesign_switch_normal">Passa dalla modalità di chiamata Automatica a Normale.</string>
-    <string name="s_redesign_change_mode">Cambia modalità di chiamata</string>
-    <string name="s_redesign_report_telegram">Condividi il registro con noi su Telegram.</string>
     <string name="s_redesign_pairing_nearby">Bluetooth attivo · Telefoni vicini</string>
     <string name="s_redesign_messages_contacts">Messaggi e contatti</string>
-    <string name="s_redesign_carrier_charges">Il gestore potrebbe applicare costi.</string>
     <string name="s_redesign_open_android_settings">Apri le impostazioni Android</string>
-    <string name="s_redesign_real_call_intro">Chiama la SIM di questo telefono da un terzo telefono e rispondi sul ricevitore.</string>
-    <string name="s_redesign_test_waiting">In attesa di una chiamata di prova</string>
-    <string name="s_redesign_floating_detail">Riporta l’audio su questo telefono</string>
-    <string name="s_redesign_audio_signals">Segnali audio</string>
     <string name="s_redesign_telegram_feedback">Invia feedback su Telegram</string>
     <string name="s_redesign_wallets">Portafogli</string>
     <string name="s_redesign_qr_countdown">Scade tra %1$s</string>
-    <string name="s_redesign_report_privacy">Senza numeri, contatti o messaggi.</string>
     <string name="s_redesign_connected_to">Connesso a %1$s</string>
-    <string name="s_redesign_bluetooth">Bluetooth</string>
     <string name="s_paired_devices">Dispositivi abbinati</string>
     <string name="s_paired_device_number">Ricevitore %1$s</string>
     <string name="s_device_paused">In pausa</string>

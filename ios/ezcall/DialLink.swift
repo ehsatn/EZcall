@@ -73,6 +73,21 @@ enum DialLink {
         number(from: address) ?? address.lowercased()
     }
 
+    /// Lets a local number ("09121234567") and the same number with a country code ("+989121234567") find each
+    /// other: index a number under `own` and look it up under `other`. Two international or two local numbers never
+    /// match this way, so "+12079460000" and "+442079460000" stay apart.
+    /// shortcut: guesses a 1-3 digit country code instead of knowing it; use libphonenumber if numbers collide.
+    static func crossFormKeys(_ address: String) -> (own: [String], other: [String]) {
+        guard let number = number(from: address) else { return ([], []) }
+        if number.hasPrefix("+") {
+            let national = (1...3).map { String(number.dropFirst(1 + $0)) }.filter { $0.count >= 8 }
+            return (national.map { "i" + $0 }, national.map { "l" + $0 })
+        }
+        guard number.hasPrefix("0"), !number.hasPrefix("00"), number.count >= 9 else { return ([], []) }
+        let national = String(number.dropFirst())
+        return (["l" + national], ["i" + national])
+    }
+
     static func threadAddress(for address: String, among threads: [String]) -> String {
         if threads.contains(address) { return address }
         let key = addressKey(address)

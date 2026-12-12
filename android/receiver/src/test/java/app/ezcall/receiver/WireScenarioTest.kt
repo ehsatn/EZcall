@@ -64,7 +64,6 @@ class WireScenarioTest {
                 }
                 "call" -> {
                     val call = requireNotNull(packet.call())
-                    assertTrue(call.simulated)
                     states += call.state
                     stored = stored.copy(calls = listOf(call) + stored.calls.filterNot { it.id == call.id })
                 }

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sms_options">گزینه‌های پیام</string>
-    <string name="sms_filter_active">فیلتر پیام‌ها</string>
     <string name="sms_manage_selected">مدیریت انتخاب‌ها</string>
     <string name="sms_selected">انتخاب شده</string>
     <string name="sms_done">انجام شد</string>
@@ -13,7 +12,6 @@
     <string name="sms_mark_read">علامت‌زدن به‌عنوان خوانده‌شده</string>
     <string name="sms_mark_unread">علامت‌زدن به‌عنوان خوانده‌نشده</string>
     <string name="sms_delete">حذف</string>
-    <string name="sms_delete_local">از این گوشی حذف شوند؟ پیام‌ها در گوشی اندرویدی فرستنده باقی می‌مانند.</string>
     <string name="sms_no_match">در این فیلتر گفتگویی نیست</string>
     <string name="sms_copy_code">کپی کد</string>
     <string name="sms_forward">ارسال مجدد</string>

@@ -26,7 +26,6 @@
     <string name="s_native_no_recent">تماس اخیری وجود ندارد.</string>
     <string name="s_native_unknown">تماس‌گیرندهٔ ناشناس</string>
     <string name="s_native_role_on">پیش‌فرض</string>
-    <string name="s_native_role_off">اختیاری · نگه‌داشتن، انتظار و انتقال تماس</string>
     <string name="s_native_open">باز کردن شماره‌گیر</string>
     <string name="s_native_swap">جابه‌جایی تماس‌ها</string>
 </resources>

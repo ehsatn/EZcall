@@ -6,6 +6,7 @@ import Contacts
 import Intents
 import SwiftUI
 import UIKit
+import OSLog
 import UserNotifications
 
 extension SMSAlertTone {
@@ -67,6 +68,7 @@ private struct RelayWindow<Content: View>: View {
 @MainActor
 struct EzcallApp: App {
     private static let refreshID = "app.xcall.relay.refresh"
+    private static let navigation = Logger(subsystem: "app.xcall.relay", category: "Navigation")
     @UIApplicationDelegateAdaptor(EzcallDelegate.self) private var appDelegate
     @StateObject private var relay = RelayController.shared
     @State private var settings = false
@@ -83,6 +85,7 @@ struct EzcallApp: App {
     @State private var contactQuery = ""
     @State private var searchListID = UUID()
     @State private var messagePath: [MessageDestination] = []
+    @State private var pendingMessage: MessageDestination?
     @State private var messageSearch = ""
     @State private var messageDockSafeBottom: CGFloat = 0
     @State private var selectingMessageThreads = false
@@ -293,6 +296,7 @@ struct EzcallApp: App {
         appContent(sceneID: sceneID)
             .sheet(isPresented: $settings, onDismiss: {
                 phoneToolDestination = nil
+                showPendingMessage()
                 openDefaultMessageIfReady()
                 openSiriDestinationIfReady()
             }) {
@@ -312,6 +316,9 @@ struct EzcallApp: App {
             .onChange(of: relay.smsNotificationDestination) { _ in openSMSNotificationIfReady() }
             .onChange(of: relay.siriDestination) { _ in openSiriDestinationIfReady() }
             .onChange(of: relay.widgetHistoryIntent) { _ in openWidgetActionIfReady() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                openSMSNotificationIfReady()
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
                 openSMSNotificationIfReady()
                 openSiriDestinationIfReady()
@@ -336,14 +343,30 @@ struct EzcallApp: App {
     }
 
     private func openSMSNotificationIfReady() {
-        guard !updateRequired, scenePhase == .active, relay.isPaired, setupComplete,
+        // The App's scenePhase can be stale here, so ask UIKit whether a scene is in front.
+        let active = UIApplication.shared.connectedScenes.contains { $0.activationState == .foregroundActive }
+        guard !updateRequired, active, relay.isPaired, setupComplete,
               UIApplication.shared.isProtectedDataAvailable,
               let destination = relay.smsNotificationDestination, let messageID = destination.messageID else { return }
+        let closingSettings = settings
         settings = false
         if let id = relay.phoneCall?.id { minimizedCall = id }
+        selectingMessageThreads = false
         tab = .messages
-        messagePath = [destination]
+        pendingMessage = destination
         relay.consumeSMSNotification(messageID)
+        // The settings sheet's dismissal shows the conversation once the sheet has closed.
+        if !closingSettings { showPendingMessage() }
+    }
+
+    private func showPendingMessage() {
+        guard tab == .messages, !settings, let destination = pendingMessage else { return }
+        pendingMessage = nil
+        // A path set while the Messages stack is still being created, or a sheet is closing, is dropped.
+        DispatchQueue.main.async {
+            messagePath = [destination]
+            Self.navigation.info("SMS notification conversation shown")
+        }
     }
 
     private func openSiriDestinationIfReady() {
@@ -1182,23 +1205,15 @@ private struct PairView: View {
     private var pairingAction: some View {
         if relay.isPairing {
             VStack(spacing: 8) {
-                if #available(iOS 18, *), relay.awaitingAccessorySetup {
-                    ProminentButton(title: "Choose Android in Bluetooth", action: relay.chooseBluetoothAccessory)
-                        .disabled(!relay.accessorySessionReady || relay.choosingBluetoothAccessory)
-                    Button("Connect Without Accessory Setup", action: relay.continueWithoutAccessorySetup)
-                        .frame(minHeight: 44)
-                        .disabled(relay.choosingBluetoothAccessory)
-                } else {
-                    HStack(spacing: 10) {
-                        if relay.status.inProgress { ProgressView() }
-                        Text(LocalizedStringKey(relay.status.title)).font(.headline)
-                    }
-                    .frame(minHeight: 50)
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.updatesFrequently)
-                    if relay.status == .denied {
-                        ProminentButton(title: "Open Settings", action: openSettings)
-                    }
+                HStack(spacing: 10) {
+                    if relay.status.inProgress { ProgressView() }
+                    Text(LocalizedStringKey(relay.status.title)).font(.headline)
+                }
+                .frame(minHeight: 50)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.updatesFrequently)
+                if relay.status == .denied {
+                    ProminentButton(title: "Open Settings", action: openSettings)
                 }
                 Button("Cancel") { relay.cancelPairing() }
                     .frame(minHeight: 44)
@@ -2502,11 +2517,6 @@ private struct RelaySettings: View {
                     Text(relay.connectionTestAttempts[index].summary(number: index + 1))
                 }
             }
-            .disabled(relay.accessoryOperation != nil)
-
-            if #available(iOS 18, *), RelayController.supportsAccessoryManagement, relay.isPaired {
-                accessorySettings
-            }
 
             if RelayController.supportsLiveStatus {
                 Section {
@@ -2532,13 +2542,8 @@ private struct RelaySettings: View {
 
             Section {
                 Button(role: .destructive) { confirmForget = true } label: {
-                    if relay.accessoryOperation == .forgetting {
-                        ProgressView { Text("Removing Bluetooth accessory…", tableName: "AccessorySettings") }
-                    } else {
-                        Label("Forget Android", systemImage: "link.badge.minus")
-                    }
+                    Label("Forget Android", systemImage: "link.badge.minus")
                 }
-                .disabled(relay.accessoryOperation != nil)
             }
         }
         .navigationTitle("Android")
@@ -2547,66 +2552,8 @@ private struct RelaySettings: View {
             Button("Forget and Keep Data") { relay.userForgetPhone(keepingData: true) }
             Button("Forget and Delete Data", role: .destructive) { relay.userForgetPhone(keepingData: false) }
         } message: {
-            if RelayController.supportsAccessoryManagement {
-                Text("Android will also be removed from Bluetooth Accessories. Choose whether to keep its calls, messages and contacts on this iPhone.",
-                     tableName: "AccessorySettings")
-            } else {
-                Text("Choose whether to keep calls, messages and contacts on this iPhone.")
-            }
+            Text("Choose whether to keep calls, messages and contacts on this iPhone.")
         }
-    }
-
-    @available(iOS 18, *)
-    private var accessorySettings: some View {
-        Section {
-            LabeledContent {
-                Text(LocalizedStringKey(relay.accessoryAccess.rawValue), tableName: "AccessorySettings")
-                    .accessibilityAddTraits(.updatesFrequently)
-            } label: {
-                Text("iOS Access", tableName: "AccessorySettings")
-            }
-            switch relay.accessoryOperation {
-            case .migrating, .repairing:
-                ProgressView { Text("Setting up Bluetooth accessory…", tableName: "AccessorySettings") }
-            case .verifying:
-                ProgressView { Text("Verifying your Android…", tableName: "AccessorySettings") }
-            case .forgetting:
-                EmptyView()
-            case nil:
-                if relay.accessoryAccess == .legacy || relay.accessoryAccess == .needsRepair {
-                    Button(action: relay.setUpLinkedAccessory) {
-                        Label {
-                            Text(relay.accessoryAccess == .legacy ? LocalizedStringKey("Set Up Bluetooth Accessory") :
-                                 LocalizedStringKey("Restore Accessory Access"), tableName: "AccessorySettings")
-                        } icon: {
-                            Image(systemName: "link.badge.plus")
-                        }
-                    }
-                    .disabled(!relay.canSetUpLinkedAccessory)
-                } else if relay.accessoryAccess == .unavailable {
-                    Button(action: relay.checkLinkedAccessory) {
-                        Label {
-                            Text("Check Accessory Access", tableName: "AccessorySettings")
-                        } icon: {
-                            Image(systemName: "arrow.clockwise")
-                        }
-                    }
-                }
-            }
-        } header: {
-            Text("Bluetooth Accessory", tableName: "AccessorySettings")
-        } footer: {
-            if let feedback = relay.accessoryFeedback {
-                Text(LocalizedStringKey(feedback), tableName: "AccessorySettings")
-            } else if relay.accessoryAccess == .needsRepair || relay.accessoryAccess == .legacy {
-                if relay.connectionPaused {
-                    Text("Reconnect Android to set up accessory access.", tableName: "AccessorySettings")
-                } else {
-                    Text("Keep the linked Android nearby. Setting up access keeps your call and message history.", tableName: "AccessorySettings")
-                }
-            }
-        }
-        .task { relay.checkLinkedAccessory() }
     }
 
     private var callSettings: some View {

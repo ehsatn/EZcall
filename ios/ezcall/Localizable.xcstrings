@@ -1,7 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "Choose Android in Bluetooth": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "انتخاب اندروید در بلوتوث"}}}},
     "Connect Without Accessory Setup": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "اتصال بدون ثبت اکسسوری"}}}},
     "Couldn’t open Android’s Bluetooth service.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "باز کردن سرویس بلوتوث اندروید ممکن نشد."}}}},
     "Select All": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "انتخاب همه"}}}},
@@ -14,8 +13,6 @@
     "Choose the SIM in EasyCall to continue.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "برای ادامه، سیم‌کارت را در ایزی‌کال انتخاب کنید."}}}},
     "Open EasyCall to choose the SIM for this call.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "برای انتخاب سیم‌کارت این تماس، ایزی‌کال را باز کنید."}}}},
     "End this call on Android.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "این تماس را در اندروید پایان دهید."}}}},
-    "I heard my voice": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "صدای خودم را شنیدم"}}}},
-    "Echo confirmed": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "بازگشت صدا تأیید شد"}}}},
     "Schedule SMS": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "زمان‌بندی پیامک"}}}},
     "Scheduled SMS": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "پیامک‌های زمان‌بندی‌شده"}}}},
     "No Scheduled SMS": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "پیامک زمان‌بندی‌شده‌ای نیست"}}}},
@@ -1266,39 +1263,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "تماس‌گیرندهٔ ناشناس"
-          }
-        }
-      }
-    },
-    "Listen for the beeps, then speak to hear your voice back.": {
-      "extractionState": "manual",
-      "localizations": {
-        "fa": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "بعد از بوق‌ها صحبت کنید تا صدای خودتان را بشنوید."
-          }
-        }
-      }
-    },
-    "I heard the beeps": {
-      "extractionState": "manual",
-      "localizations": {
-        "fa": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "بوق‌ها را شنیدم"
-          }
-        }
-      }
-    },
-    "Playback confirmed": {
-      "extractionState": "manual",
-      "localizations": {
-        "fa": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "پخش صدا تأیید شد"
           }
         }
       }

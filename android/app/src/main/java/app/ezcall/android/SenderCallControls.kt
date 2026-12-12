@@ -28,6 +28,8 @@ internal class SenderCallControls(private val context: Context) {
     fun enabled() = SenderInCallService.roleHeld(context) && Feature.CALLS.active(context)
     fun busy() = SenderInCallService.calls().keys.any { it.stateCompat != Call.STATE_DISCONNECTED && shareable(it) }
     fun stateOf(id: String) = call(id)?.let(::state)
+    // CONNECTING maps to "dialing" too, but its call audio doesn't exist yet.
+    fun carriesRingback(id: String) = call(id)?.stateCompat == Call.STATE_DIALING
     fun receiverOwns(id: String, receiver: String) = ownership.receiver(id) == receiver
     fun release(id: String, receiver: String) = ownership.release(id, receiver)
     fun reset() {

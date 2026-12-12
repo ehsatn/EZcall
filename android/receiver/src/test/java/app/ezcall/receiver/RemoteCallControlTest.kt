@@ -5,7 +5,7 @@ import org.junit.Test
 
 class RemoteCallControlTest {
     private fun call(id: String, state: String, owner: String, take: Boolean = false) =
-        ReceivedCall(id, "", 1, state, false, control = RemoteCallControl(owner, true, take, true), sim = 3)
+        ReceivedCall(id, "", 1, state, control = RemoteCallControl(owner, true, take, true), sim = 3)
 
     @Test fun callWaitingWinsWithoutDiscardingOwnedOrHeldCalls() {
         val held = call("held", "held", "receiver")

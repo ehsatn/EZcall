@@ -189,7 +189,7 @@ internal class RelayConnection(private val relay: ReceiverService, val id: Strin
         }
     }
 
-    override fun onAnswer() = relay.answer(id, ReceiverState.audioMode == "two_way" || ReceiverState.inCall?.simulated == true)
+    override fun onAnswer() = relay.answer(id, ReceiverState.audioMode == "two_way")
     override fun onAnswer(videoState: Int) = onAnswer()
     override fun onReject() = end(DisconnectCause.REJECTED)
     override fun onReject(reason: Int) = onReject()
@@ -214,7 +214,7 @@ internal class RelayConnection(private val relay: ReceiverService, val id: Strin
         localEnd = previousEnd
         if (!ReceiverState.connected) {
             close(cause)
-        } else if (!ReceiverState.canEndRealCalls && ReceiverState.call(id)?.simulated != true) {
+        } else if (!ReceiverState.canEndRealCalls) {
             android.widget.Toast.makeText(relay.ezcallContext(), R.string.r_end_on_sender, android.widget.Toast.LENGTH_LONG).show()
         } else if (!ReceiverState.canControlCurrentCall && !relay.isDialing(id)) {
             close(cause)

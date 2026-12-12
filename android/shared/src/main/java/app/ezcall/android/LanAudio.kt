@@ -303,6 +303,11 @@ internal class LanAudio private constructor(
     }
 
     companion object {
+        const val PREPARE_CAPABILITY = "lan_audio_prepare"
+        const val PREPARE_MESSAGE = "audio_prepare"
+        const val PREPARED_FIELD = "lan_prepared"
+        const val PREPARE_TIMEOUT_MS = 60_000L
+        const val KEEP_CAPABILITY = "lan_audio_keep"
         const val REFRESH_CAPABILITY = "lan_audio_refresh"
         const val REFRESH_MESSAGE = "audio_lan"
         internal const val MAX_HOSTS = 4

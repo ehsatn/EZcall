@@ -44,6 +44,8 @@ struct AudioJitterCheck {
         wifi.setLowLatency(true)
         precondition(pull(&wifi).allSatisfy { $0 == 0 })
         push(&wifi, frames: 1)
+        precondition(pull(&wifi).allSatisfy { $0 == 0 })
+        push(&wifi, frames: 1)
         precondition(pull(&wifi).last == 0.5)
         wifi.setLowLatency(false)
         push(&wifi, frames: 2)
@@ -141,12 +143,12 @@ struct AudioJitterCheck {
         precondition(uplink["encoded"] as? Int == 4 && uplink["submitted"] as? Int == 3 && uplink["expired"] as? Int == 1)
         precondition(JSONSerialization.isValidJSONObject(payload))
 
-        report.recordDownlink(1, transport: .l2cap, packetMs: 40, simulated: false, at: start)
-        report.recordDownlink(3, transport: .l2cap, packetMs: 40, simulated: false,
+        report.recordDownlink(1, transport: .l2cap, packetMs: 40, at: start)
+        report.recordDownlink(3, transport: .l2cap, packetMs: 40,
                               at: start.advanced(by: .milliseconds(90)))
         report.beginRecovery(at: start.advanced(by: .milliseconds(100)))
         report.beginRecovery(at: start.advanced(by: .milliseconds(250)))
-        report.recordDownlink(10, transport: .gatt, packetMs: 20, simulated: false,
+        report.recordDownlink(10, transport: .gatt, packetMs: 20,
                               at: start.advanced(by: .milliseconds(500)))
         report.finishDownlink(at: start.advanced(by: .milliseconds(520)))
         let recoveryEvents = (report.diagnostics["events"] as! [[String: Any]])

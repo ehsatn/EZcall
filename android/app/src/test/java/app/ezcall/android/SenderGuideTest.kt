@@ -2,8 +2,6 @@ package app.ezcall.android
 
 import android.Manifest.permission
 import app.ezcall.android.MainActivity.Step
-import app.ezcall.android.RealCallAudioTest.Mode
-import app.ezcall.android.RealCallAudioTest.Result
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -37,14 +35,6 @@ class SenderGuideTest {
         assertEquals(Step.LINK, Step.restore("SHARING", null, false))
         assertNull(Step.restore("done", "SHARING", false))
         assertNull(Step.restore("done", "WIRELESS", true))
-    }
-
-    @Test fun setupUsesListeningResultsFromBothModesToRecommendCallAudio() {
-        assertNull(RealCallAudioTest.recommendation(Result.BOTH, null))
-        assertEquals(Mode.NORMAL, RealCallAudioTest.recommendation(Result.UNAVAILABLE, Result.BOTH))
-        assertEquals(Mode.REDIRECT, RealCallAudioTest.recommendation(Result.BOTH, Result.BOTH))
-        assertEquals(Mode.REDIRECT, RealCallAudioTest.recommendation(Result.BOTH, Result.THIRD_PHONE_ONLY))
-        assertNull(RealCallAudioTest.recommendation(Result.RECEIVER_ONLY, Result.THIRD_PHONE_ONLY))
     }
 
     @Test fun sharingBatchIncludesOnlyMissingSelectedAndSetupPermissions() {

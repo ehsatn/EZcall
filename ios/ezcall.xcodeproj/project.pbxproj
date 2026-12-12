@@ -48,7 +48,6 @@
         AA000000000000000000000D /* EzcallLanguage.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001E /* EzcallLanguage.swift */; };
         AA000000000000000000000E /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001F /* Localizable.xcstrings */; };
         57D00000000000000000002A /* NotificationSettings.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 57D00000000000000000002B /* NotificationSettings.xcstrings */; };
-        57D00000000000000000002C /* AccessorySettings.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 57D00000000000000000002D /* AccessorySettings.xcstrings */; };
         AA000000000000000000000F /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000023 /* InfoPlist.xcstrings */; };
         AA0000000000000000000090 /* SiriShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000091 /* SiriShortcuts.swift */; };
         AA0000000000000000000092 /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000093 /* AppShortcuts.strings */; };
@@ -143,7 +142,6 @@
         AA000000000000000000001E /* EzcallLanguage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EzcallLanguage.swift; sourceTree = "<group>"; };
         AA000000000000000000001F /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
         57D00000000000000000002B /* NotificationSettings.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = NotificationSettings.xcstrings; sourceTree = "<group>"; };
-        57D00000000000000000002D /* AccessorySettings.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = AccessorySettings.xcstrings; sourceTree = "<group>"; };
         57D000000000000000000003 /* sms-soft-chime.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-soft-chime.wav"; sourceTree = "<group>"; };
         57D000000000000000000004 /* sms-double-chime.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-double-chime.wav"; sourceTree = "<group>"; };
         57D000000000000000000011 /* sms-bright-ping.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; path = "sms-bright-ping.wav"; sourceTree = "<group>"; };
@@ -240,7 +238,6 @@
                 AA0000000000000000000095 /* IOSUpdatePolicy.swift */,
                 AA000000000000000000001F /* Localizable.xcstrings */,
                 57D00000000000000000002B /* NotificationSettings.xcstrings */,
-                57D00000000000000000002D /* AccessorySettings.xcstrings */,
                 AA0000000000000000000023 /* InfoPlist.xcstrings */,
                 AA0000000000000000000093 /* AppShortcuts.strings */,
                 7C1000000000000000000002 /* AppIntentVocabulary.plist */,
@@ -415,7 +412,6 @@
                 57D000000000000000000028 /* sms-digital-pulse.wav in Resources */,
                 AA000000000000000000000E /* Localizable.xcstrings in Resources */,
                 57D00000000000000000002A /* NotificationSettings.xcstrings in Resources */,
-                57D00000000000000000002C /* AccessorySettings.xcstrings in Resources */,
                 AA000000000000000000000F /* InfoPlist.xcstrings in Resources */,
                 AA0000000000000000000092 /* AppShortcuts.strings in Resources */,
                 7C1000000000000000000001 /* AppIntentVocabulary.plist in Resources */,

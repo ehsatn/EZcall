@@ -4,6 +4,4 @@
     <string name="s_ui_test_ready">Vérifiez la lecture et le microphone avant votre premier appel.</string>
     <string name="s_ui_ready_methods">Méthodes de configuration</string>
     <string name="s_ui_ready_methods_detail">Consultez les méthodes disponibles.</string>
-    <string name="s_test_waiting_receiver">En attente du téléphone récepteur</string>
-    <string name="s_test_report_detail">Vérifiez la lecture, le signal du microphone et le retour de la voix.</string>
 </resources>

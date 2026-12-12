@@ -17,7 +17,8 @@ final class LanAudio {
 
     private let port: NWEndpoint.Port
     private let peers: [Peer]
-    private let onAudio: (Data) -> Void
+    var onAudio: ((Data) -> Void)?
+    var onPathUnavailable: (() -> Void)?
     private let onFallback: (Data, ContinuousClock.Instant) -> Void
     private var proof: LanAudioProof
     private var active: Peer?
@@ -29,8 +30,8 @@ final class LanAudio {
     private var timer: Task<Void, Never>?
     private let logger = Logger(subsystem: "app.xcall.relay", category: "LAN audio")
 
-    init?(hosts: [String], port: Int, key: Data, onAudio: @escaping (Data) -> Void,
-          onFallback: @escaping (Data, ContinuousClock.Instant) -> Void) {
+    init?(hosts: [String], port: Int, key: Data, onAudio: ((Data) -> Void)? = nil,
+          onFallback: @escaping (Data, ContinuousClock.Instant) -> Void = { _, _ in }) {
         guard (1...4).contains(hosts.count), (1024...65535).contains(port),
               let socketPort = NWEndpoint.Port(rawValue: UInt16(port)),
               let proof = try? LanAudioProof(key: key) else { return nil }
@@ -69,6 +70,10 @@ final class LanAudio {
             }
         })
         return true
+    }
+
+    var isReady: Bool {
+        active?.ready == true && LanAudioProof.fresh(confirmedProbe, now: Self.now)
     }
 
     func close() {
@@ -158,16 +163,19 @@ final class LanAudio {
             use(peer)
         } else if active === peer, bytes.first == 5,
                   (AudioSeal.overhead + 1...AudioSeal.overhead + AudioSeal.maxPayload).contains(bytes.count) {
-            onAudio(bytes)
+            onAudio?(bytes)
         }
     }
 
     private func use(_ peer: Peer?) {
+        let lost = active != nil && peer == nil
         if (active == nil) != (peer == nil) {
-            logger.info("Call audio using \(peer == nil ? "Bluetooth" : "direct Wi-Fi", privacy: .public)")
+            let state = peer == nil ? "unavailable" : "verified"
+            logger.info("Call Wi-Fi path \(state, privacy: .public)")
         }
         if peer == nil { echo = 0 }
         active = peer
+        if lost && timer != nil { onPathUnavailable?() }
     }
 
     private static var now: UInt64 { DispatchTime.now().uptimeNanoseconds / 1_000_000 }

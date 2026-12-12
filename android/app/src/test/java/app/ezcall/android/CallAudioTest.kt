@@ -62,23 +62,21 @@ class CallAudioTest {
         assertTrue(budget.start("next-call"))
     }
 
-    @Test fun manualModeOverridesSavedModeButRespectsPlatformLimitsAndTrials() {
-        fun route(normalOnly: Boolean = false, trial: RealCallAudioTest.Mode? = null) =
-            CallAudioRoute.initial("call", normalOnly, trial, "SM-A055F", "A055FXXUJDZJ1",
+    @Test fun manualModeOverridesSavedModeButRespectsPlatformLimits() {
+        fun route(normalOnly: Boolean = false) =
+            CallAudioRoute.initial("call", normalOnly, "SM-A055F", "A055FXXUJDZJ1",
                 calibratedNormal = true, manualNormal = false)
 
         assertFalse(route().normal)
         assertFalse(route().canSwitch)
         assertFalse(route().canRemember)
         assertTrue(route(normalOnly = true).normal)
-        assertTrue(route(trial = RealCallAudioTest.Mode.NORMAL).normal)
     }
 
     @Test fun compatibilityRulesRequireBothTheModelAndAnExactFirmwareMatch() {
         val rules = mapOf(
             "SM-A055F" to (SenderFirmware.GALAXY_A05_NORMAL_AUDIO to listOf("A055FXXUJDZJ1")),
             "SM-A175F" to (SenderFirmware.GALAXY_A17_CALL_DISCOVERY to listOf("A175FXXU7DZJ7", "A175FXXU7DZJ7_OXM7DZJ7")),
-            "SM-A576B" to (SenderFirmware.GALAXY_A57_NORMAL_TRIAL to listOf("A576BXXU1AZC2", "A576BXXU1AZC2_OJM1AZC2")),
             "SM-S908E" to (SenderFirmware.GALAXY_S22_ULTRA_ROUND_TRIP to listOf("S908EXXSEGZH4")),
             "SM-A217F" to (SenderFirmware.SAMSUNG_PSTN_INTERCEPTION_CHECK to listOf("8566166a23")),
             "SM-A325F" to (SenderFirmware.SAMSUNG_PSTN_INTERCEPTION_CHECK to listOf("A325FXXSCDYB2")),
@@ -181,24 +179,21 @@ class CallAudioTest {
         assertFalse(supportsHandsetAudioIsolation(33))
         assertTrue(supportsHandsetAudioIsolation(34))
         val android13 = CallAudioRoute.initial("call", normalOnly = !supportsHandsetAudioIsolation(33),
-            trial = null, "other", "other", rememberedNormal = false)
+            "other", "other", rememberedNormal = false)
         assertTrue(android13.normal)
         assertNull(android13.alternate())
     }
 
-    @Test fun galaxyA05AutomaticKeepsNormalOnTheReportedFirmwareButAllowsTheRedirectTrial() {
-        val automatic = CallAudioRoute.initial("call", false, null, "SM-A055F", "A055FXXUJDZJ1")
+    @Test fun galaxyA05AutomaticKeepsNormalOnTheReportedFirmware() {
+        val automatic = CallAudioRoute.initial("call", false, "SM-A055F", "A055FXXUJDZJ1")
         assertTrue(automatic.normal)
         assertNull(automatic.alternate())
-        assertTrue(CallAudioRoute.initial("call", false, null, "SM-A055F", "other").canSwitch)
-        assertTrue(CallAudioRoute.initial("call", false, null, "SM-A175F", "A055FXXUJDZJ1").canSwitch)
-        val trial = CallAudioRoute.initial("call", false, RealCallAudioTest.Mode.REDIRECT, "SM-A055F", "A055FXXUJDZJ1")
-        assertFalse(trial.normal)
-        assertNull(trial.alternate())
+        assertTrue(CallAudioRoute.initial("call", false, "SM-A055F", "other").canSwitch)
+        assertTrue(CallAudioRoute.initial("call", false, "SM-A175F", "A055FXXUJDZJ1").canSwitch)
     }
 
     @Test fun automaticStartsInNormalAndCanTryRedirectOnce() {
-        val automatic = CallAudioRoute.initial("call", normalOnly = false, trial = null, "other", "other")
+        val automatic = CallAudioRoute.initial("call", normalOnly = false, "other", "other")
         assertTrue(automatic.normal)
         val alternate = checkNotNull(automatic.alternate())
         assertEquals(automatic.callId, alternate.callId)
@@ -206,45 +201,29 @@ class CallAudioTest {
         assertNull(alternate.alternate())
     }
 
-    @Test fun galaxyA57KeepsHandsetMicStateOnlyDuringTheNormalTrialOnTheReportedFirmware() {
-        val model = "SM-A576B"
-        for (build in listOf("A576BXXU1AZC2", "A576BXXU1AZC2_OJM1AZC2")) {
-            val firmware = SenderFirmware.profile(model, build)
-            assertTrue(firmware.keepsHandsetMicState(redirect = false, guidedTrial = true))
-            assertFalse(firmware.keepsHandsetMicState(redirect = false, guidedTrial = false))
-            assertFalse(firmware.keepsHandsetMicState(redirect = true, guidedTrial = true))
-            assertFalse(SenderFirmware.profile("other", build).keepsHandsetMicState(redirect = false, guidedTrial = true))
-        }
-        assertFalse(SenderFirmware.profile(model, "other").keepsHandsetMicState(redirect = false, guidedTrial = true))
+    @Test fun onlyTheA05KeepsHandsetMicStateOutsideRedirects() {
+        assertFalse(SenderFirmware.profile("SM-A576B", "A576BXXU1AZC2").keepsHandsetMicState(redirect = false))
         val a05 = SenderFirmware.profile("SM-A055F", "A055FXXUJDZJ1")
-        assertTrue(a05.keepsHandsetMicState(redirect = false, guidedTrial = false))
+        assertTrue(a05.keepsHandsetMicState(redirect = false))
+        assertFalse(a05.keepsHandsetMicState(redirect = true))
         assertEquals(3, a05.normalUplinkExtraFrames)
         assertEquals(0, SenderFirmware.STANDARD.normalUplinkExtraFrames)
     }
 
-    @Test fun guidedRouteAndNormalOnlyTakePriorityOverSavedCalibration() {
-        val saved = CallAudioRoute.initial("call", false, null, "other", "other",
+    @Test fun normalOnlyTakesPriorityOverSavedCalibration() {
+        val saved = CallAudioRoute.initial("call", false, "other", "other",
             rememberedNormal = true, calibratedNormal = false)
         assertFalse(saved.normal)
         assertFalse(saved.canRemember)
         assertTrue(checkNotNull(saved.alternate()).normal)
         assertNull(saved.alternate()?.alternate())
 
-        val a57Trial = CallAudioRoute.initial("call", false, RealCallAudioTest.Mode.NORMAL, "SM-A576B", "A576BXXU1AZC2",
-            calibratedNormal = false)
-        assertTrue(a57Trial.normal)
-        assertNull(a57Trial.alternate())
-        val a05Trial = CallAudioRoute.initial("call", false, RealCallAudioTest.Mode.REDIRECT, "SM-A055F", "A055FXXUJDZJ1",
-            calibratedNormal = true)
-        assertFalse(a05Trial.normal)
-        assertNull(a05Trial.alternate())
-
-        assertTrue(CallAudioRoute.initial("call", true, null, "other", "other", calibratedNormal = false).normal)
-        assertTrue(CallAudioRoute.initial("call", false, null, "SM-A055F", "A055FXXUJDZJ1", calibratedNormal = false).normal)
+        assertTrue(CallAudioRoute.initial("call", true, "other", "other", calibratedNormal = false).normal)
+        assertTrue(CallAudioRoute.initial("call", false, "SM-A055F", "A055FXXUJDZJ1", calibratedNormal = false).normal)
     }
 
     @Test fun automaticReusesRedirectAndCanFallBackToNormalOnlyOnce() {
-        val automatic = CallAudioRoute.initial("next", normalOnly = false, trial = null, "other", "other",
+        val automatic = CallAudioRoute.initial("next", normalOnly = false, "other", "other",
             rememberedNormal = false)
         assertFalse(automatic.normal)
         assertTrue(automatic.canRemember)
@@ -255,25 +234,19 @@ class CallAudioTest {
     }
 
     @Test fun rememberedRedirectDoesNotOverridePinnedNormalOrFirmwareWorkaround() {
-        val manual = CallAudioRoute.initial("call", true, null, "other", "other", rememberedNormal = false)
-        val workaround = CallAudioRoute.initial("call", false, null, "SM-A055F", "A055FXXUJDZJ1", rememberedNormal = false)
-        val trial = CallAudioRoute.initial("call", false, RealCallAudioTest.Mode.NORMAL, "other", "other",
-            rememberedNormal = false)
-        listOf(manual, workaround, trial).forEach {
+        val manual = CallAudioRoute.initial("call", true, "other", "other", rememberedNormal = false)
+        val workaround = CallAudioRoute.initial("call", false, "SM-A055F", "A055FXXUJDZJ1", rememberedNormal = false)
+        listOf(manual, workaround).forEach {
             assertTrue(it.normal)
             assertFalse(it.canRemember)
             assertNull(it.alternate())
         }
     }
 
-    @Test fun manualNormalAndGuidedTrialsNeverSwitchModes() {
-        val pinned = CallAudioRoute.initial("call", normalOnly = true, trial = null, "other", "other")
+    @Test fun manualNormalNeverSwitchesModes() {
+        val pinned = CallAudioRoute.initial("call", normalOnly = true, "other", "other")
         assertTrue(pinned.normal)
         assertNull(pinned.alternate())
-        val redirectTrial = CallAudioRoute.initial("call", normalOnly = true, trial = RealCallAudioTest.Mode.REDIRECT,
-            "other", "other")
-        assertFalse(redirectTrial.normal)
-        assertNull(redirectTrial.alternate())
     }
 
     @Test fun helperSeparatesAttemptAndReadinessFromTheMediaPayload() {
@@ -286,53 +259,6 @@ class CallAudioTest {
         assertArrayEquals(pcm, result)
         assertNull(AudioBridge.untag(byteArrayOf(0, 0, 0)))
         assertNull(AudioBridge.untag(AudioBridge.tagged(-1)))
-    }
-
-    @Test fun realCallTestRequiresTheSelectedRouteOnTheBoundCall() {
-        val test = RealCallAudioTest()
-        val normal = RealCallAudioTest.Mode.NORMAL
-        val redirect = RealCallAudioTest.Mode.REDIRECT
-        val both = RealCallAudioTest.Result.BOTH
-        val unavailable = RealCallAudioTest.Result.UNAVAILABLE
-        test.arm(normal)
-        val trial = checkNotNull(test.bind("real-call"))
-        assertNull(test.bind("other-call"))
-        assertFalse(test.observe(trial.id + 1, normal.wire))
-        assertTrue(test.observe(trial.id, normal.wire))
-        assertNull(test.record(trial.id, both))
-        assertFalse(test.end("other-call"))
-        assertTrue(test.end("real-call"))
-        assertNull(test.record(trial.id, unavailable))
-        assertEquals(normal, test.record(trial.id, both))
-        assertNull(test.trial)
-
-        test.arm(redirect)
-        val retry = checkNotNull(test.bind("next-call"))
-        assertTrue(test.observe(retry.id, redirect.wire))
-        assertTrue(test.observe(retry.id, normal.wire))
-        assertTrue(test.end("next-call"))
-        assertNull(test.record(retry.id, both))
-        assertEquals(redirect, test.record(retry.id, unavailable))
-    }
-
-    @Test fun trialPayloadOnlyAcceptsCallAudioModes() {
-        assertEquals(500 to AudioBridge.MODE_IN_CALL,
-            AudioBridge.readTrial(AudioBridge.trialPayload(500, AudioBridge.MODE_IN_CALL)))
-        assertNull(AudioBridge.readTrial(AudioBridge.trialPayload(500, 0)))
-        assertNull(AudioBridge.readTrial(byteArrayOf(AudioBridge.MODE_IN_CALL.toByte())))
-    }
-
-    @Test fun nativeTrialEndsWhenItsCallDisappearsEvenWithASecondCallPresent() {
-        val test = RealCallAudioTest()
-        val mode = RealCallAudioTest.Mode.NORMAL
-        test.arm(mode)
-        assertFalse(test.endMissing(emptyList()))
-        val trial = checkNotNull(test.bind("call"))
-        assertTrue(test.observe(trial.id, mode.wire))
-        assertFalse(test.endMissing(listOf("call", "other")))
-        assertTrue(test.endMissing(listOf("other")))
-        assertFalse(test.endMissing(listOf("other")))
-        assertEquals(mode, test.record(trial.id, RealCallAudioTest.Result.BOTH))
     }
 
     @Test fun onlyCarriedLinksCanReuseSavedMtu() {
@@ -606,43 +532,13 @@ class CallAudioTest {
         assertTrue(audioBeforeControl(controlIsSms = null, afterAudio = true, queuedAudio = 1))
     }
 
-    @Test fun simulatedCallEchoUsesTheOppositeAuthenticatedDirection() {
+    @Test fun returnedAudioUsesTheOppositeAuthenticatedDirection() {
         val phone = iphone()
         val relay = android()
         val uplink = phone.seal(payload)
         val echo = relay.seal(checkNotNull(relay.open(uplink)))
         assertArrayEquals(payload, phone.open(echo))
         assertNull(relay.open(uplink))
-    }
-
-    @Test fun simulatedToneAndEchoUseDistinctAuthenticatedSequenceRanges() {
-        val relay = android()
-        val receiver = iphone()
-        val tone = relay.seal(payload)
-        assertEquals(0L, Wire.AudioSeal.sequence(tone))
-        assertArrayEquals(payload, receiver.open(tone))
-
-        relay.advanceOutgoingSequence(TEST_ECHO_SEQUENCE)
-        val echo = relay.seal(payload)
-        assertEquals(TEST_ECHO_SEQUENCE, Wire.AudioSeal.sequence(echo))
-        assertArrayEquals(payload, receiver.open(echo))
-        assertNull(receiver.open(tone))
-        assertThrows(IllegalArgumentException::class.java) { relay.advanceOutgoingSequence(TEST_ECHO_SEQUENCE) }
-    }
-
-    @Test fun automaticSignalRequiresSustainedNonSilentPcmAndEmitsOnce() {
-        val quiet = PcmLevel.read(ByteArray(Opus.FRAME_BYTES))
-        val tone = PcmLevel.read(SimulationTone.frame(5))
-        assertEquals(PcmLevel(0, 0), quiet)
-        assertTrue(tone.peak >= tone.rms)
-        assertTrue(tone.rms >= 160)
-
-        val signal = TestSignal()
-        assertFalse(signal.observe(tone))
-        assertFalse(signal.observe(quiet))
-        assertFalse(signal.observe(tone))
-        assertTrue(signal.observe(tone))
-        assertFalse(signal.observe(tone))
     }
 
     @Test fun downlinkAudioPairsCarryBothFramesAndRejectInvalidSizes() {
@@ -656,52 +552,32 @@ class CallAudioTest {
         assertThrows(IllegalArgumentException::class.java) { Wire.AudioSeal.pair(ByteArray(1_024), payload) }
     }
 
-    @Test fun testReportKeepsMicrophoneAndEchoResultsIndependent() {
-        val microphoneOnly = TestCallReport().receivedMicrophone(queued = false)
-        assertTrue(microphoneOnly.microphoneReceived)
-        assertFalse(microphoneOnly.echoQueued)
-        assertFalse(microphoneOnly.playbackConfirmed)
-        val echoed = microphoneOnly.receivedMicrophone(queued = true)
-        assertTrue(echoed.echoQueued)
-        assertEquals(echoed, echoed.receivedMicrophone(queued = false))
-    }
-
-    @Test fun audioTestLogKeepsTimedCheckpointsWithoutRepeatingPerPacket() {
+    @Test fun audioTestLogTimesEachEntryFromItsStart() {
         var now = 500L
         val log = AudioTestLog("Receiver") { now }
         now += 25
-        assertTrue(log.record(ReceiverTestStep.PACKET_AUTHENTICATED))
+        log.add("Playback ready")
         now += 20
         assertEquals(45L, log.elapsedMs())
-        assertFalse(log.record(ReceiverTestStep.PACKET_AUTHENTICATED))
-        assertTrue(log.record(ReceiverTestStep.PCM_WRITTEN))
+        log.add("Microphone capture started")
         assertEquals(
-            "EasyCall audio test · Receiver\n+25 ms  First downlink packet authenticated\n+45 ms  Decoded PCM accepted by AudioTrack",
+            "EasyCall audio test · Receiver\n+25 ms  Playback ready\n+45 ms  Microphone capture started",
             log.text()
         )
     }
 
     @Test fun audioTestLogShowsGapsBetweenQueuedAndPlayedPacketSequences() {
         val log = AudioTestLog("Receiver") { 0L }
-        log.count(AudioTestMetric.DOWNLINK_AUTHENTICATED, 3)
-        for (sequence in 0L..2L) log.track(AudioTestMetric.DOWNLINK_AUTHENTICATED, sequence)
-        log.track(AudioTestMetric.PCM_WRITTEN, 2)
-        log.track(AudioTestMetric.PCM_WRITTEN, 0)
-        log.track(AudioTestMetric.PCM_WRITTEN, 0)
-        log.track(AudioTestMetric.PCM_WRITTEN, Long.MAX_VALUE)
+        log.count(AudioTestMetric.UPLINK_QUEUED, 3)
+        for (sequence in 0L..2L) log.track(AudioTestMetric.UPLINK_QUEUED, sequence)
+        log.track(AudioTestMetric.UPLINK_WRITE_SUBMITTED, 2)
+        log.track(AudioTestMetric.UPLINK_WRITE_SUBMITTED, 0)
+        log.track(AudioTestMetric.UPLINK_WRITE_SUBMITTED, 0)
+        log.track(AudioTestMetric.UPLINK_WRITE_SUBMITTED, Long.MAX_VALUE)
 
-        assertTrue(log.text().contains("DOWNLINK_AUTHENTICATED=3"))
-        assertTrue(log.text().contains("DOWNLINK_AUTHENTICATED (3): 0-2"))
-        assertTrue(log.text().contains("PCM_WRITTEN (2): 0, 2"))
-    }
-
-    @Test fun testAudioAlternatesAudibleTonesWithSilence() {
-        val first = SimulationTone.frame(0)
-        val second = SimulationTone.frame(SimulationTone.PERIOD_FRAMES)
-        assertEquals(Opus.FRAME_BYTES, first.size)
-        assertFalse(first.contentEquals(second))
-        assertFalse(first.contentEquals(ByteArray(Opus.FRAME_BYTES)))
-        assertArrayEquals(ByteArray(Opus.FRAME_BYTES), SimulationTone.frame(24))
+        assertTrue(log.text().contains("UPLINK_QUEUED=3"))
+        assertTrue(log.text().contains("UPLINK_QUEUED (3): 0-2"))
+        assertTrue(log.text().contains("UPLINK_WRITE_SUBMITTED (2): 0, 2"))
     }
 
     @Test fun audioAcceptsGapsButRejectsReplayTamperingAndDirection() {

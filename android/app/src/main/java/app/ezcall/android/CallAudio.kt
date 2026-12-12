@@ -37,7 +37,6 @@ internal class CallAudio(private val context: Context, private val events: Event
         fun lanPcmReady(): Boolean
         fun onAudioPacket(attempt: Int, readiness: Int, packet: ByteArray, lanPcm: Boolean)
         fun onUplinkCheck(attempt: Int, result: Int, mode: Int)
-        fun onTrialMode(attempt: Int, id: Int, mode: Int)
     }
 
     enum class Status(val wire: String) { NONE("none"), LISTEN("listen"), TWO_WAY("two_way") }
@@ -96,7 +95,7 @@ internal class CallAudio(private val context: Context, private val events: Event
     fun connect(launch: Boolean) = post { ensureLink(launch) }
 
     fun begin(callId: String, attempt: Int, payloadLimit: Int, media: CallMedia, supportsPairs: Boolean, normal: Boolean,
-              trial: RealCallAudioTest.Trial?, lanPcm: Boolean, calibration: Boolean = false,
+              lanPcm: Boolean, calibration: Boolean = false,
               isolateHandset: Boolean = false, directOpus: Boolean = false) = post {
         endStream(null)
         val current = ensureLink(launch = true)
@@ -104,17 +103,12 @@ internal class CallAudio(private val context: Context, private val events: Event
             events.onAudioStopped(attempt, "Call audio isn't running on Android. Set it up in ezcall on Android.", false)
             return@post
         }
-        val fastCapture = lanPcm && trial == null
+        val fastCapture = lanPcm
         stream = Stream(callId, attempt, DownlinkPackets(payloadLimit, supportsPairs, media), fastCapture, directOpus)
         try {
             val mode = if (normal) AudioBridge.MODE_IN_CALL else AudioBridge.MODE_REDIRECT
-            val payload = if (trial != null) AudioBridge.trialPayload(trial.id, mode)
-            else AudioBridge.CallStart(mode, fastCapture, isolateHandset).encode()
-            val command = when {
-                calibration -> AudioBridge.START_CALIBRATION
-                trial != null -> AudioBridge.START_TRIAL
-                else -> AudioBridge.START
-            }
+            val payload = AudioBridge.CallStart(mode, fastCapture, isolateHandset).encode()
+            val command = if (calibration) AudioBridge.START_CALIBRATION else AudioBridge.START
             AudioBridge.write(current.output, command,
                 AudioBridge.tagged(attempt, payload))
         } catch (_: IOException) {
@@ -222,9 +216,6 @@ internal class CallAudio(private val context: Context, private val events: Event
                             audio.activeReadiness = readiness
                             events.onRouteActive(attempt, readiness, route)
                         }
-                    }
-                    AudioBridge.TRIAL_MODE -> AudioBridge.readTrial(payload)?.let { (id, mode) ->
-                        events.onTrialMode(attempt, id, mode)
                     }
                     AudioBridge.UPLINK_CHECK -> if (payload.size == 2) {
                         val mode = payload[1].toInt()
