@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="با ایزی‌کال، تماس و پیامک سیم‌کارت اندروید را روی آیفون یا یک گوشی اندرویدی دیگر مدیریت کنید و مخاطبان را از طریق بلوتوث با رمزنگاری سرتاسری همگام کنید.">
-  <meta name="theme-color" content="#101a2e">
+  <meta name="theme-color" content="#0b1b5e">
   <meta property="og:type" content="website">
   <meta property="og:title" content="ایزی‌کال | تماس و پیام اندروید روی یک گوشی دیگر">
   <meta property="og:description" content="تماس و پیامک سیم‌کارت اندروید را با بلوتوث روی آیفون یا یک گوشی اندرویدی دیگر مدیریت کنید.">
@@ -16,23 +16,25 @@
   <title>ایزی‌کال | تماس و پیام اندروید روی یک گوشی دیگر</title>
   <link rel="icon" href="assets/ezcall-app-icon.svg" type="image/svg+xml" sizes="any">
   <link rel="apple-touch-icon" href="assets/ezcall-app-icon.png?v=vector">
-  <link rel="stylesheet" href="site.css?v=20261206">
-  <script src="landing.js" defer></script>
+  <link rel="stylesheet" href="site.css?v=20261210.2">
+  <script src="landing.js?v=20261210" defer></script>
 </head>
-<body id="top">
+<body class="landing" id="top">
   <a class="skip" href="#main">رفتن به محتوا</a>
-  <a class="guide-banner" href="guide.html">راهنمای تصویری نصب و استفاده را ببینید<svg class="icon forward-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-right"/></svg></a>
   <header class="site-header">
     <div class="header wrap">
       <a class="brand" href="#top" aria-label="ایزی‌کال، ابتدای صفحه">
         <img src="assets/ezcall-app-icon.svg" width="44" height="44" alt=""><span>ایزی‌کال</span>
       </a>
-      <nav aria-label="منوی اصلی">
+      <button class="menu-toggle" type="button" aria-label="منوی اصلی" aria-controls="landing-nav" aria-expanded="false" hidden>
+        <svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path class="menu-open-icon" d="M2 4h12M2 8h12M2 12h12" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><use class="menu-close-icon" href="assets/guide-art.svg#close"/></svg>
+      </button>
+      <nav id="landing-nav" aria-label="منوی اصلی">
         <a href="#features">امکانات</a>
         <a href="#how">روش اتصال</a>
         <a href="guide.html">راهنما</a>
         <a href="#support">حمایت</a>
-        <a href="FAQ.html">سؤالات متداول</a>
+        <a href="FAQ.html">پرسش‌ها</a>
       </nav>
       <div class="header-actions">
         <a class="header-action" lang="en" hreflang="en" href="en.html"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><line x1="2" y1="8" x2="14" y2="8"/><ellipse cx="8" cy="8" rx="2.5" ry="6"/></svg>English</a>
@@ -52,17 +54,7 @@
             <a class="button secondary" href="#how"><svg class="icon forward-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-right"/></svg>روش اتصال</a>
           </div>
         </div>
-        <figure class="hero-art">
-          <div class="hero-devices">
-            <img class="hero-phone hero-phone-android" src="assets/ezcall-hero-android-maryam.webp" width="720" height="1080" fetchpriority="high" alt="تماس ورودی مریم روی سیم‌کارت اول گوشی اندرویدی">
-            <span class="hero-relay" aria-hidden="true"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#bluetooth"/></svg></span>
-            <img class="hero-phone hero-phone-iphone" src="assets/ezcall-hero-iphone-maryam.webp" width="720" height="1080" fetchpriority="high" alt="همان تماس ورودی مریم روی آیفون بدون سیم‌کارت">
-          </div>
-          <figcaption>
-            <span><b>اندروید</b> با سیم‌کارت</span>
-            <span><b>آیفون</b> بدون سیم‌کارت</span>
-          </figcaption>
-        </figure>
+        <img class="hero-art" src="assets/ezcall-landing-phones.webp" width="1024" height="1024" alt="" fetchpriority="high">
       </div>
     </section>
 
@@ -71,7 +63,7 @@
       <div class="feature-grid">
         <article class="feature-card feature-call">
           <div>
-            <h3><svg class="icon feature-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#phone-call"/></svg>تماس‌ها</h3>
+            <h3>تماس‌ها</h3>
             <p><strong>تماس ورودی</strong> را روی گوشی دوم ببینید. با فعال‌کردن «کنترل تماس» روی فرستنده، می‌توانید پاسخ بدهید یا تماس را رد کنید.</p>
             <p>برای <strong>تماس خروجی</strong> هم با همان تنظیم، از گوشی دوم با سیم‌کارت فرستنده شماره بگیرید. برای شنیدن صدای تماس روی گوشی دوم، <a href="#audio-guides">راه‌اندازی صدا</a> را انجام دهید.</p>
           </div>
@@ -79,7 +71,7 @@
         </article>
         <article class="feature-card feature-message">
           <div>
-            <h3><svg class="icon feature-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#message-text"/></svg>پیامک‌ها</h3>
+            <h3>پیامک‌ها</h3>
             <p><strong>پیامک ورودی</strong> را در ایزی‌کال روی گوشی دوم بخوانید و در نسخه‌های فعلی تا ۵٬۰۰۰ پیامک را همگام کنید.</p>
             <p>برای <strong>پیامک خروجی</strong>، مجوز «ارسال پیامک» را روی فرستنده فعال کنید تا بتوانید با همان سیم‌کارت پاسخ بدهید یا پیام جدید بفرستید.</p>
           </div>
@@ -87,21 +79,21 @@
         </article>
         <article class="feature-card feature-contacts">
           <div>
-            <h3><svg class="icon feature-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#contact-book"/></svg>مخاطبان</h3>
+            <h3>مخاطبان</h3>
             <p>با اجازهٔ شما، نام و شمارهٔ مخاطبان اندروید در خود ایزی‌کال روی گوشی دریافت‌کننده همگام می‌شوند.</p>
           </div>
           <img src="assets/ezcall-feature-contacts.webp" width="500" height="500" alt="" loading="lazy">
         </article>
         <article class="feature-card feature-internet">
           <div>
-            <h3><svg class="icon feature-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#wifi"/></svg>دیتای موبایل و هات‌اسپات</h3>
+            <h3>دیتای موبایل و هات‌اسپات</h3>
             <p>از گوشی دوم، دیتای سیم‌کارت و هات‌اسپات گوشی اندرویدیِ فرستنده را با هم روشن یا خاموش کنید. روی فرستنده «اجازهٔ کنترل شبکه از راه دور» را فعال کنید و <a href="#audio-guides">مؤلفهٔ صدای تماس</a> را راه بیندازید.</p>
           </div>
           <img src="assets/ezcall-feature-internet.webp" width="500" height="500" alt="" loading="lazy">
         </article>
         <article class="feature-card feature-privacy">
           <div>
-            <h3><svg class="icon feature-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#bluetooth"/></svg>ارتباط مستقیم و رمزنگاری‌شده</h3>
+            <h3>ارتباط مستقیم و رمزنگاری‌شده</h3>
             <p>داده‌ها با بلوتوث و رمزنگاری سرتاسری بین دو گوشی منتقل می‌شوند. صدای تماس می‌تواند از طریق وای‌فای مشترک یا هات‌اسپات فرستنده، بدون مصرف اینترنت، مستقیم به گوشی دوم برسد.</p>
             <p>سرور ایزی‌کال آیفون را هنگام تماس ورودی با <bdi dir="ltr" lang="en">PushKit</bdi> اپل بیدار می‌کند و گزارش فنی اتصال را با تأیید شما دریافت می‌کند. <a href="FAQ.html#server-use">جزئیات استفاده از سرور</a></p>
           </div>
@@ -111,7 +103,10 @@
     </section>
 
     <section class="how wrap" id="how" aria-labelledby="how-title">
-      <h2 id="how-title">روش اتصال</h2>
+      <header class="how-heading">
+        <h2 id="how-title">روش اتصال</h2>
+        <a class="how-guide" href="guide.html">راهنمای تصویری نصب و استفاده را ببینید<svg class="icon forward-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-right"/></svg></a>
+      </header>
       <ol class="steps" role="list">
         <li>
           <img class="step-art" src="assets/ezcall-setup-install.webp" width="900" height="600" alt="" loading="lazy">
@@ -211,6 +206,7 @@
       <div class="download wrap">
         <header class="section-intro">
           <h2 id="download-title">دانلود ایزی‌کال</h2>
+          <img src="assets/ezcall-landing-download.webp" width="440" height="440" alt="" loading="lazy">
         </header>
         <div class="platforms">
           <article class="platform platform-sender">
@@ -283,6 +279,7 @@
         <li><img src="assets/supporters/patterniha.png" width="80" height="80" loading="lazy" alt=""><span>پترنیها</span></li>
         <li><img src="assets/supporters/stockland.png" width="80" height="80" loading="lazy" alt=""><span>فروشگاه استوک‌لند</span></li>
         <li><img src="assets/supporters/linuxor.png" width="80" height="80" loading="lazy" alt=""><span>لینوکسور</span></li>
+        <li><img src="assets/supporters/thevpnmethod.png" width="80" height="80" loading="lazy" alt=""><span>وی پی ان متد</span></li>
       </ul>
     </section>
     <section class="project-support" id="support" aria-labelledby="support-title">
