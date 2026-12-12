@@ -1,12 +1,21 @@
 const header = document.querySelector('.site-header');
-const hero = document.querySelector('.hero');
+const menu = header.querySelector('.menu-toggle');
+const navigation = document.getElementById('landing-nav');
 
-function sizeHero() {
-  hero.style.setProperty('--header-height', `${header.getBoundingClientRect().height}px`);
+function setMenuExpanded(expanded) {
+  menu.setAttribute('aria-expanded', expanded);
 }
 
-sizeHero();
-new ResizeObserver(sizeHero).observe(header);
+menu.hidden = false;
+menu.addEventListener('click', () => setMenuExpanded(menu.getAttribute('aria-expanded') === 'false'));
+navigation.addEventListener('click', event => {
+  if (event.target.closest('a')) setMenuExpanded(false);
+});
+header.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || menu.getAttribute('aria-expanded') !== 'true' || !menu.getClientRects().length) return;
+  setMenuExpanded(false);
+  menu.focus();
+});
 
 const dialog = document.querySelector('.guide-dialog');
 

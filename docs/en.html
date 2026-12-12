@@ -5,7 +5,7 @@
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1" name="viewport"/>
 <meta content="Use an Android SIM for calls, SMS and contacts on a nearby iPhone or second Android over encrypted Bluetooth." name="description"/>
-<meta content="#101a2e" name="theme-color"/>
+<meta content="#0b1b5e" name="theme-color"/>
 <meta content="website" property="og:type"/>
 <meta content="ezcall | Android calls and SMS on a second phone" property="og:title"/>
 <meta content="Use an Android SIM for calls, SMS and contacts on a nearby iPhone or second Android over encrypted Bluetooth." property="og:description"/>
@@ -17,18 +17,20 @@
 <title>ezcall | Android calls and SMS on a second phone</title>
 <link href="assets/ezcall-app-icon.svg" rel="icon" sizes="any" type="image/svg+xml"/>
 <link href="assets/ezcall-app-icon.png?v=vector" rel="apple-touch-icon"/>
-<link href="site.css?v=20261206" rel="stylesheet"/>
-<script src="landing.js" defer></script>
+<link href="site.css?v=20261210.2" rel="stylesheet"/>
+<script src="landing.js?v=20261210" defer></script>
 </head>
-<body id="top">
+<body class="landing" id="top">
 <a class="skip" href="#main">Skip to content</a>
-<a class="guide-banner" href="guide-en.html">See the illustrated setup guide<svg class="icon forward-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-right"/></svg></a>
 <header class="site-header">
 <div class="header wrap">
 <a aria-label="ezcall home" class="brand" href="#top">
 <img alt="" height="44" src="assets/ezcall-app-icon.svg" width="44"/><span>ezcall</span>
 </a>
-<nav aria-label="Main navigation">
+<button class="menu-toggle" type="button" aria-label="Main navigation" aria-controls="landing-nav" aria-expanded="false" hidden>
+  <svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path class="menu-open-icon" d="M2 4h12M2 8h12M2 12h12" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><use class="menu-close-icon" href="assets/guide-art.svg#close"/></svg>
+</button>
+<nav id="landing-nav" aria-label="Main navigation">
 <a href="#features">Features</a>
 <a href="#how">Setup</a>
 <a href="guide-en.html">Guide</a>
@@ -52,17 +54,7 @@
 <a class="button secondary" href="#how"><svg class="icon forward-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-right"/></svg>Pair your phones</a>
 </div>
 </div>
-<figure class="hero-art">
-<div class="hero-devices">
-<img alt="Maryam calling the Android sender on SIM 1" class="hero-phone hero-phone-android" fetchpriority="high" height="1080" src="assets/ezcall-hero-android-maryam.webp" width="720"/>
-<span aria-hidden="true" class="hero-relay"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#bluetooth"/></svg></span>
-<img alt="The same call from Maryam on an iPhone without a SIM" class="hero-phone hero-phone-iphone" fetchpriority="high" height="1080" src="assets/ezcall-hero-iphone-maryam.webp" width="720"/>
-</div>
-<figcaption>
-<span><b>Android</b> with a SIM</span>
-<span><b>iPhone</b> without a SIM</span>
-</figcaption>
-</figure>
+<img class="hero-art" src="assets/ezcall-landing-phones.webp" width="1024" height="1024" alt="" fetchpriority="high">
 </div>
 </section>
 <section aria-labelledby="features-title" class="features wrap" id="features">
@@ -70,7 +62,7 @@
 <div class="feature-grid">
 <article class="feature-card feature-call">
 <div>
-<h3><svg class="icon feature-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#phone-call"/></svg>Calls</h3>
+<h3>Calls</h3>
 <p>See <strong>incoming calls</strong> on your second phone. Enable Call control on the Sender to answer or decline them.</p>
 <p>With the same setting, make <strong>outgoing calls</strong> from your second phone using the Sender’s SIM. <a href="#audio-guides">Set up call audio</a> to hear calls on your second phone.</p>
 </div>
@@ -78,7 +70,7 @@
 </article>
 <article class="feature-card feature-message">
 <div>
-<h3><svg class="icon feature-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#message-text"/></svg>Text messages</h3>
+<h3>Text messages</h3>
 <p>Read <strong>incoming SMS</strong> in ezcall on your second phone and sync up to 5,000 messages with current versions.</p>
 <p>For <strong>outgoing SMS</strong>, enable Send SMS on the Sender to reply or write a new message using its SIM.</p>
 </div>
@@ -86,21 +78,21 @@
 </article>
 <article class="feature-card feature-contacts">
 <div>
-<h3><svg class="icon feature-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#contact-book"/></svg>Contacts</h3>
+<h3>Contacts</h3>
 <p>With your permission, ezcall copies names and phone numbers from the Sender into the receiving app.</p>
 </div>
 <img alt="" height="500" loading="lazy" src="assets/ezcall-feature-contacts.webp" width="500"/>
 </article>
 <article class="feature-card feature-internet">
 <div>
-<h3><svg class="icon feature-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#wifi"/></svg>Mobile data and hotspot</h3>
+<h3>Mobile data and hotspot</h3>
 <p>From your second phone, turn the Android Sender’s mobile data and hotspot on or off together. Enable Allow Remote Network Control on the Sender and start the <a href="#audio-guides">call audio component</a>.</p>
 </div>
 <img alt="" height="500" loading="lazy" src="assets/ezcall-feature-internet.webp" width="500"/>
 </article>
 <article class="feature-card feature-privacy">
   <div>
-    <h3><svg class="icon feature-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#bluetooth"/></svg>A direct, encrypted connection</h3>
+    <h3>A direct, encrypted connection</h3>
     <p>The paired phones exchange data over end-to-end encrypted Bluetooth. Call audio can travel directly to your second phone over the same Wi-Fi network or the Sender’s hotspot without using internet data.</p>
     <p>The EZcall server wakes a paired iPhone for incoming calls via Apple PushKit and receives technical connection reports you choose to send. <a href="faq-en.html#server-use">How EZcall uses its server</a></p>
   </div>
@@ -109,7 +101,10 @@
 </div>
 </section>
 <section aria-labelledby="how-title" class="how wrap" id="how">
-<h2 id="how-title">Pair your phones</h2>
+<header class="how-heading">
+  <h2 id="how-title">Pair your phones</h2>
+  <a class="how-guide" href="guide-en.html">See the illustrated setup guide<svg class="icon forward-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#arrow-right"/></svg></a>
+</header>
 <ol class="steps" role="list">
 <li>
 <img class="step-art" src="assets/ezcall-setup-install.webp" width="900" height="600" alt="" loading="lazy">
@@ -208,6 +203,7 @@
 <div class="download wrap">
 <header class="section-intro">
 <h2 id="download-title">Download ezcall</h2>
+  <img src="assets/ezcall-landing-download.webp" width="440" height="440" alt="" loading="lazy">
 </header>
 <div class="platforms">
 <article class="platform platform-sender">
@@ -278,6 +274,7 @@
     <li><img src="assets/supporters/patterniha.png" width="80" height="80" loading="lazy" alt=""><span>پترنیها</span></li>
     <li><img src="assets/supporters/stockland.png" width="80" height="80" loading="lazy" alt=""><span>فروشگاه استوک‌لند</span></li>
     <li><img src="assets/supporters/linuxor.png" width="80" height="80" loading="lazy" alt=""><span>لینوکسور</span></li>
+    <li><img src="assets/supporters/thevpnmethod.png" width="80" height="80" loading="lazy" alt=""><span>وی پی ان متد</span></li>
   </ul>
 </section>
 <section class="project-support" id="support" aria-labelledby="support-title">
