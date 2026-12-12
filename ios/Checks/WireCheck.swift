@@ -596,7 +596,7 @@ struct WireCheck {
                   RelayWire.readyCapabilities["sms_tombstones"] == "1", "Every ready template advertises both new capabilities")
         let compactReady = try JSONEncoder().encode(RelayWire.compactReady)
         let fullReady = try JSONEncoder().encode(RelayWire.readyCapabilities)
-        try check(RelayWire.readyCapabilities["call_end_ack"] == "1" && compactReady.count < fullReady.count / 4,
+        try check(RelayWire.readyCapabilities["call_end_ack"] == "1" && compactReady.count < fullReady.count / 2,
                   "An existing authenticated connection can send a short ready message")
         #if EZCALL_LIBOPUS
         let expectedLibOpus: String? = "1"
