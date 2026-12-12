@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="sms_options">Message options</string>
-    <string name="sms_filter_active">Filter messages</string>
     <string name="sms_manage_selected">Manage selection</string>
     <string name="sms_selected">Selected</string>
     <string name="sms_done">Done</string>
@@ -13,7 +12,6 @@
     <string name="sms_mark_read">Mark as read</string>
     <string name="sms_mark_unread">Mark as unread</string>
     <string name="sms_delete">Delete</string>
-    <string name="sms_delete_local">Delete from this phone? The messages remain on the sending Android.</string>
     <string name="sms_no_match">No conversations in this filter</string>
     <string name="sms_copy_code">Copy code</string>
     <string name="sms_forward">Forward</string>

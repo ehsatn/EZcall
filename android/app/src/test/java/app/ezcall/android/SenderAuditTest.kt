@@ -13,17 +13,4 @@ class SenderAuditTest {
         assertNotEquals(second, smsSubscriptionID(legacy, sim = 3, primarySim = 1))
         assertEquals(second, smsSubscriptionID(legacy, sim = 2, primarySim = 1))
     }
-
-    @Test fun manualPlaybackAndEchoAreSeparateFromAutomaticVerification() {
-        val playback = TestCallReport(stage = TestCallReport.Stage.AUDIO, playbackConfirmed = true,
-            playbackConfirmedManually = true)
-        assertFalse(playback.canConfirmEchoManually)
-        val queued = playback.receivedMicrophone(queued = true)
-        assertTrue(queued.canConfirmEchoManually)
-        assertTrue(queued.copy(stage = TestCallReport.Stage.FINISHED).canConfirmEchoManually)
-        val manual = queued.copy(echoConfirmedManually = true)
-        assertFalse(manual.canConfirmEchoManually)
-        assertFalse(manual.verified)
-        assertTrue(queued.copy(microphoneSignal = true, echoConfirmed = true).verified)
-    }
 }

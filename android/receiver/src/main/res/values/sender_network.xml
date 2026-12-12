@@ -3,7 +3,6 @@
     <string name="r_sender_phone">Sending Phone</string>
     <string name="r_sender_battery">Battery</string>
     <string name="r_enable_internet">Enable Internet</string>
-    <string name="r_sender_hotspot_ready">Hotspot Ready</string>
     <string name="r_sender_unavailable">Unavailable</string>
     <string name="r_sender_network_pending">Changing setting on the sending phone…</string>
     <string name="r_sender_network_failed">Change unconfirmed. Check the sending phone before retrying.</string>

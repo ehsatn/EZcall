@@ -45,6 +45,15 @@ class CallActionTest {
         assertNull(recovery.nextCommand(101 + ReceiverCallRecovery.WINDOW_MS))
     }
 
+    @Test fun onlyAnUnendedPersistentRecoveryPermitsWifiForTheSameCall() {
+        val recovery = ReceiverCallRecovery("call-a", deadline = 100, persistent = true)
+        assertTrue(recovery.permitsRetainedWifi("call-a"))
+        assertFalse(recovery.permitsRetainedWifi("call-b"))
+        assertFalse(ReceiverCallRecovery("call-a", deadline = 100).permitsRetainedWifi("call-a"))
+        assertTrue(recovery.queueEnd("call-a", 101))
+        assertFalse(recovery.permitsRetainedWifi("call-a"))
+    }
+
     @Test fun dialingConfirmsTheOutgoingRequestButNotAnAnswerOrHangup() {
         assertTrue(CallAction("test", "call_dial", 0).accepts("test", "dialing"))
         assertFalse(CallAction("test", "call_answer", 0).accepts("test", "dialing"))

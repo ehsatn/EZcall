@@ -66,5 +66,4 @@
     <string name="s_tools_permissions">Phone permissions</string>
     <string name="s_tools_permissions_detail">Allow SIM status and carrier code access for the tools you enabled.</string>
     <string name="s_tools_dnd">Do Not Disturb access</string>
-    <string name="s_tools_dnd_detail">Allow access in Android Settings to switch the ringer to and from Silent.</string>
 </resources>

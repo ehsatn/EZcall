@@ -226,11 +226,10 @@ internal object DeviceProfile {
                     true -> "normal"; false -> "redirect"; null -> null
                 },
                 "next_route" to if (CallAudioRoute.initial("report", !supportsHandsetAudioIsolation() || normalModeOnly == true,
-                        null, Build.MODEL, Build.VERSION.INCREMENTAL, UplinkHealth.preferredAutomaticRouteIsNormal(context)).normal)
+                        Build.MODEL, Build.VERSION.INCREMENTAL, UplinkHealth.preferredAutomaticRouteIsNormal(context)).normal)
                     "normal" else "redirect",
                 "uplink_confirmed_normal" to UplinkHealth.confirmed(context, redirect = false),
-                "uplink_confirmed_redirect" to UplinkHealth.confirmed(context, redirect = true),
-                "guided_tests" to RealCallAudioTest.Mode.entries.associate { it.name to UplinkHealth.heard(context, it)?.name }
+                "uplink_confirmed_redirect" to UplinkHealth.confirmed(context, redirect = true)
             ),
             "power" to linkedMapOf(
                 "ignoring_battery_optimizations" to ignoring, "background_restricted" to restricted,

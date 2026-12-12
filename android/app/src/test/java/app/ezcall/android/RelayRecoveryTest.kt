@@ -109,6 +109,15 @@ class RelayRecoveryTest {
         assertFalse(recovery.accepts("different-call", now = 90_000L))
     }
 
+    @Test fun wifiAudioCanOnlyBeRetainedForTheNegotiatedCallReceiverAndSession() {
+        val offer = RelayService.AudioOffer("call", "iphone", 4, keepsWifi = true)
+        assertTrue(offer.retainsWifi("call", "iphone", 4))
+        assertFalse(offer.retainsWifi("other-call", "iphone", 4))
+        assertFalse(offer.retainsWifi("call", "other-receiver", 4))
+        assertFalse(offer.retainsWifi("call", "iphone", 5))
+        assertFalse(offer.copy(keepsWifi = false).retainsWifi("call", "iphone", 4))
+    }
+
     @Test fun theReceiversOutgoingCallIsRecoverableBeforeAndAfterTheAnswer() {
         val dialing = RelayService.Call("outgoing", "1234567", 0, "dialing", fromReceiver = true)
         assertTrue(dialing.isReceiverDialing)

@@ -3,7 +3,6 @@
     <string name="r_sender_phone">الهاتف المُرسِل</string>
     <string name="r_sender_battery">البطارية</string>
     <string name="r_enable_internet">تشغيل الإنترنت</string>
-    <string name="r_sender_hotspot_ready">نقطة الاتصال جاهزة</string>
     <string name="r_sender_unavailable">غير متاح</string>
     <string name="r_sender_network_pending">جارٍ تغيير الإعداد على الهاتف المُرسِل…</string>
     <string name="r_sender_network_failed">لم يتم تأكيد التغيير. تحقّق من الهاتف المُرسِل قبل إعادة المحاولة.</string>

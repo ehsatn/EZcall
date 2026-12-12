@@ -1,5 +1,4 @@
 <resources>
-    <string name="r_pair_intro">Recevez des appels et des SMS du téléphone Android contenant votre SIM.</string>
     <string name="r_call_brand">EZcall</string>
     <string name="r_calling">Appel en cours…</string>
     <string name="r_history_outgoing">Sortant</string>
@@ -8,9 +7,7 @@
     <string name="r_calling_settings">Téléphonie</string>
     <string name="r_calls_and_alerts">Appels et alertes</string>
     <string name="r_calls_and_alerts_detail">Notifications, écran verrouillé et micro</string>
-    <string name="r_check_call_audio">Vérifiez le haut-parleur et le micro</string>
     <string name="r_app_settings">Application</string>
-    <string name="r_keypad">Clavier</string>
     <string name="r_incomplete_number">Saisissez un numéro de téléphone complet.</string>
     <string name="r_sms_via_sender">SMS via le téléphone émetteur</string>
     <string name="r_text_message">Message texte</string>

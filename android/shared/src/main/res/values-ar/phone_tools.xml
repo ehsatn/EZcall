@@ -63,5 +63,4 @@
     <string name="s_tools_permissions">أذونات الهاتف</string>
     <string name="s_tools_permissions_detail">اسمح بالوصول إلى حالة الشريحة ورموز شركة الاتصالات للأدوات التي فعّلتها.</string>
     <string name="s_tools_dnd">إذن عدم الإزعاج</string>
-    <string name="s_tools_dnd_detail">امنح الإذن في إعدادات Android للتبديل بين الوضع الصامت وأوضاع الرنين الأخرى.</string>
 </resources>

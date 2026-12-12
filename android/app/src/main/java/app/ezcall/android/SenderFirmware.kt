@@ -8,8 +8,7 @@ internal enum class SenderFirmware(
     val pauseDiscoveryForAudio: Boolean = true,
     private val pairCocDownlink: Boolean = true,
     private val keepNormalMic: Boolean = false,
-    private val keepGuidedNormalMic: Boolean = false,
-    val requestFasterPhy: Boolean = true,
+    private val requestFasterPhy: Boolean = true,
     private val deferOtherPeerSyncDuringAudio: Boolean = false,
     val retryDiagnosticPing: Boolean = false,
     val checkPstnInterceptionInCall: Boolean = false,
@@ -22,10 +21,7 @@ internal enum class SenderFirmware(
         normalUplinkExtraFrames = 3, keepNormalMic = true),
     // shortcut: validate call-start stability and CoC downlink cadence before extending these settings to another build.
     GALAXY_A17_CALL_DISCOVERY("SM-A175F" to "A175FXXU7DZJ7", "SM-A175F" to "A175FXXU7DZJ7_OXM7DZJ7",
-        pauseDiscoveryForAudio = false, pairCocDownlink = false),
-    // shortcut: keep the mic change in guided Normal until a real call confirms both directions.
-    GALAXY_A57_NORMAL_TRIAL("SM-A576B" to "A576BXXU1AZC2", "SM-A576B" to "A576BXXU1AZC2_OJM1AZC2",
-        keepGuidedNormalMic = true),
+        pairCocDownlink = false),
     // shortcut: reduce optional BLE activity on the reported panic build until Nothing validates a firmware fix.
     NOTHING_PHONE_2A_BLE("A142" to "2611121938", requestFasterPhy = false, deferOtherPeerSyncDuringAudio = true),
     GALAXY_S22_ULTRA_ROUND_TRIP("SM-S908E" to "S908EXXSEGZH4", retryDiagnosticPing = true),
@@ -56,14 +52,10 @@ internal enum class SenderFirmware(
 
     fun allowsPairedDownlink(media: CallMedia) = pairCocDownlink || media != CallMedia.COC
 
-    fun requestsBalancedLink(receiverRole: String?) =
-        this == GALAXY_A17_CALL_DISCOVERY && receiverRole == "iphone_receiver"
+    // The iPhone moves the link to 2M itself about 0.4 s after connecting, so a request from Android is redundant.
+    fun requestsFasterPhy(receiverRole: String?) = requestFasterPhy && receiverRole != "iphone_receiver"
 
-    fun gattSendWatchdogDelayMs(timeoutMs: Long, receiverRole: String?) =
-        timeoutMs + if (requestsBalancedLink(receiverRole)) 250L else 0L
-
-    fun keepsHandsetMicState(redirect: Boolean, guidedTrial: Boolean) =
-        !redirect && (keepNormalMic || (guidedTrial && keepGuidedNormalMic))
+    fun keepsHandsetMicState(redirect: Boolean) = !redirect && keepNormalMic
 
     companion object {
         fun profile(model: String, build: String): SenderFirmware {

@@ -592,7 +592,7 @@ struct CallAudioReport {
         add(.linkRecovering, at: now)
     }
 
-    mutating func recordDownlink(_ sequence: UInt32, transport: Transport, packetMs: Int, simulated: Bool,
+    mutating func recordDownlink(_ sequence: UInt32, transport: Transport, packetMs: Int,
                                  at now: ContinuousClock.Instant = .now) {
         if let started = recoveryStartedAt {
             recoveryStartedAt = nil
@@ -603,7 +603,7 @@ struct CallAudioReport {
             finishDownlink(at: now)
             downlinkSegment = (transport, packetMs)
         }
-        if let lastSequence, sequence > lastSequence, !(simulated && lastSequence < 4_096 && sequence >= 4_096) {
+        if let lastSequence, sequence > lastSequence {
             downlinkMissing += Int(sequence - lastSequence - 1)
         }
         lastSequence = sequence
@@ -684,9 +684,11 @@ struct Jitter {
 
     private var count: Int { samples.count - head }
     private var frameLength: Int { lowLatency ? LANPCM.frameSamples : CallAudio.frameLength }
-    private var minimum: Int { frameLength * (lowLatency ? 2 : coc ? Self.cocStartFrames : 3) }
-    private var maximum: Int { frameLength * (!lowLatency && coc ? Self.cocMaxFrames : 6) }
-    private var limit: Int { frameLength * (lowLatency ? 7 : 9) }
+    // Wi-Fi power saving delivers 10 ms PCM frames in bursts of up to about 100 ms; a 60 ms ceiling dropped audio
+    // several times a minute on a real call (underruns and trims), so Wi-Fi keeps up to 120 ms.
+    private var minimum: Int { frameLength * (lowLatency ? 4 : coc ? Self.cocStartFrames : 3) }
+    private var maximum: Int { frameLength * (lowLatency ? 12 : coc ? Self.cocMaxFrames : 6) }
+    private var limit: Int { frameLength * (lowLatency ? 16 : 9) }
 
     mutating func reset() { self = Jitter(coc: coc) }
 

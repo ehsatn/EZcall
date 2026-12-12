@@ -70,13 +70,11 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             while (true) {
                 val (message, payload) = AudioBridge.read(input)
                 when (message) {
-                    AudioBridge.START, AudioBridge.START_TRIAL, AudioBridge.START_CALIBRATION -> {
+                    AudioBridge.START, AudioBridge.START_CALIBRATION -> {
                         val (attempt, request) = requireNotNull(AudioBridge.untag(payload))
                         require(attempt > 0)
-                        val trial = if (message == AudioBridge.START_TRIAL) requireNotNull(AudioBridge.readTrial(request)) else null
-                        val requestStart = if (trial == null) requireNotNull(AudioBridge.CallStart.decode(request))
-                        else AudioBridge.CallStart(trial.second, fastCapture = false, isolateHandset = false)
-                        owner = start(output, attempt, requestStart, trial?.first, message == AudioBridge.START_CALIBRATION)
+                        val requestStart = requireNotNull(AudioBridge.CallStart.decode(request))
+                        owner = start(output, attempt, requestStart, message == AudioBridge.START_CALIBRATION)
                     }
                     AudioBridge.STOP -> {
                         val restore = AudioBridge.stopRestoresHandset(payload)
@@ -148,10 +146,10 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         }
     }
 
-    private fun start(output: DataOutputStream, attempt: Int, request: AudioBridge.CallStart, trialId: Int?,
+    private fun start(output: DataOutputStream, attempt: Int, request: AudioBridge.CallStart,
                       calibration: Boolean): Media? {
         val redirect = request.mode == AudioBridge.MODE_REDIRECT
-        val next = Media(output, attempt, redirect, trialId, request.fastCapture, calibration, request.isolateHandset)
+        val next = Media(output, attempt, redirect, request.fastCapture, calibration, request.isolateHandset)
         synchronized(this) {
             media?.close()
             media = null
@@ -194,7 +192,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
 
     @SuppressLint("InlinedApi") // Redirection uses telephony devices opened only on Android 13 and later.
     private inner class Media(private val output: DataOutputStream, private val attempt: Int,
-                              val allowRedirect: Boolean, private val trialId: Int?, private val fastCapture: Boolean,
+                              val allowRedirect: Boolean, private val fastCapture: Boolean,
                               private val calibration: Boolean, private val requireIsolation: Boolean) {
         @Volatile private var running = true
         private val isolateHandset = supportsHandsetAudioIsolation()
@@ -343,7 +341,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 streamFailure(activating = true)?.let { error(it) }
                 check(probeMode() == mode) { "Call audio mode changed during activation" }
                 val muteMic = requireIsolation || (isolateHandset && (fastCapture ||
-                    !firmware.keepsHandsetMicState(allowRedirect, guidedTrial = trialId != null)))
+                    !firmware.keepsHandsetMicState(allowRedirect)))
                 activeRoute = if (mode == AudioBridge.MODE_REDIRECT) "redirect" else "normal"
                 stage = Stage.ISOLATION
                 muteRequested = muteMic || holdHandsetSilence
@@ -447,7 +445,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             }
             val voicedTime = voicedMs.get()
             return AudioDiagnostics.encode(
-                "attempt" to attempt, "trial" to trialId, "stage" to stage.name.lowercase(),
+                "attempt" to attempt, "stage" to stage.name.lowercase(),
                 "route" to if (allowRedirect) "redirect" else "normal", "active_route" to activeRoute,
                 "duration_ms" to SystemClock.elapsedRealtime() - startedAt,
                 "received_ms" to receivedMs.get(), "voiced_ms" to voicedTime, "missing_ms" to missingMs.get(),
@@ -485,7 +483,6 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             val captureClock = PcmCaptureClock()
             var checkCaptureAt = 0L
             val captureSilence = CaptureSilence()
-            var lastTrialMode: Int? = null
             var echoLogged = false
             val frameMs = frame.size * 500L / AudioBridge.SAMPLE_RATE
             val stats = AudioStats("Far-end audio", "captured", frameMs)
@@ -517,13 +514,6 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                             mediaFailed(Stage.CAPTURE, "Android stopped capturing call audio.",
                                 IllegalStateException("PSTN capture silenced"), expectedReadiness = activeReadiness)
                             continue
-                        }
-                        if (trialId != null && now - readyAt >= CHECK_SETTLE_MS) {
-                            val mode = probeMode()
-                            if (mode != null && mode != lastTrialMode && relaying()) {
-                                send(AudioBridge.TRIAL_MODE, AudioBridge.trialPayload(trialId, mode))
-                                lastTrialMode = mode
-                            }
                         }
                     }
                     if (readiness == activeReadiness && captureClock.isStale(capturedAt, now)) {
@@ -681,7 +671,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
          * uplink capture before injected audio is mixed in, so no match is no evidence of a fault.
          */
         private fun startCheck() {
-            if (!calibration && trialId == null) return
+            if (!calibration) return
             if (checkDone || monitor != null || !running) return
             val worker = thread(start = false, name = "xcall-uplink-check", isDaemon = true) {
                 try {

@@ -34,7 +34,6 @@
     <string name="sms_pinned">Fissata</string>
     <string name="sms_changes_failed">Impossibile aggiornare le conversazioni.</string>
     <string name="sms_options">Opzioni del messaggio</string>
-    <string name="sms_filter_active">Filtra messaggi</string>
     <string name="sms_manage_selected">Gestisci la selezione</string>
     <string name="sms_selected">Selezionato</string>
     <string name="sms_done">Fine</string>
@@ -46,7 +45,6 @@
     <string name="sms_mark_read">Segna come letto</string>
     <string name="sms_mark_unread">Segna come non letto</string>
     <string name="sms_delete">Elimina</string>
-    <string name="sms_delete_local">Eliminare da questo telefono? I messaggi rimangono sul telefono Android mittente.</string>
     <string name="sms_no_match">Nessuna conversazione con questo filtro</string>
     <string name="sms_copy_code">Copia codice</string>
     <string name="sms_forward">Inoltra</string>

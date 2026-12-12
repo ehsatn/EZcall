@@ -101,7 +101,6 @@ struct RelayCall: Codable, Identifiable, Hashable, Sendable {
     let date: Double
     let state: State
     let simulated: Bool?
-    let test_audio_confirmation: Bool?
     var missed: Bool? = nil
     var call_control: Bool? = nil
     var direction: String? = nil
@@ -131,7 +130,7 @@ struct RelayCall: Codable, Identifiable, Hashable, Sendable {
 
     var ended: RelayCall {
         RelayCall(id: id, address: address, date: date, state: .ended, simulated: simulated,
-                  test_audio_confirmation: test_audio_confirmation, missed: missed, direction: direction, duration: duration,
+                  missed: missed, direction: direction, duration: duration,
                   disposition: disposition)
     }
 }
@@ -625,7 +624,7 @@ struct RelayData: Codable, Sendable {
         for call in source.recentCalls {
             let id = Self.keptCallID(call)
             callsByID[id] = RelayCall(id: id, address: call.address, date: call.date, state: .ended,
-                                      simulated: call.simulated, test_audio_confirmation: call.test_audio_confirmation,
+                                      simulated: call.simulated,
                                       missed: call.missed, direction: call.direction, duration: call.duration,
                                       disposition: call.disposition)
         }
@@ -674,7 +673,6 @@ struct PairingRecord: Codable {
     let next: Data?
     let cacheKey: Data
     let peripheralID: UUID
-    let accessoryRegistered: Bool?
 }
 
 struct PendingSMSRequest: Codable {

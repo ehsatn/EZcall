@@ -2,14 +2,5 @@
 <resources>
     <string name="s_setup_device_permissions">Autorisations de l’appareil</string>
     <string name="s_sharing_permissions">Appliquer toutes les autorisations</string>
-    <string name="s_sharing_permissions_continue">Accorder les autorisations et continuer</string>
-    <string name="s_sharing_permissions_detail">Android vous demandera de confirmer les modifications sélectionnées et l’accès aux appareils à proximité nécessaire à la configuration.</string>
-    <string name="s_guide_audio_test_intro">Testez les deux modes audio avec un troisième téléphone. Les résultats guideront le choix du mode audio des appels.</string>
-    <string name="s_guide_audio_test_mode">Tester %1$s</string>
-    <string name="s_guide_audio_test_details">Instructions du test</string>
-    <string name="s_guide_audio_test_recommended">Mode recommandé : %1$s</string>
-    <string name="s_guide_audio_test_use">Utiliser %1$s et terminer</string>
     <string name="s_guide_audio_test_retry">Refaire le test</string>
-    <string name="s_guide_audio_test_sharing">Vérifier le partage</string>
-    <string name="s_guide_audio_test_unclear">Le son ne passait clairement dans les deux sens dans aucun mode.</string>
 </resources>

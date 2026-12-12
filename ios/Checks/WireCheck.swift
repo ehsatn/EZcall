@@ -55,8 +55,7 @@ struct WireCheck {
             "peripheralID": peer.uuidString
         ])
         let saved = try JSONDecoder().decode(PairingRecord.self, from: legacy)
-        try check(saved.peripheralID == peer && saved.accessoryRegistered == nil,
-                  "Existing links do not request an accessory bond")
+        try check(saved.peripheralID == peer, "Existing links still decode")
         let client = try P256.KeyAgreement.PrivateKey(rawRepresentation: hex(vector.clientPrivate))
         let request = Data([1]) + client.publicKey.x963Representation
         try check(request == hex(vector.clientHello), "SEC1 client hellos match")
@@ -147,8 +146,8 @@ struct WireCheck {
         try check(lan.read(reply) == nil && lan.read(probe) == nil, "Wi-Fi proofs reject replays and reflections")
         try check(LanAudioProof.fresh(100, now: 749) && !LanAudioProof.fresh(100, now: 750),
                   "Wi-Fi round-trip proof expires at 650 ms")
-        let stale = RelayCall(id: "past", address: "1", date: 1, state: .active, simulated: nil, test_audio_confirmation: nil)
-        let current = RelayCall(id: "current", address: "2", date: 2, state: .active, simulated: nil, test_audio_confirmation: nil)
+        let stale = RelayCall(id: "past", address: "1", date: 1, state: .active, simulated: nil)
+        let current = RelayCall(id: "current", address: "2", date: 2, state: .active, simulated: nil)
         let message = RelaySMS(id: "sms", address: "1", body: "test", date: 1, direction: "in")
         let contact = RelayContact(id: "contact", name: "Test", numbers: ["1"])
         var data = RelayData(messages: [message], calls: [current, stale], contacts: [contact])
@@ -221,7 +220,7 @@ struct WireCheck {
         }
 
         func ringing(_ id: String, date: Double) -> RelayCall {
-            RelayCall(id: id, address: "1234567", date: date, state: .ringing, simulated: nil, test_audio_confirmation: nil)
+            RelayCall(id: id, address: "1234567", date: date, state: .ringing, simulated: nil)
         }
         let unanswered = ringing("unanswered", date: 3)
         let declined = ringing("declined", date: 4)
@@ -242,11 +241,11 @@ struct WireCheck {
                   "Only an observed unanswered call is offered for callback after restoring the history")
 
         let answered = RelayCall(id: "answered", address: "1000001", date: 22_000, state: .ended,
-                                 simulated: false, test_audio_confirmation: nil, direction: "in")
+                                 simulated: false, direction: "in")
         let importedAnswer = RelayCall(id: "imported", address: answered.address, date: answered.date, state: .ended,
-                                       simulated: nil, test_audio_confirmation: nil, direction: "in")
+                                       simulated: nil, direction: "in")
         let outgoingCall = RelayCall(id: "outgoing", address: "1000002", date: 23_000, state: .ended,
-                                     simulated: nil, test_audio_confirmation: nil, direction: "out")
+                                     simulated: nil, direction: "out")
         var widgetCalls = RelayData(calls: [answered, outgoingCall], importedCalls: [importedAnswer, unanswered.ended])
         try check(widgetCalls.newIncomingCalls.isEmpty, "Previously stored calls do not become new on upgrade")
         widgetCalls.callsViewedAt = Date(timeIntervalSince1970: 10)
@@ -316,7 +315,7 @@ struct WireCheck {
                   "A page replay and cold restore preserve the single notification")
 
         let liveCall = RelayCall(id: "live", address: "1234567", date: 10_000, state: .ended, simulated: nil,
-                                 test_audio_confirmation: nil, direction: "out")
+                                 direction: "out")
         let generation = UUID()
         let journal = RelayLiveCalls(generation: generation, calls: [liveCall])
         var journalBase = RelayData(smsCursor: "100:1")
@@ -331,7 +330,7 @@ struct WireCheck {
         journal.restore(in: &journalBase)
         try check(journalBase.calls.isEmpty, "A stale journal cannot resurrect a call removed in a full commit")
         let imported = RelayCall(id: "history:42", address: "1234567", date: 5_000, state: .ended, simulated: nil,
-                                 test_audio_confirmation: nil, direction: "out", duration: 30)
+                                 direction: "out", duration: 30)
         var history = RelayData(calls: [liveCall], importedCalls: [imported])
         try check(history.recentCalls == [imported], "The imported entry supplies call direction and duration without duplicating live history")
         var keptHistory = history.keepingHistory()
@@ -348,7 +347,7 @@ struct WireCheck {
         try check(pendingHistory.recentCalls.isEmpty && pendingHistory.deletedCallIDs?.contains(imported.id) == true,
                   "A later call-log sync cannot restore the deleted call")
         let otherImported = RelayCall(id: "history:44", address: imported.address, date: 7_000, state: .ended,
-                                      simulated: nil, test_audio_confirmation: nil, direction: "out")
+                                      simulated: nil, direction: "out")
         var ambiguousHistory = RelayData(calls: [liveCall])
         _ = ambiguousHistory.deleteCalls([liveCall.id])
         ambiguousHistory.replaceImportedCalls([imported, otherImported])
@@ -576,7 +575,6 @@ struct WireCheck {
                 }
             case "call":
                 let call = try decoder.decode(RelayCall.self, from: data)
-                try check(call.simulated == true, "Only a simulated call is replayed")
                 stored.update(call)
                 callStates.append(call.state)
             case "sms":
@@ -608,21 +606,8 @@ struct WireCheck {
         try check(RelayWire.readyCapabilities["libopus_downlink"] == expectedLibOpus &&
                   RelayWire.compactReady["libopus_downlink"] == expectedLibOpus,
                   "Both ready messages advertise the bundled decoder only when present")
-        try check(relayEndAllowed(nil, simulated: false) && relayEndAllowed(true, simulated: false) &&
-                  !relayEndAllowed(false, simulated: false) && relayEndAllowed(false, simulated: true),
-                  "Explicit end denial applies to real calls and preserves legacy and simulated calls")
-        var oldTest = TestAudioEvidence()
-        oldTest.heardCue = true
-        oldTest.recordDecoded(TestAudioEvidence.echoSequence)
-        try check(!oldTest.canConfirmEcho, "An old Sender never receives an unknown test step")
-        var test = TestAudioEvidence(marker: TestAudioEvidence.echoSequence)
-        test.heardCue = true
-        test.recordDecoded(TestAudioEvidence.echoSequence - 1)
-        try check(!test.canConfirmEcho, "Hearing only the cue cannot verify loopback")
-        test.recordDecoded(TestAudioEvidence.echoSequence)
-        try check(test.canConfirmEcho, "A decoded echo enables manual confirmation")
-        test.confirmedEcho = true
-        try check(!test.canConfirmEcho, "The same echo is confirmed only once")
+        try check(relayEndAllowed(nil) && relayEndAllowed(true) && !relayEndAllowed(false),
+                  "Only an explicit end denial keeps a call from ending on the Receiver")
 
         let rawAddress = "+1 (202) 555-0100"
         let canonical = "+12025550100"

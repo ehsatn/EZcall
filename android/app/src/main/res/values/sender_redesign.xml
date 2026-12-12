@@ -1,23 +1,12 @@
 <resources>
-    <string name="s_ui_usb_debugging">USB debugging</string>
-    <string name="s_ui_shizuku_name" translatable="false">Shizuku</string>
-    <string name="s_ui_audio_configured_with">Set up with %1$s</string>
     <string name="s_ui_welcome_title">One SIM.\nTwo phones.</string>
     <string name="s_ui_welcome_detail">Get calls and texts from this Android phone on a second phone.</string>
     <string name="s_ui_start_guide">Start setup guide</string>
     <string name="s_ui_skip_setup">Skip setup</string>
     <string name="s_ui_connection_intro">Scan with ezcall on the other phone.</string>
-    <string name="s_ui_sharing_intro">Choose what the receiving phone can see or do.</string>
     <string name="s_ui_guide_progress">%1$d of %2$d</string>
-    <string name="s_ui_guide_paired">Phones paired</string>
-    <string name="s_ui_continue_pairing">Continue to pairing</string>
-    <string name="s_ui_finish_later">You can finish now and set up audio later.</string>
-    <string name="s_ui_pairing_nearby">Keep both phones nearby</string>
-    <string name="s_ui_pairing_bluetooth">Leave Bluetooth on while pairing.</string>
-    <string name="s_ui_contacts_group">Contacts</string>
     <string name="s_ui_app_group">App</string>
     <string name="s_ui_settings_audio">Setup, audio modes and tests</string>
-    <string name="s_ui_audio_methods_intro">Choose a setup method.</string>
     <string name="s_ui_wireless_method">Wireless debugging</string>
     <string name="s_ui_wireless_method_detail">Wi-Fi and Developer options</string>
     <string name="s_ui_usb_method">USB</string>
@@ -31,6 +20,4 @@
     <string name="s_ui_shizuku_unsupported_title">Shizuku isn’t supported</string>
     <string name="s_ui_shizuku_denied_title">Permission denied</string>
     <string name="s_ui_audio_unavailable">Call audio unavailable</string>
-    <string name="s_ui_try_audio_again">Try again</string>
-    <string name="s_ui_choose_audio_method">Choose another method</string>
 </resources>

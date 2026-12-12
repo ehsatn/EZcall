@@ -232,11 +232,6 @@ internal object Wire {
             return header + sealed
         }
 
-        fun advanceOutgoingSequence(sequence: Long) {
-            require(sequence in nextSend..0xFFFF_FFFFL)
-            nextSend = sequence
-        }
-
         fun open(packet: ByteArray): ByteArray? {
             if (packet.size !in OVERHEAD + 1..MAX_AUDIO + OVERHEAD || packet[0] != AUDIO_PACKET) return null
             val sequence = sequence(packet)

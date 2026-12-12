@@ -11,7 +11,7 @@ class ReceiverContactsTest {
         val message = ReceivedSms("sms", "123", "test", 42, "in")
         val contact = ReceivedContact("42", "Contact", listOf("123"))
         val original = ReceiverData(
-            calls = listOf(ReceivedCall("call", "123", 42, "ended", false)),
+            calls = listOf(ReceivedCall("call", "123", 42, "ended")),
             messages = listOf(message), smsCursor = SmsCursor(42, 1),
             smsWorkflow = true, smsLocal = SmsLocal(mirrorRead = true, pending = setOf("sms")),
             contacts = listOf(contact), contactsVersion = "history", favoriteContacts = setOf("42")

@@ -34,8 +34,6 @@ internal object AudioBridge {
     const val RESTORE_HANDSET: Byte = 1
     const val RECEIVER_READY = 0x13
     const val SILENCE_HANDSET_ON_PAUSE: Byte = 1
-    const val START_TRIAL = 0x14
-    const val TRIAL_MODE = 0x15
     const val ROUTE_ACTIVE = 0x16
     const val ROUTE_FAILED = 0x17
     const val START_CALIBRATION = 0x18
@@ -117,16 +115,6 @@ internal object AudioBridge {
                 return CallStart(mode, (flags and 1) != 0, (flags and 2) != 0)
             }
         }
-    }
-
-    fun trialPayload(id: Int, mode: Int): ByteArray = ByteBuffer.allocate(5).putInt(id).put(mode.toByte()).array()
-
-    fun readTrial(payload: ByteArray): Pair<Int, Int>? {
-        if (payload.size != 5) return null
-        val buffer = ByteBuffer.wrap(payload)
-        val id = buffer.int
-        val mode = buffer.get().toInt()
-        return if (mode == MODE_REDIRECT || mode == MODE_IN_CALL) id to mode else null
     }
 
     private fun dtmfEnvelope(sample: Int) =

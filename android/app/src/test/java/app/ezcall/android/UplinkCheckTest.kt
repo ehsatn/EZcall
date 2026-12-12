@@ -9,22 +9,18 @@ import kotlin.random.Random
 
 class UplinkCheckTest {
     @Test fun automaticRouteNeedsSeparateUplinkAndDownlinkEvidence() {
-        assertFalse(UplinkHealth.canLearnRoute(true, true, false, false))
-        assertFalse(UplinkHealth.canLearnRoute(true, false, true, false))
-        assertFalse(UplinkHealth.canLearnRoute(false, true, true, false))
-        assertTrue(UplinkHealth.canLearnRoute(true, true, true, false))
-        assertTrue(UplinkHealth.canLearnRoute(true, false, false, true))
+        assertFalse(UplinkHealth.canLearnRoute(true, true, false))
+        assertFalse(UplinkHealth.canLearnRoute(true, false, true))
+        assertFalse(UplinkHealth.canLearnRoute(false, true, true))
+        assertTrue(UplinkHealth.canLearnRoute(true, true, true))
     }
 
     @Test fun nextCallUsesTheOtherRouteAfterAConfirmedAndroidRouteFailure() {
-        val both = RealCallAudioTest.Result.BOTH
-        val oneWay = RealCallAudioTest.Result.THIRD_PHONE_ONLY
-        assertEquals(false, UplinkHealth.preferredAutomaticRoute(true, true, both, null))
-        assertEquals(true, UplinkHealth.preferredAutomaticRoute(false, false, null, both))
-        assertEquals(false, UplinkHealth.preferredAutomaticRoute(true, null, oneWay, both))
-        assertEquals(true, UplinkHealth.preferredAutomaticRoute(false, null, both, oneWay))
-        assertEquals(false, UplinkHealth.preferredAutomaticRoute(false, null, both, both))
-        assertNull(UplinkHealth.preferredAutomaticRoute(null, null, oneWay, oneWay))
+        assertEquals(false, UplinkHealth.preferredAutomaticRoute(true, true))
+        assertEquals(true, UplinkHealth.preferredAutomaticRoute(false, false))
+        assertEquals(false, UplinkHealth.preferredAutomaticRoute(false, null))
+        assertEquals(true, UplinkHealth.preferredAutomaticRoute(true, null))
+        assertNull(UplinkHealth.preferredAutomaticRoute(null, null))
     }
 
     private val frameMs = 20L

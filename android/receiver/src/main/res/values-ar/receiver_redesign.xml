@@ -1,5 +1,4 @@
 <resources>
-    <string name="r_pair_intro">استقبل المكالمات والرسائل النصية من هاتف أندرويد الذي يحمل شريحة SIM.</string>
     <string name="r_call_brand">EZcall</string>
     <string name="r_calling">جارٍ إجراء المكالمة…</string>
     <string name="r_history_outgoing">صادرة</string>
@@ -8,9 +7,7 @@
     <string name="r_calling_settings">الاتصال</string>
     <string name="r_calls_and_alerts">المكالمات والتنبيهات</string>
     <string name="r_calls_and_alerts_detail">الإشعارات وشاشة القفل والميكروفون</string>
-    <string name="r_check_call_audio">تحقق من السماعة والميكروفون</string>
     <string name="r_app_settings">التطبيق</string>
-    <string name="r_keypad">لوحة الاتصال</string>
     <string name="r_incomplete_number">أدخل رقم هاتف كاملًا.</string>
     <string name="r_sms_via_sender">رسالة نصية عبر الهاتف المرسل</string>
     <string name="r_text_message">رسالة نصية</string>

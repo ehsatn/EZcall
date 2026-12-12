@@ -35,36 +35,25 @@ class BleSubscriptionTest {
         assertFalse(restartGattOnDiscoveryTimeout(serviceAdded = true, hasPeers = true, advertisingRetried = true))
     }
 
-    @Test fun affectedA17FirmwareKeepsBleDiscoveryDuringCallAudio() {
-        assertFalse(SenderFirmware.profile("SM-A175F", "A175FXXU7DZJ7").pauseDiscoveryForAudio)
-        assertFalse(SenderFirmware.profile("SM-A175F", "A175FXXU7DZJ7_OXM7DZJ7").pauseDiscoveryForAudio)
-        assertTrue(SenderFirmware.profile("SM-A175F", "A175FXXU8").pauseDiscoveryForAudio)
-        assertTrue(SenderFirmware.profile("SM-A055F", "A175FXXU7DZJ7").pauseDiscoveryForAudio)
+    @Test fun a17PausesBleDiscoveryDuringCallAudio() {
+        assertTrue(SenderFirmware.profile("SM-A175F", "A175FXXU7DZJ7").pauseDiscoveryForAudio)
+        assertTrue(SenderFirmware.profile("SM-A175F", "A175FXXU7DZJ7_OXM7DZJ7").pauseDiscoveryForAudio)
     }
 
-    @Test fun longerLinkSupervisionIsRequestedOnlyForTheInvestigatedA17FirmwareWithAnIphone() {
-        val affected = SenderFirmware.profile("SM-A175F", "A175FXXU7DZJ7")
-        assertTrue(affected.requestsBalancedLink("iphone_receiver"))
-        assertFalse(affected.requestsBalancedLink("android_receiver"))
-        assertFalse(affected.requestsBalancedLink(null))
-        assertFalse(SenderFirmware.profile("SM-A175F", "A175FXXU8").requestsBalancedLink("iphone_receiver"))
-    }
-
-    @Test fun a17WithIphoneGivesTheControllerDisconnectCallbackTimeBeforeRestartingGatt() {
-        val affected = SenderFirmware.profile("SM-A175F", "A175FXXU7DZJ7")
-        assertEquals(5_250L, affected.gattSendWatchdogDelayMs(5_000L, "iphone_receiver"))
-        assertEquals(5_000L, affected.gattSendWatchdogDelayMs(5_000L, "android_receiver"))
-        assertEquals(5_000L, affected.gattSendWatchdogDelayMs(5_000L, null))
-        assertEquals(5_000L, SenderFirmware.STANDARD.gattSendWatchdogDelayMs(5_000L, "iphone_receiver"))
+    @Test fun phyIsLeftToTheIphoneAndRequestedForAndroidReceivers() {
+        val a17 = SenderFirmware.profile("SM-A175F", "A175FXXU7DZJ7")
+        assertFalse(a17.requestsFasterPhy("iphone_receiver"))
+        assertTrue(a17.requestsFasterPhy("android_receiver"))
+        assertTrue(SenderFirmware.STANDARD.requestsFasterPhy(null))
     }
 
     @Test fun onlyTheReportedNothingBuildDefersOtherPeersAndSkipsThePhyRequest() {
         val affected = SenderFirmware.profile("A142", "2611121938")
         val otherBuild = SenderFirmware.profile("A142", "2612031127")
-        assertFalse(affected.requestFasterPhy)
+        assertFalse(affected.requestsFasterPhy("android_receiver"))
         assertFalse(affected.allowsBulkSync(audioActive = true, audioPeer = false))
         assertTrue(affected.allowsBulkSync(audioActive = false, audioPeer = false))
-        assertTrue(otherBuild.requestFasterPhy)
+        assertTrue(otherBuild.requestsFasterPhy("android_receiver"))
         assertTrue(otherBuild.allowsBulkSync(audioActive = true, audioPeer = false))
         assertFalse(otherBuild.allowsBulkSync(audioActive = true, audioPeer = true))
         assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("other", "2611121938"))

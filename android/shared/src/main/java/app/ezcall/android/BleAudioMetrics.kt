@@ -35,12 +35,10 @@ internal class BleAudioReception {
     private var missing = 0L
 
     @Synchronized
-    fun record(sequence: Long, sequenceBreak: Long? = null) {
+    fun record(sequence: Long) {
         val previous = last
         if (previous != null && sequence <= previous) return
-        if (previous != null && (sequenceBreak == null || previous >= sequenceBreak || sequence < sequenceBreak)) {
-            missing += sequence - previous - 1
-        }
+        if (previous != null) missing += sequence - previous - 1
         last = sequence
         received++
     }

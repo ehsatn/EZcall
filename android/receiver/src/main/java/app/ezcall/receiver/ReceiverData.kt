@@ -13,8 +13,7 @@ import java.io.FileOutputStream
 import java.util.UUID
 
 internal data class ReceivedCall(val id: String, val address: String, val date: Long, val state: String,
-                                 val simulated: Boolean, val testAudioConfirmation: Boolean = false,
-                                 val testAudioDiagnostics: Boolean = false, val kind: CallKind? = null,
+                                 val kind: CallKind? = null,
                                  val control: RemoteCallControl? = null, val sim: Int? = null,
                                  val controlOffered: Boolean? = null, val duration: Int? = null)
 internal enum class CallKind { INCOMING, OUTGOING, MISSED, REJECTED, BLOCKED }
@@ -298,8 +297,9 @@ internal data class ReceiverData(
 internal fun JSONObject.call(saved: Boolean = false): ReceivedCall? {
     val id = optString("id").takeIf { it.length in 1..128 } ?: return null
     val state = optString("state").takeIf { it in setOf("ringing", "dialing", "active", "held", "ended") } ?: return null
-    return ReceivedCall(id, optString("address").take(128), optLong("date"), state, optBoolean("simulated"),
-        optBoolean("test_audio_confirmation"), optBoolean("test_audio_diagnostics"),
+    // Older Senders can still offer a simulated test call. It is no longer supported, so it is ignored.
+    if (optBoolean("simulated")) return null
+    return ReceivedCall(id, optString("address").take(128), optLong("date"), state,
         when {
             saved -> CallKind.entries.firstOrNull { it.name == optString("kind") }
             optString("direction") == "in" && optString("disposition") == "rejected" -> CallKind.REJECTED

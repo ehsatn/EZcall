@@ -17,6 +17,35 @@ class CocFallbackRegressionTest {
         assertEquals(CallMedia.GATT, select.selectForAttempt(hybrid, CallMedia.COC, false, 100, false, true, CallMedia.COC))
         assertEquals(CallMedia.GATT, select.selectForAttempt(CallMediaPreference.GATT, null, true, 100, true, true, CallMedia.WIFI))
     }
+    @Test fun ringingWifiIsUsedOnceProvenWithoutWaitingForProof() {
+        val hybrid = CallMediaPreference.HYBRID
+        val select = RelayService.CoCGattRecovery.Companion
+        assertEquals(CallMedia.COC, select.selectForAttempt(hybrid, null, true, 96, true, true,
+            preferred = CallMedia.WIFI, prepareWifi = true))
+        assertEquals(CallMedia.GATT, select.selectForAttempt(hybrid, null, false, 96, true, true,
+            preferred = CallMedia.WIFI, prepareWifi = true))
+        assertEquals(CallMedia.WIFI, select.selectForAttempt(hybrid, null, true, 96, true, true,
+            prepareWifi = true, wifiReady = true))
+        assertEquals(CallMedia.WIFI, select.selectForAttempt(hybrid, null, false, 0, true, true,
+            prepareWifi = true, wifiReady = true))
+        assertNull(select.selectForAttempt(hybrid, null, false, 0, true, true,
+            prepareWifi = true))
+        assertEquals(CallMedia.WIFI, select.selectForAttempt(CallMediaPreference.WIFI, null, true, 96, true, true,
+            prepareWifi = true))
+    }
+
+    @Test fun hybridCallUsesWifiAfterADropOrOnceProvenUntilItFails() {
+        val select = RelayService.CoCGattRecovery.Companion
+        val hybrid = CallMediaPreference.HYBRID
+        assertTrue(select.switchesToWifi(hybrid, "call", "call", null, proven = false, wifi = true))
+        assertTrue(select.switchesToWifi(hybrid, "call", null, null, proven = true, wifi = true))
+        assertFalse(select.switchesToWifi(hybrid, "call", null, null, proven = false, wifi = true))
+        assertFalse(select.switchesToWifi(hybrid, "call", "call", "call", proven = true, wifi = true))
+        assertFalse(select.switchesToWifi(hybrid, "call", "call", null, proven = true, wifi = false))
+        assertFalse(select.switchesToWifi(CallMediaPreference.GATT, "call", "call", null, proven = true, wifi = true))
+        assertEquals(CallMedia.WIFI, select.selectForAttempt(hybrid, null, true, 96, true, true, CallMedia.WIFI))
+    }
+
     @Test fun failedCoCOfferDoesNotDelayNewLinkForTheSameReceiver() {
         val lost = ReceiverLink("receiver").apply { cocRetryAfter = 60_000L }
         val reconnected = ReceiverLink(lost.id)

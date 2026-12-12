@@ -65,5 +65,4 @@
     <string name="s_tools_permissions">مجوزهای تلفن</string>
     <string name="s_tools_permissions_detail">برای ابزارهایی که فعال کرده‌اید، دسترسی به وضعیت سیم‌کارت و کد اپراتور را بدهید.</string>
     <string name="s_tools_dnd">دسترسی به مزاحم نشوید</string>
-    <string name="s_tools_dnd_detail">در تنظیمات اندروید اجازه دهید حالت زنگ به بی‌صدا تغییر کند یا از آن خارج شود.</string>
 </resources>

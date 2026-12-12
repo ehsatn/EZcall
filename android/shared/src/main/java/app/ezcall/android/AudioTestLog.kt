@@ -6,66 +6,15 @@ import android.util.Log
 import org.json.JSONObject
 import java.util.BitSet
 
-internal enum class ReceiverTestStep(val detail: String) {
-    RINGING("Test call received"),
-    ANSWER_QUEUED("Answer request queued"),
-    ANSWER_FAILED("Answer request could not be queued"),
-    ANSWER_TIMEOUT("Sender did not confirm the call action"),
-    ACTIVE("Sender confirmed the call is active"),
-    CALL_ERROR("Sender reported a test call error"),
-    AUDIO_START("Bluetooth audio setup received"),
-    INVALID_AUDIO_KEY("Audio setup contained an invalid key"),
-    PLAYBACK_READY("AudioTrack started"),
-    PACKET_AUTHENTICATED("First downlink packet authenticated"),
-    PACKET_REJECTED("A downlink packet failed authentication or replay checks"),
-    UPLINK_REJECTED("An uplink packet failed authentication or replay checks"),
-    DECODE_REJECTED("Opus decoder rejected a downlink packet"),
-    PCM_WRITTEN("Decoded PCM accepted by AudioTrack"),
-    PLAYBACK_FAILED("Playback failed in the receiver"),
-    BEEPS_HEARD("User confirmed hearing the beeps"),
-    MIC_PERMISSION_MISSING("Microphone permission not granted"),
-    MIC_NOT_REQUESTED("The call was answered without starting the microphone"),
-    MIC_NOT_OFFERED("Sender did not offer a microphone return path"),
-    MIC_FOREGROUND_FAILED("Android blocked the microphone foreground service"),
-    MIC_NO_BLUETOOTH_PAYLOAD("Bluetooth cannot carry a microphone packet"),
-    MIC_CAPTURE_STARTED("Android returned the first recorded microphone samples"),
-    MIC_CAPTURE_FAILED("Microphone capture or encoding failed"),
-    MIC_QUEUED("First microphone packet queued for Bluetooth"),
-    MIC_QUEUE_REJECTED("A microphone packet could not enter the Bluetooth queue"),
-    MIC_MUTED("Microphone muted"),
-    MIC_UNMUTED("Microphone unmuted"),
-    ECHO_HEARD("User confirmed hearing their voice back"),
-    CUE_PLAYED("Android playback consumed the test tone signal"),
-    MIC_SIGNAL("Receiver microphone captured a non-silent signal"),
-    ECHO_PLAYED("Android playback consumed the returned microphone signal"),
-    STATUS_NOT_QUEUED("A diagnostic update could not be queued for the sender"),
-    LINK_LOST("Bluetooth disconnected during the test"),
-    LINK_RESUMED("Bluetooth audio resumed"),
-    AUDIO_NOT_RESUMED("Bluetooth reconnected without audio"),
-    RECOVERY_TIMEOUT("Bluetooth recovery timed out"),
-    AUDIO_STOPPED("Sender stopped test audio"),
-    END_QUEUED("End request queued"),
-    END_FAILED("End request could not be queued"),
-    END_TIMEOUT("Sender did not confirm the end request"),
-    ENDED("Test call ended")
-}
-
 internal enum class AudioTestMetric {
     UPLINK_ENCODED, UPLINK_QUEUED, UPLINK_QUEUE_DROPPED, UPLINK_QUEUE_REJECTED, UPLINK_STALE,
-    UPLINK_WRITE_SUBMITTED, UPLINK_WRITE_COMPLETED, UPLINK_WRITE_FAILED, UPLINK_RECEIVED,
-    UPLINK_BEFORE_ECHO_WINDOW, UPLINK_AUTHENTICATED, UPLINK_REJECTED,
-    CUE_ENCODED, CUE_QUEUED, CUE_QUEUE_REJECTED, CUE_STALE, ECHO_QUEUED, ECHO_QUEUE_REJECTED,
-    DOWNLINK_QUEUE_DROPPED, DOWNLINK_NOTIFY_SUBMITTED, DOWNLINK_NOTIFY_COMPLETED, DOWNLINK_NOTIFY_FAILED,
-    DOWNLINK_RECEIVED, DOWNLINK_BEFORE_SETUP, DOWNLINK_AUTHENTICATED, DOWNLINK_REJECTED,
-    PLAYBACK_QUEUE_DROPPED, PCM_WRITTEN
+    UPLINK_WRITE_SUBMITTED, UPLINK_WRITE_COMPLETED, UPLINK_WRITE_FAILED,
+    DOWNLINK_QUEUE_DROPPED, DOWNLINK_NOTIFY_SUBMITTED, DOWNLINK_NOTIFY_COMPLETED, DOWNLINK_NOTIFY_FAILED
 }
 
 internal class AudioTestLog(private val role: String, val testID: String? = null, private val now: () -> Long) {
-    val localWaveform = AudioWaveform()
-    val remoteWaveform = AudioWaveform()
     private val startedAt = now()
     private val entries = ArrayDeque<String>()
-    private val seen = mutableSetOf<ReceiverTestStep>()
     private val counts = IntArray(AudioTestMetric.entries.size)
     private val sequences = mutableMapOf<AudioTestMetric, BitSet>()
     private var device = ""
@@ -109,14 +58,6 @@ internal class AudioTestLog(private val role: String, val testID: String? = null
             else -> null
         }
     }
-
-    fun record(step: ReceiverTestStep, prefix: String = ""): Boolean {
-        if (!seen.add(step)) return false
-        add(prefix + step.detail)
-        return true
-    }
-
-    operator fun contains(step: ReceiverTestStep) = step in seen
 
     val bleUplinkQueue = BleAudioQueueDelay()
 

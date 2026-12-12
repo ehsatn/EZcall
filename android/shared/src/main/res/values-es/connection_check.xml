@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="ez_link_check_title">Probar conexión</string>
-    <string name="ez_link_check_hint">Comprueba el Bluetooth y el enlace seguro con el otro teléfono.</string>
     <string name="ez_link_check_testing">Probando: %1$s</string>
     <string name="ez_link_check_attempt">Intento %1$d · %2$s: %3$s (%4$d ms)</string>
     <string name="ez_link_check_ready">Ajustes del teléfono</string>
@@ -23,8 +21,4 @@
     <string name="ez_link_check_link_lost">Se perdió el enlace Bluetooth</string>
     <string name="ez_link_check_timeout">Se agotó el tiempo de espera</string>
     <string name="ez_link_check_send_failed">No se pudo enviar el mensaje de prueba</string>
-    <string name="ez_link_check_send">Enviar informe de prueba</string>
-    <string name="ez_link_check_consent">¿Quieres enviar a EZcall el modelo del teléfono, las versiones de la aplicación y del sistema, los ajustes de Bluetooth y batería y los resultados de la prueba para mejorar la conexión? El informe no incluye contactos, números, mensajes, direcciones Bluetooth ni claves de vinculación.</string>
-    <string name="ez_link_check_sent">Informe de prueba enviado.</string>
-    <string name="ez_link_check_failed">No se pudo enviar el informe de prueba. Inténtalo de nuevo.</string>
 </resources>

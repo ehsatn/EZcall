@@ -1,5 +1,4 @@
 <resources>
-    <string name="r_pair_intro">Receive calls and texts from the Android phone with your SIM.</string>
     <string name="r_call_brand">EZcall</string>
     <string name="r_calling">Calling…</string>
     <string name="r_history_outgoing">Outgoing</string>
@@ -10,9 +9,7 @@
     <string name="r_calling_settings">Calling</string>
     <string name="r_calls_and_alerts">Calls and alerts</string>
     <string name="r_calls_and_alerts_detail">Notifications, lock screen and microphone</string>
-    <string name="r_check_call_audio">Check speaker and microphone</string>
     <string name="r_app_settings">App</string>
-    <string name="r_keypad">Keypad</string>
     <string name="r_incomplete_number">Enter a complete phone number.</string>
     <string name="r_sms_via_sender">SMS via Sender</string>
     <string name="r_text_message">Text message</string>

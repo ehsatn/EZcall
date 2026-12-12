@@ -56,23 +56,6 @@ struct InCallView: View {
                         if !relay.canEndRelayCall(call.id) {
                             Text("End this call on Android.").foregroundStyle(.secondary)
                         }
-                        if relay.activeCall?.test_audio_confirmation == true,
-                           relay.activeCall.flatMap({ UUID(uuidString: $0.id) }) == callID, call.connectedAt != nil {
-                            Text("Listen for the beeps, then speak to hear your voice back.")
-                                .multilineTextAlignment(.center)
-                            Button(relay.testAudioEvidence.heardCue ? LocalizedStringKey("Playback confirmed") : "I heard the beeps") {
-                                _ = relay.confirmTestAudio(call.id)
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(relay.testAudioEvidence.heardCue || !relay.callAudioActive || relay.callReconnecting)
-                            if relay.testAudioEvidence.supportsEchoReport && relay.testAudioEvidence.heardCue {
-                                Button(relay.testAudioEvidence.confirmedEcho ? LocalizedStringKey("Echo confirmed") : "I heard my voice") {
-                                    relay.confirmTestEcho(call.id)
-                                }
-                                .buttonStyle(.bordered)
-                                .disabled(!relay.testAudioEvidence.canConfirmEcho || !relay.callAudioActive || relay.callReconnecting || relay.muted)
-                            }
-                        }
                         let size = min(78, max(44, (geometry.size.width - 80) / 3))
                         let held = relay.managedHoldState(call.id) == true
                         Grid(horizontalSpacing: 12, verticalSpacing: 20) {
