@@ -168,6 +168,7 @@ internal class RelayService : Service() {
     private var silentRecoveryCall: String? = null
     private var wifiFallbackCall: String? = null
     private var bluetoothDroppedCall: String? = null
+    private var ringbackFailedCall: String? = null
     // shortcut: forgotten when the Sender restarts, so its first call proves Wi-Fi again; persist it if that costs calls.
     private val wifiProvenReceivers = mutableSetOf<String>()
     private var audioCall: String? = null
@@ -456,6 +457,13 @@ internal class RelayService : Service() {
                     manualMediaRetry = null
                     pinnedMedia = null
                     clearAudioRetry()
+                    // Some phones can't open call audio before the answer; the call keeps its audio for then.
+                    if (usingNativeCalls && ringbackFailedCall != callId && nativeCalls.stateOf(callId) == "dialing") {
+                        ringbackFailedCall = callId
+                        Log.i("EzcallRelay", "Ringback audio unavailable; call audio opens on answer")
+                        refreshNativeCalls()
+                        return@post
+                    }
                     stopReceiverAudio(callId, reason)
                     return@post
                 }
@@ -1096,6 +1104,7 @@ internal class RelayService : Service() {
         }
         if (wifiFallbackCall == id) wifiFallbackCall = null
         if (bluetoothDroppedCall == id) bluetoothDroppedCall = null
+        if (ringbackFailedCall == id) ringbackFailedCall = null
         if (calibration.running && calibration.callId == id) {
             endCalibrationReport()
             calibration.fail(id)
@@ -3054,7 +3063,10 @@ internal class RelayService : Service() {
         }
         call = active?.call ?: primary?.call ?: controlled.firstOrNull()?.call
             ?: rows.firstOrNull { it.call.id == silentRecoveryCall && it.call.state == "active" }?.call
-        nativeAudioDesired = active?.call?.id
+        // A dialing call carries the network's ringback tone, so its audio opens before the answer.
+        nativeAudioDesired = (active ?: controlled.firstOrNull {
+            it.call.state == "dialing" && it.call.id != ringbackFailedCall && nativeCalls.carriesRingback(it.call.id)
+        })?.call?.id
         relayedCall = active?.call?.id ?: controlled.firstOrNull()?.call?.id
         if (audioCall == null && recoveringCall == null) {
             if (active == null) {

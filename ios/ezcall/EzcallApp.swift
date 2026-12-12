@@ -6,6 +6,7 @@ import Contacts
 import Intents
 import SwiftUI
 import UIKit
+import OSLog
 import UserNotifications
 
 extension SMSAlertTone {
@@ -67,6 +68,7 @@ private struct RelayWindow<Content: View>: View {
 @MainActor
 struct EzcallApp: App {
     private static let refreshID = "app.xcall.relay.refresh"
+    private static let navigation = Logger(subsystem: "app.xcall.relay", category: "Navigation")
     @UIApplicationDelegateAdaptor(EzcallDelegate.self) private var appDelegate
     @StateObject private var relay = RelayController.shared
     @State private var settings = false
@@ -83,6 +85,7 @@ struct EzcallApp: App {
     @State private var contactQuery = ""
     @State private var searchListID = UUID()
     @State private var messagePath: [MessageDestination] = []
+    @State private var pendingMessage: MessageDestination?
     @State private var messageSearch = ""
     @State private var messageDockSafeBottom: CGFloat = 0
     @State private var selectingMessageThreads = false
@@ -293,6 +296,7 @@ struct EzcallApp: App {
         appContent(sceneID: sceneID)
             .sheet(isPresented: $settings, onDismiss: {
                 phoneToolDestination = nil
+                showPendingMessage()
                 openDefaultMessageIfReady()
                 openSiriDestinationIfReady()
             }) {
@@ -312,6 +316,9 @@ struct EzcallApp: App {
             .onChange(of: relay.smsNotificationDestination) { _ in openSMSNotificationIfReady() }
             .onChange(of: relay.siriDestination) { _ in openSiriDestinationIfReady() }
             .onChange(of: relay.widgetHistoryIntent) { _ in openWidgetActionIfReady() }
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+                openSMSNotificationIfReady()
+            }
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
                 openSMSNotificationIfReady()
                 openSiriDestinationIfReady()
@@ -336,14 +343,30 @@ struct EzcallApp: App {
     }
 
     private func openSMSNotificationIfReady() {
-        guard !updateRequired, scenePhase == .active, relay.isPaired, setupComplete,
+        // The App's scenePhase can be stale here, so ask UIKit whether a scene is in front.
+        let active = UIApplication.shared.connectedScenes.contains { $0.activationState == .foregroundActive }
+        guard !updateRequired, active, relay.isPaired, setupComplete,
               UIApplication.shared.isProtectedDataAvailable,
               let destination = relay.smsNotificationDestination, let messageID = destination.messageID else { return }
+        let closingSettings = settings
         settings = false
         if let id = relay.phoneCall?.id { minimizedCall = id }
+        selectingMessageThreads = false
         tab = .messages
-        messagePath = [destination]
+        pendingMessage = destination
         relay.consumeSMSNotification(messageID)
+        // The settings sheet's dismissal shows the conversation once the sheet has closed.
+        if !closingSettings { showPendingMessage() }
+    }
+
+    private func showPendingMessage() {
+        guard tab == .messages, !settings, let destination = pendingMessage else { return }
+        pendingMessage = nil
+        // A path set while the Messages stack is still being created, or a sheet is closing, is dropped.
+        DispatchQueue.main.async {
+            messagePath = [destination]
+            Self.navigation.info("SMS notification conversation shown")
+        }
     }
 
     private func openSiriDestinationIfReady() {

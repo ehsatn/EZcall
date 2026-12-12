@@ -739,6 +739,7 @@ final class RelayController: NSObject, ObservableObject {
     private var pairing: PairingRecord?
     private var pendingSecret: Data?
     private var namedContacts = [String: String]()
+    private var namedAcrossFormats = [String: String]()
     private var manager: CBCentralManager?
     private var peripheral: CBPeripheral?
     private var restoredPeripheral: CBPeripheral?
@@ -1992,7 +1993,7 @@ final class RelayController: NSObject, ObservableObject {
             }
         }
         next.smsLocal = local
-        if saveLocalData(next) {
+        if saveLocalState(next) {
             if read { removeSMSNotifications(for: changed) }
             if manual, isPaired, !local.mirrorRead, changed.contains(where: { $0.direction == "in" }) {
                 notice = ezText("Read changes apply on this iPhone. Android only allows the default SMS app to update its inbox.")
@@ -2116,6 +2117,19 @@ final class RelayController: NSObject, ObservableObject {
         do {
             try LocalVault.saveData(next, using: key)
             unsavedSMSPages = 0
+            data = next
+            return true
+        } catch {
+            notice = ezText("Couldn’t save recent activity on this iPhone.")
+            return false
+        }
+    }
+
+    /// Saves read state in the small journal: rewriting the whole encrypted inbox froze opening a conversation.
+    private func saveLocalState(_ next: RelayData) -> Bool {
+        guard vaultRead, let key = dataKey else { return false }
+        do {
+            try LocalVault.saveLiveCalls(next, using: key)
             data = next
             return true
         } catch {
@@ -2778,7 +2792,8 @@ final class RelayController: NSObject, ObservableObject {
 
     /// The synced contact name for a phone number, or nil when the number isn't a contact.
     func contactName(for address: String) -> String? {
-        namedContacts[DialLink.addressKey(address)]
+        namedContacts[DialLink.addressKey(address)] ??
+            DialLink.crossFormKeys(address).other.lazy.compactMap { self.namedAcrossFormats[$0] }.first
     }
 
     /// The address of an existing SMS thread with this number, so contacts open the right conversation.
@@ -2790,7 +2805,11 @@ final class RelayController: NSObject, ObservableObject {
     func contact(for address: String) -> RelayContact? {
         guard !address.isEmpty else { return nil }
         let key = DialLink.addressKey(address)
-        return data.visibleContacts.first { contact in contact.numbers.contains { DialLink.addressKey($0) == key } }
+        let other = Set(DialLink.crossFormKeys(address).other)
+        return data.visibleContacts.first { contact in contact.numbers.contains { DialLink.addressKey($0) == key } } ??
+            data.visibleContacts.first { contact in
+                contact.numbers.contains { !other.isDisjoint(with: DialLink.crossFormKeys($0).own) }
+            }
     }
 
     private func restoreVault() {
@@ -4801,16 +4820,20 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private func indexContacts() {
-        let previous = namedContacts
+        let previous = (namedContacts, namedAcrossFormats)
         namedContacts.removeAll(keepingCapacity: true)
+        namedAcrossFormats.removeAll(keepingCapacity: true)
         for contact in data.visibleContacts where !contact.name.isEmpty {
             let kept = contact.id.hasPrefix(RelayData.keptIDPrefix)
             for phone in contact.numbers where !phone.isEmpty {
                 let key = DialLink.addressKey(phone)
                 if !kept || namedContacts[key] == nil { namedContacts[key] = contact.name }
+                for key in DialLink.crossFormKeys(phone).own where !kept || namedAcrossFormats[key] == nil {
+                    namedAcrossFormats[key] = contact.name
+                }
             }
         }
-        if namedContacts != previous { smsContactRevision &+= 1 }
+        if namedContacts != previous.0 || namedAcrossFormats != previous.1 { smsContactRevision &+= 1 }
         EzcallSiriShortcuts.updateAppShortcutParameters()
         publishWidgetHistory()
     }
@@ -4883,7 +4906,11 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     func performSMSNotification(_ action: String, identifier: String, reply: String?) {
-        guard action != UNNotificationDefaultActionIdentifier else { enqueueSMSNotification(identifier); return }
+        guard action != UNNotificationDefaultActionIdentifier else {
+            enqueueSMSNotification(identifier)
+            logger.info("SMS notification opened; conversation found=\(self.smsNotificationDestination != nil)")
+            return
+        }
         if action == "relay-sms-copy" {
             logger.info("Copy Code selected in SMS notification")
             pendingSMSCodeCopy = identifier

@@ -325,6 +325,14 @@ struct WireCheck {
         journal.restore(in: &journalBase)
         try check(journalBase.calls == [liveCall] && journalBase.smsCursor == "100:1",
                   "Restoring live calls does not change the durable SMS cursor")
+        var readState = SMSLocal()
+        readState.overrides["read"] = true
+        var readBase = RelayData(smsCursor: "100:1")
+        readBase.callJournalGeneration = generation
+        RelayLiveCalls(generation: generation, calls: [], smsLocal: readState).restore(in: &readBase)
+        try check(readBase.smsLocal == readState, "Read changes saved in the journal survive a restart")
+        journal.restore(in: &readBase)
+        try check(readBase.smsLocal == readState, "An older journal without read state keeps the saved read state")
         journalBase.calls = []
         journalBase.callJournalGeneration = UUID()
         journal.restore(in: &journalBase)

@@ -680,13 +680,16 @@ struct PendingSMSRequest: Codable {
     var reaction: RelaySMS? = nil
 }
 
+/// Small changes saved beside the encrypted inbox, so they don't rewrite all of it: live calls and read state.
 struct RelayLiveCalls: Codable {
     let generation: UUID
     let calls: [RelayCall]
+    var smsLocal: SMSLocal? = nil
 
     func restore(in data: inout RelayData) {
         guard generation == data.callJournalGeneration, calls.count <= 100 else { return }
         data.calls = calls
+        if let smsLocal { data.smsLocal = smsLocal }
     }
 }
 
@@ -865,7 +868,8 @@ enum LocalVault {
 
     @MainActor static func saveLiveCalls(_ data: RelayData, using key: Data) throws {
         guard let generation else { return try saveData(data, using: key) }
-        try save(RelayLiveCalls(generation: generation, calls: data.calls), using: key, at: callJournalFile())
+        try save(RelayLiveCalls(generation: generation, calls: data.calls, smsLocal: data.smsLocal),
+                 using: key, at: callJournalFile())
     }
 
     struct PreparedSync: Sendable {

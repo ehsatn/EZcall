@@ -45,6 +45,13 @@ struct DialLinkCheck {
         precondition(DialLink.threadAddress(for: selected, among: [foreign, "+1 (207) 946-0000"]) == "+1 (207) 946-0000")
         precondition(DialLink.threadAddress(for: selected, among: ["+1 (207) 946-0000", selected]) == selected)
         precondition(DialLink.addressKey(selected) != DialLink.addressKey("12079460000"))
+        func crossMatch(_ address: String, _ saved: String) -> Bool {
+            !Set(DialLink.crossFormKeys(address).other).isDisjoint(with: DialLink.crossFormKeys(saved).own)
+        }
+        precondition(crossMatch("+989121234567", "09121234567") && crossMatch("0912 123 4567", "+98 912 123 4567"))
+        precondition(crossMatch("+442079460000", "02079460000") && !crossMatch(selected, foreign))
+        precondition(!crossMatch("09121234567", "09121234567") && !crossMatch("+989121234567", "02121234567"))
+        precondition(!crossMatch("+98912", "0912") && !crossMatch("00989121234567", "09121234567"))
         let callable = #"[{"id":10,"label":"SIM 1","calls":true},{"id":11,"label":"SIM 2","calls":true}]"#
         let partiallyMapped = #"[{"id":10,"label":"SIM 1","calls":true},{"id":11,"label":"SIM 2","calls":false}]"#
         func routes(_ lines: String, fields: String = "") throws -> RelaySIMRoutes {
