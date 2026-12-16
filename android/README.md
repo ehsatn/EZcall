@@ -52,6 +52,14 @@ CI retains both variants of each app. For an explicitly requested universal APK 
 
 During device testing, run **Test connection** on the receiving phone after each recovery, then check call alerts and SMS and contact sync. Test screen lock, Recents and reboot separately. [Android foreground services](https://developer.android.com/develop/connectivity/bluetooth/ble/background) · [Android Force Stop behavior](https://developer.android.com/about/versions/15/behavior-changes-all#enhanced-stop-states)
 
+### Hotspot only on Hanofer 5300 4G
+
+On build `1721448493` (API 27), pair the phones and open **Sharing** on the Sender. Turn off **Internet** if enabled, select **Hotspot only**, then allow ezcall to **Modify system settings** and return to the app. No call audio setup, debugging session or root access is needed for this switch.
+
+On iPhone, open **Settings → Phone Tools → Hotspot**. Join the Sender’s Wi-Fi network using its existing password. For internet access, mobile data must already work on the Sender. Android may disconnect the Sender from Wi-Fi while its hotspot is active.
+
+Turn off **Hotspot only** to revoke remote control. This leaves the current hotspot state unchanged. You can also revoke **Modify system settings** in Android settings.
+
 ### Diagnose a missing SMS
 
 Capture `adb logcat -v threadtime -s EzcallSms:D` on the Sender and, for an Android Receiver, on the receiving phone. On iPhone, use Console and filter for subsystem `app.xcall.relay` and category `Relay`. Request one real OTP and send an ordinary SMS as a control. Note the times and check whether each message appeared in the Sender's default messaging app. The EZcall logs record permission, broadcast, provider page, relay queue, save and notification events. They contain no message text, OTP values or sender addresses. A queued packet or accepted notification is a local result. Check the paired phone to confirm receipt and presentation.

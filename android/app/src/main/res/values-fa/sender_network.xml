@@ -2,6 +2,10 @@
 <resources>
     <string name="s_sender_network_group">تلفن و شبکه</string>
     <string name="s_sender_network_allow">اینترنت</string>
+    <string name="s_hotspot_only">فقط هات‌اسپات</string>
+    <string name="s_hotspot_only_internet">برای دسترسی فقط به هات‌اسپات، گزینهٔ «اینترنت» را خاموش کنید.</string>
+    <string name="s_hotspot_only_help">گوشی جفت‌شده می‌تواند هات‌اسپات را روشن و خاموش کند. برای اینترنت، دیتای سیم‌کارت روشن باشد.</string>
+    <string name="s_hotspot_only_grant">برای کنترل هات‌اسپات از گوشی جفت‌شده، به ایزی‌کال اجازهٔ «تغییر تنظیمات سیستم» بدهید.</string>
     <string name="s_sender_network_help">گوشی جفت‌شده می‌تواند دادهٔ همراه، هات‌اسپات و شبکهٔ وای‌فای را کنترل کند. برای دادن دسترسی اندروید، کنترل‌های شبکه را راه‌اندازی کنید.</string>
     <string name="s_sender_network_setup">راه‌اندازی کنترل‌های شبکه</string>
     <string name="s_sender_network_setup_detail">برای دسترسی به تنظیمات شبکهٔ اندروید، از شیزوکو، اشکال‌زدایی USB یا در صورت دسترس بودن، اشکال‌زدایی بی‌سیم استفاده کنید. صدای تماس می‌تواند روی همین گوشی بماند.</string>

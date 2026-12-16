@@ -18,6 +18,7 @@ internal enum class SenderFirmware(
     val tryOtherCalibrationModeOnMissingUplink: Boolean = false
 ) {
     STANDARD,
+    HANOFER_5300_HOTSPOT("hanofer 5300 4G" to "1721448493"),
     GALAXY_A05_NORMAL_AUDIO("SM-A055F" to "A055FXXUJDZJ1", automaticNormalOnly = true,
         normalUplinkExtraFrames = 3, keepNormalMic = true),
     // shortcut: validate call-start stability and CoC downlink cadence before extending these settings to another build.

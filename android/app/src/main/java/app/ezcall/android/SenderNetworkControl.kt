@@ -10,9 +10,11 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.ResultReceiver
 import android.os.SystemClock
+import android.provider.Settings
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
 import android.util.Log
+import androidx.core.content.edit
 import org.json.JSONObject
 import java.lang.reflect.Proxy
 import java.util.concurrent.CompletableFuture
@@ -24,12 +26,36 @@ import java.util.function.Supplier
 internal object SenderNetworkControl {
     // The previous opt-in covered hotspot and mobile data, without permission to turn off Wi-Fi.
     private const val NETWORK_PERMISSION = "internet_control_enabled"
+    private const val HOTSPOT_PERMISSION = "hotspot_only_enabled"
     private const val HOTSPOT_START_MS = 16_000L
 
-    fun allowed(context: Context) = preferences(context).getBoolean(NETWORK_PERMISSION, false)
+    enum class Access {
+        INTERNET, HOTSPOT_ONLY;
 
-    fun allow(context: Context, enabled: Boolean) {
-        preferences(context).edit().remove("enabled").putBoolean(NETWORK_PERMISSION, enabled).apply()
+        fun permits(setting: SenderNetwork) = this == INTERNET || setting == SenderNetwork.HOTSPOT
+    }
+
+    // This firmware reports Android 12 but implements the API 27 tethering interface.
+    fun supportsHotspotOnly(sdk: Int = Build.VERSION.SDK_INT, model: String = Build.MODEL,
+                            build: String = Build.VERSION.INCREMENTAL) =
+        sdk == Build.VERSION_CODES.O_MR1 && SenderFirmware.profile(model, build) == SenderFirmware.HANOFER_5300_HOTSPOT
+
+    fun access(context: Context): Access? {
+        val prefs = preferences(context)
+        return when {
+            prefs.getBoolean(NETWORK_PERMISSION, false) -> Access.INTERNET
+            prefs.getBoolean(HOTSPOT_PERMISSION, false) && supportsHotspotOnly() &&
+                Settings.System.canWrite(context) -> Access.HOTSPOT_ONLY
+            else -> null
+        }
+    }
+
+    fun allow(context: Context, access: Access?) {
+        preferences(context).edit {
+            remove("enabled")
+            putBoolean(NETWORK_PERMISSION, access == Access.INTERNET)
+            putBoolean(HOTSPOT_PERMISSION, access == Access.HOTSPOT_ONLY)
+        }
     }
 
     private fun preferences(context: Context) = context.getSharedPreferences("sender_network", Context.MODE_PRIVATE)
@@ -82,13 +108,16 @@ internal object SenderNetworkControl {
             TelephonyManager::class.java.getConstructor(Context::class.java).newInstance(context).createForSubscriptionId(sub)
         }.getOrNull()
 
-    /** Sends an authorized network request to the local privileged component. */
-    fun request(context: Context, payload: ByteArray, authorized: () -> Boolean): JSONObject? = runCatching {
+    fun request(context: Context, access: Access, payload: ByteArray, authorized: () -> Boolean): JSONObject? = runCatching {
         val change = if (payload.isEmpty()) null else SenderNetwork.decode(payload) ?: return null
-        val link = CallAudio.Setup.open(context) ?: return null
-        link.socket.use {
-            if (!link.networkControl || !authorized()) return null
-            it.soTimeout = when {
+        if (change != null && !access.permits(change.first)) return null
+        val link = when (access) {
+            Access.INTERNET -> CallAudio.Setup.open(context) ?: return null
+            Access.HOTSPOT_ONLY -> null
+        }
+        link?.socket.use {
+            if (link?.networkControl == false || !authorized()) return null
+            val timeout = when {
                 change == null -> 3_000
                 change.first == SenderNetwork.INTERNET || change.first == SenderNetwork.INTERNET_TOGGLE -> 30_000
                 change.first == SenderNetwork.HOTSPOT && change.second -> 19_000
@@ -100,7 +129,9 @@ internal object SenderNetworkControl {
                     .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "${context.packageName}:network-change")
             }
             try {
-                wakeLock?.acquire(it.soTimeout.toLong())
+                wakeLock?.acquire(timeout.toLong())
+                if (link == null) return directHotspot(context, change?.second, authorized)
+                link.socket.soTimeout = timeout
                 AudioBridge.write(link.output, AudioBridge.NETWORK, payload)
                 val (type, response) = AudioBridge.read(link.input)
                 check(type == AudioBridge.NETWORK)
@@ -110,6 +141,47 @@ internal object SenderNetworkControl {
             }
         }
     }.getOrNull()
+
+    private fun directHotspot(context: Context, target: Boolean?, authorized: () -> Boolean): JSONObject {
+        val reply = JSONObject().put("network_ready", false)
+        val manager = legacyTethering(context) ?: return reply
+        val wifi = context.applicationContext.getSystemService(WifiManager::class.java) ?: return reply
+        fun state() = hotspotEnabled(readHotspotState(wifi))
+        val result = checkHotspot(target, authorized, ::state) { setHotspot(manager, wifi, it, ::state) }
+        return reply.put("network_ready", result.enabled != null)
+            .put(SenderNetwork.HOTSPOT.field, result.enabled).put("ok", result.ok)
+    }
+
+    internal data class HotspotStatus(val enabled: Boolean?, val ok: Boolean? = null)
+
+    internal fun checkHotspot(target: Boolean?, authorized: () -> Boolean, state: () -> Boolean?,
+                              change: (Boolean) -> Boolean): HotspotStatus {
+        val before = state()
+        if (target == null) return HotspotStatus(before)
+        if (before == null || !authorized()) return HotspotStatus(null, false)
+        val accepted = before == target || runCatching { change(target) }.getOrDefault(false)
+        val current = state()
+        return HotspotStatus(current, accepted && current == target)
+    }
+
+    private fun readHotspotState(wifi: WifiManager): Int? = runCatching {
+        WifiManager::class.java.getMethod("getWifiApState").invoke(wifi) as? Int
+    }.getOrNull()
+
+    internal fun hotspotEnabled(state: Int?): Boolean? = when (state) {
+        11, 14 -> false // WIFI_AP_STATE_DISABLED or WIFI_AP_STATE_FAILED
+        13 -> true // WIFI_AP_STATE_ENABLED
+        else -> null // Changing state, or unavailable
+    }
+
+    private fun setHotspot(manager: Any, wifi: WifiManager, enabled: Boolean, state: () -> Boolean?): Boolean {
+        if (enabled) {
+            val result = startTethering(manager, 0, wifi)
+            return waitForHotspotStart(result) { state() == true }
+        }
+        stopTethering(manager, 0)
+        return waitForState { state() == false }
+    }
 
     private var lastNetworkState: String? = null
 
@@ -140,18 +212,11 @@ internal object SenderNetworkControl {
             else -> null
         }
 
-        fun hotspotState(): Int? = runCatching {
-            if (tethering == null || wifi == null) null
-            else WifiManager::class.java.getMethod("getWifiApState").invoke(wifi) as? Int
-        }.getOrNull()
+        fun hotspotState(): Int? = if (tethering == null || wifi == null) null else readHotspotState(wifi)
 
         fun state(setting: SenderNetwork): Boolean? = runCatching {
             when (setting) {
-                SenderNetwork.HOTSPOT -> when (hotspotState()) {
-                    11, 14 -> false // WIFI_AP_STATE_DISABLED or WIFI_AP_STATE_FAILED
-                    13 -> true // WIFI_AP_STATE_ENABLED
-                    else -> null
-                }
+                SenderNetwork.HOTSPOT -> hotspotEnabled(hotspotState())
                 SenderNetwork.MOBILE_DATA -> when {
                     !canChangeData -> null
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
@@ -175,13 +240,8 @@ internal object SenderNetworkControl {
             val before = state(setting) ?: return false
             if (setting != SenderNetwork.INTERNET_TOGGLE && before == enabled) return true
             when (setting) {
-                SenderNetwork.HOTSPOT -> {
-                    val manager = checkNotNull(tethering)
-                    if (enabled) {
-                        val result = startTethering(manager, 0, checkNotNull(wifi))
-                        return waitForHotspotStart(result) { state(setting) == true }
-                    }
-                    stopTethering(manager, 0)
+                SenderNetwork.HOTSPOT -> return setHotspot(checkNotNull(tethering), checkNotNull(wifi), enabled) {
+                    state(setting)
                 }
                 SenderNetwork.MOBILE_DATA -> {
                     val manager = checkNotNull(telephony)
