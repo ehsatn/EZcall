@@ -1382,16 +1382,46 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val requestHotspotAccess = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (SenderNetworkControl.supportsHotspotOnly() && Settings.System.canWrite(this)) {
+            SenderNetworkControl.allow(this, SenderNetworkControl.Access.HOTSPOT_ONLY)
+        }
+        refreshPhoneToolsPermissions()
+    }
+
     private fun addPhoneTools(panel: LinearLayout) {
         panel.addView(groupLabel(R.string.ez_section_tools), space(top = 18))
         val applying = sharingRequestFromGuide != null
         val toolsAllowed = SenderPhoneTools.allowed(this, SenderPhoneTools.PHONE)
         val radiosAllowed = SenderPhoneTools.allowed(this, SenderPhoneTools.RADIOS)
         panel.addView(surfaceCard(stack().apply {
-            val internetAllowed = SenderNetworkControl.allowed(this@MainActivity)
+            val access = SenderNetworkControl.access(this@MainActivity)
+            val internetAllowed = access == SenderNetworkControl.Access.INTERNET
+            val hotspotOnly = access == SenderNetworkControl.Access.HOTSPOT_ONLY
+            if (SenderNetworkControl.supportsHotspotOnly()) {
+                val help = when {
+                    internetAllowed -> R.string.s_hotspot_only_internet
+                    Settings.System.canWrite(this@MainActivity) -> R.string.s_hotspot_only_help
+                    else -> R.string.s_hotspot_only_grant
+                }
+                addView(sharingToggle(getString(R.string.s_hotspot_only), getString(help),
+                    enabled = !applying && !internetAllowed, checked = hotspotOnly) { enabled ->
+                    if (enabled && !Settings.System.canWrite(this@MainActivity)) {
+                        val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, "package:$packageName".toUri())
+                        runCatching { requestHotspotAccess.launch(intent) }
+                            .onFailure { alert(getString(R.string.s_permission_denied)) }
+                    } else {
+                        SenderNetworkControl.allow(this@MainActivity, SenderNetworkControl.Access.HOTSPOT_ONLY.takeIf { enabled })
+                    }
+                    refreshPhoneToolsPermissions()
+                }, space())
+                addView(divider(), space())
+            }
             addView(sharingToggle(getString(R.string.s_sender_network_allow), getString(R.string.s_sender_network_help),
-                visibleSummary = null, enabled = !applying, checked = internetAllowed) {
-                SenderNetworkControl.allow(this@MainActivity, it)
+                visibleSummary = null, enabled = !applying && !hotspotOnly, checked = internetAllowed) { enabled ->
+                SenderNetworkControl.allow(this@MainActivity, SenderNetworkControl.Access.INTERNET.takeIf { enabled })
                 refreshPhoneToolsPermissions()
             }, space())
             addView(divider(), space())
