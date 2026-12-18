@@ -60,6 +60,10 @@ On iPhone, open **Settings → Phone Tools → Hotspot**. Join the Sender’s Wi
 
 Turn off **Hotspot only** to revoke remote control. This leaves the current hotspot state unchanged. You can also revoke **Modify system settings** in Android settings.
 
+### Sync SMS read status
+
+When **Text messages** is shared, Sender advertises `sms_read_write` only while it can update the Android SMS provider. If EZcall is not the default SMS app, open **Sharing → Sync SMS read status**, then allow EZcall through Wireless debugging or Shizuku to grant the helper **WRITE_SMS** AppOp. The current messaging app stays the default. When enabled, reading a message on the receiver marks it read on the Sender and refreshes unread state on incremental sync. Turning the toggle off blocks read changes immediately. Updated receivers discard queued changes on the next capability exchange, even after an offline off/on cycle. Older receivers must reconnect while the switch is off to clear their queue. The Android write grant is shared with SMS deletion and remains in place. Each feature has its own switch.
+
 ### Diagnose a missing SMS
 
 Capture `adb logcat -v threadtime -s EzcallSms:D` on the Sender and, for an Android Receiver, on the receiving phone. On iPhone, use Console and filter for subsystem `app.xcall.relay` and category `Relay`. Request one real OTP and send an ordinary SMS as a control. Note the times and check whether each message appeared in the Sender's default messaging app. The EZcall logs record permission, broadcast, provider page, relay queue, save and notification events. They contain no message text, OTP values or sender addresses. A queued packet or accepted notification is a local result. Check the paired phone to confirm receipt and presentation.
@@ -124,6 +128,12 @@ On an Android 13 or later Sender with `su` available to the app, open **Settings
 3. After a phone restart, start Shizuku again. In ezcall, use **Restart with Shizuku** if call audio is stopped.
 
 Shizuku starts the same local call audio component as the USB and Wireless debugging methods. Receiver pairing continues over Bluetooth.
+
+On Xiaomi, Redmi and POCO, check the Shizuku status on the setup screen. If the permission dialog does not appear, use **No Shizuku permission prompt?** to open Shizuku and check Authorized applications. On a compatible Sender, shell-mode Shizuku may still lack audio routing permissions. Review the separate USB debugging security setting only for trusted debugging devices. Receiver has its own Autostart and battery shortcuts in **Settings → Troubleshooting**.
+
+### Recovery checks after an update
+
+Restart the audio helper before testing the new playback recovery. The loopback protocol remains compatible with an already running helper. Test normal and muted calls, a lost audio activation acknowledgement, a short write stall and a persistent stall. Verify that only the same active session can repeat an acknowledgement, mute and handset isolation persist, and stale speech is discarded. Test calibration and DTMF separately. Check a Bluetooth off/on cycle and a screen-off reconnect with a paired Android Receiver. Repeat on a previously working device and a Xiaomi-family device.
 
 ## Call audio
 

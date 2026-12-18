@@ -425,6 +425,7 @@ final class RelayController: NSObject, ObservableObject {
         let sms_lan_v1: Bool?
         let sms_workflow: Int?
         let sms_read_write: Bool?
+        let sms_read_generation: String?
         let sms_delete: Bool?
         let sms_schedule: Bool?
         let call_decline_sms: Bool?
@@ -2220,7 +2221,7 @@ final class RelayController: NSObject, ObservableObject {
         if saveLocalState(next) {
             if read { removeSMSNotifications(for: changed) }
             if manual, isPaired, !local.mirrorRead, changed.contains(where: { $0.direction == "in" }) {
-                notice = ezText("Read changes apply on this iPhone. Android only allows the default SMS app to update its inbox.")
+                notice = ezText("Read changes apply on this iPhone. Turn on Sync SMS read status in EZcall Sender to update Android messages.")
             }
             flushSMSRead()
         }
@@ -4505,11 +4506,17 @@ final class RelayController: NSObject, ObservableObject {
                 }
             }
             let mirror = smsWorkflow && capabilities.sms_read_write == true && capabilities.texts == true
-            if !mirror { smsReadRequest = nil }
-            if (data.smsLocal?.mirrorRead ?? false) != mirror {
-                editSMSLocal {
+            let generation = capabilities.sms_read_generation
+            let changed = data.smsLocal?.readGeneration != generation
+            if !mirror || changed { smsReadRequest = nil }
+            if changed || (data.smsLocal?.mirrorRead ?? false) != mirror {
+                guard editSMSLocal({
                     $0.mirrorRead = mirror
-                    if !mirror { $0.pending = [] }
+                    $0.readGeneration = generation
+                    if !mirror || changed { $0.pending = [] }
+                }) else {
+                    smsWorkflow = false
+                    return
                 }
             }
             if restartSync { finishSync(nil) }

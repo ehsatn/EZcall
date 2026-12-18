@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="s_shizuku_timeout">سرویس کمکی Shizuku به‌موقع راه نیفتاد. اجازهٔ اجرا در پس‌زمینه را به Shizuku بدهید، آن را دوباره اجرا کنید و دوباره تلاش کنید.</string>
+    <string name="s_shizuku_request_failed">درخواست Shizuku تکمیل نشد. در Shizuku مجوز ایزی‌کال را در بخش برنامه‌های مجاز بررسی کنید و دوباره تلاش کنید.</string>
+    <string name="s_shizuku_limited">دسترسی Shizuku به صدای تماس محدود است</string>
+    <string name="s_shizuku_open">باز کردن Shizuku</string>
+    <string name="s_shizuku_check">بررسی کنید Shizuku نسخهٔ ۱۳ یا بالاتر در حال اجرا باشد.</string>
+    <string name="s_shizuku_allow">Shizuku فعال است. برای درخواست مجوز بزنید.</string>
+    <string name="s_shizuku_ready">Shizuku فعال است و ایزی‌کال مجوز دارد.</string>
+    <string name="s_shizuku_no_prompt">درخواست مجوز Shizuku نمایش داده نشد؟</string>
+    <string name="s_shizuku_xiaomi_pair">پس از راه‌اندازی مجدد گوشی، Shizuku را دوباره اجرا کنید. اگر جفت‌سازی پیش نمی‌رود، به Shizuku اجازهٔ اجرا در پس‌زمینه بدهید. اگر ورود کد فوراً خطا می‌دهد، در تنظیمات MIUI سبک اعلان‌ها را روی «اندروید» بگذارید.</string>
+    <string name="s_shizuku_xiaomi_debug">اگر دسترسی اشکال‌زدایی محدود است، در گزینه‌های توسعه‌دهنده «USB debugging (Security settings)» را بررسی کنید. این گزینهٔ جداگانه به دستگاه‌های مجاز کنترل بیشتری می‌دهد. فقط اگر به آن‌ها اعتماد دارید فعالش کنید. سپس Shizuku را دوباره اجرا و امتحان کنید.</string>
     <string name="s_audio_shizuku">راه‌اندازی با Shizuku</string>
     <string name="s_audio_shizuku_restart">راه‌اندازی مجدد با Shizuku</string>
     <string name="s_audio_shizuku_detail">از Shizuku نسخهٔ ۱۳ یا بالاتر در حالت روت یا اشکال‌زدایی اندروید استفاده کنید.</string>

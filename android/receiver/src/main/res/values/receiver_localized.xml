@@ -1,4 +1,12 @@
 <resources>
+    <string name="r_resume_after_boot">Open Receiver to resume the connection to your sending phone.</string>
+    <string name="r_background_access">Receive calls with the screen off</string>
+    <string name="r_background_status">Check Autostart and battery settings</string>
+    <string name="r_background_restricted">Android restricts Receiver in the background</string>
+    <string name="r_background_optimized">Battery optimization is on for Receiver</string>
+    <string name="r_xiaomi_help">If calls stop arriving when the screen is off, allow background autostart for ezcall Receiver under Apps or Permissions. In Battery saver, choose No restrictions for Receiver. If a shortcut opens App info, look for these settings there.</string>
+    <string name="r_autostart">Autostart</string>
+    <string name="r_battery_saver">Battery saver</string>
     <string name="r_audio_codec_failed">Android couldn’t start the Opus codec. Continue on the sending phone.</string>
     <string name="r_audio_setup_needed">Set up call audio in ezcall on the sending phone.</string>
     <string name="r_phone_account">Calls in the Phone app</string>
@@ -143,4 +151,6 @@
     <string name="r_end_on_sender">Decline or end this call on the sending phone.</string>
     <string name="r_sms_read_partial">The sending phone could not update the read status of every message.</string>
     <string name="r_sms_read_unconfirmed">The sending phone did not confirm the read status update.</string>
+    <string name="r_playback_failed">Playback stopped. Try transferring call audio again.</string>
+    <string name="r_mic_deferred">Open Receiver and check microphone access.</string>
 </resources>

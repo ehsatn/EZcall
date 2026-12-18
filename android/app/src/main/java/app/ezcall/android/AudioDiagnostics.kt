@@ -14,7 +14,8 @@ internal object AudioDiagnostics {
 
     val extendedFields = setOf("rx_channels", "sim_path", "playback", "rx_hz", "tx_hz", "handset_method", "direct",
         "telephony_rx", "telephony_tx", "interceptable", "mic_trial", "uplink_check",
-        "tap_hz", "tap_state", "tap_score", "reply_score")
+        "tap_hz", "tap_state", "tap_score", "reply_score", "stall")
+    private val stalls = setOf("playback_head", "capture_worker", "write_worker", "stale_capture", "write_zero")
     private val tapStates = setOf("pending", "reading", "unavailable", "no_data", "silent", "weak", "unmatched",
         "matched", "capture_silenced", "tap_silenced", "read_error")
     val directValues = DirectCallPaths.entries.map { it.name.lowercase() }.toSet()
@@ -34,6 +35,7 @@ internal object AudioDiagnostics {
     fun attempt(detail: String): Map<String, Any>? = read(detail) { key, value ->
         when (key) {
             "stage" -> value.takeIf(stages::contains)
+            "stall" -> value.takeIf(stalls::contains)
             "direct" -> value.takeIf(directValues::contains)
             "uplink_check" -> value.takeIf { it == "reached" || it == "unknown" }
             "sim_path" -> value.takeIf { name -> SimPath.entries.any { it.name.lowercase() == name } }

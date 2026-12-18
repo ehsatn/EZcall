@@ -33,6 +33,18 @@ internal enum class LinkIssue(val label: String) {
 
 internal data class LinkSignal(val stage: LinkStage, val issue: LinkIssue? = null, val status: Int? = null)
 
+internal fun LinkSignal.recoveryHint(restricted: Boolean): String? = when (issue) {
+    LinkIssue.PERMISSION_DENIED -> "ez_link_check_allow"
+    LinkIssue.AUTH_FAILED, LinkIssue.NOT_PAIRED -> "ez_link_check_pair"
+    LinkIssue.TIMEOUT, LinkIssue.LINK_LOST, LinkIssue.SCAN_FAILED, LinkIssue.SEND_FAILED,
+    LinkIssue.GATT_FAILED, LinkIssue.SERVICES_FAILED -> when {
+        restricted -> "ez_link_check_restricted"
+        stage == LinkStage.ROUND_TRIP -> "ez_link_check_reply"
+        else -> "ez_link_check_near"
+    }
+    else -> null
+}
+
 internal data class LinkAttempt(val signal: LinkSignal, val elapsedMs: Long, val milestones: List<LinkStage>,
                                 val id: String, val timeline: List<JSONObject>, val responder: Boolean = false,
                                 val delivery: JSONObject? = null) {
@@ -60,6 +72,8 @@ internal object ConnectionCheck {
     private var changed: (() -> Unit)? = null
     private var request: String? = null
     private var sentAt = 0L
+    private var responseMs: Long? = null
+    private var resent = false
     private var profile: JSONObject? = null
     private var context: Context? = null
     private var reportContext: Context? = null
@@ -134,7 +148,8 @@ internal object ConnectionCheck {
             Log.i(PONG_LOG_TAG, "attempt=$id pong_rejected reason=$reason expected=$expected")
             return
         }
-        Log.i(PONG_LOG_TAG, "attempt=$id pong_accepted rtt_ms=${elapsed(sentAt)}")
+        responseMs = elapsed(sentAt)
+        Log.i(PONG_LOG_TAG, "attempt=$id pong_accepted rtt_ms=$responseMs")
         record("pong_received")
         finish(LinkSignal(LinkStage.ROUND_TRIP), retry = false)
     }
@@ -193,7 +208,14 @@ internal object ConnectionCheck {
     }
 
     fun detail(context: Context): String? {
-        val lines = results.mapIndexed { index, attempt -> attempt.summary(context, index + 1) }
+        val lines = results.mapIndexed { index, attempt -> attempt.summary(context, index + 1) }.toMutableList()
+        if (!running && results.isNotEmpty()) {
+            responseMs?.let {
+                lines += context.linkCheckText(if (resent) "ez_link_check_resent" else "ez_link_check_rtt", it)
+            }
+            results.last().signal.recoveryHint(profile?.optBoolean("background_restricted") == true)
+                ?.let { lines += context.linkCheckText(it) }
+        }
         val progress = if (running) listOf(context.linkCheckText("ez_link_check_testing", context.linkCheckText(stage.label))) else emptyList()
         return (lines + progress).takeIf { it.isNotEmpty() }?.joinToString("\n")
     }
@@ -268,6 +290,7 @@ internal object ConnectionCheck {
                 if (retryPing && id != null && waiting >= 3_000 && failure == null) {
                     retryPing = false
                     if (runCatching { ping(id) }.getOrDefault(false)) {
+                        resent = true
                         record("ping_sent")
                         Log.i(PONG_LOG_TAG, "attempt=$id ping_retry_queued")
                     }
@@ -278,6 +301,8 @@ internal object ConnectionCheck {
     }
 
     private fun begin(initialStage: LinkStage = last.stage) {
+        responseMs = null
+        resent = false
         started = SystemClock.elapsedRealtime()
         attemptId = UUID.randomUUID().toString()
         timeline.clear()
@@ -361,7 +386,8 @@ internal fun reportPreferences(context: Context) =
 internal fun reportCoolingDown(context: Context) =
     reportPreferences(context).getLong("next", 0L) > System.currentTimeMillis()
 
-internal fun uploadDiagnosticReport(context: Context, report: ByteArray, legacy: (() -> ByteArray)? = null): Boolean {
+internal fun uploadDiagnosticReport(context: Context, report: ByteArray, legacy: (() -> ByteArray)? = null,
+                                    previous: (() -> ByteArray)? = null): Boolean {
     if (reportCoolingDown(context)) return false
     val prefs = reportPreferences(context)
     val install = prefs.getString("install", null) ?: UUID.randomUUID().toString().also {
@@ -391,6 +417,7 @@ internal fun uploadDiagnosticReport(context: Context, report: ByteArray, legacy:
         connection.disconnect()
     }
     if (status == HttpURLConnection.HTTP_BAD_REQUEST && legacy != null) {
+        if (previous != null) return uploadDiagnosticReport(context, previous(), legacy)
         return uploadDiagnosticReport(context, legacy())
     }
     return status == HttpURLConnection.HTTP_NO_CONTENT

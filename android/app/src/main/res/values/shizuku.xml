@@ -1,5 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="s_shizuku_timeout">The Shizuku helper did not start in time. Allow Shizuku to run in the background, restart Shizuku and try again.</string>
+    <string name="s_shizuku_request_failed">Couldn’t complete the Shizuku request. Open Shizuku, check ezcall under Authorized applications and try again.</string>
+    <string name="s_shizuku_limited">Shizuku has limited call audio access</string>
+    <string name="s_shizuku_open">Open Shizuku</string>
+    <string name="s_shizuku_check">Check that Shizuku 13 or later is running</string>
+    <string name="s_shizuku_allow">Shizuku is running. Tap to request access.</string>
+    <string name="s_shizuku_ready">Shizuku is running and access is granted</string>
+    <string name="s_shizuku_no_prompt">No Shizuku permission prompt?</string>
+    <string name="s_shizuku_xiaomi_pair">After a reboot, start Shizuku again. If pairing stalls, allow Shizuku to run in the background. If entering the code fails immediately, try the Android notification style in MIUI settings.</string>
+    <string name="s_shizuku_xiaomi_debug">If debugging access is limited, check “USB debugging (Security settings)” in Developer options. This separate switch gives trusted debugging devices extra control. Only enable it if you trust them. Restart Shizuku and try again.</string>
     <string name="s_audio_shizuku">Set up with Shizuku</string>
     <string name="s_audio_shizuku_restart">Restart with Shizuku</string>
     <string name="s_audio_shizuku_detail">Version 13+ · root or debugging</string>

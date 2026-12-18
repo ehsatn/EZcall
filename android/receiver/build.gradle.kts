@@ -24,8 +24,8 @@ android {
         applicationId = "app.ezcall.receiver"
         minSdk = 29
         targetSdk = 36
-        versionCode = 57
-        versionName = "0.1.56"
+        versionCode = 59
+        versionName = "0.1.58"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "PLAY_DISTRIBUTION", "false")
     }
@@ -36,6 +36,9 @@ android {
             initWith(getByName("release"))
             matchingFallbacks += "release"
             buildConfigField("boolean", "PLAY_DISTRIBUTION", "true")
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         // Apply standalone APK filters after playRelease has copied the unrestricted defaults.
         release {
@@ -45,6 +48,9 @@ android {
                 "universal" -> Unit
                 else -> error("receiverAbi must be arm, arm64 or universal")
             }
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }
 

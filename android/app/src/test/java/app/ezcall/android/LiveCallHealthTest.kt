@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveCallHealthTest {
+    @Test fun halfHourCallWithMuteAndHandoverOnlyLearnsFromFreshPlayback() {
+        for (w in 1..600) {
+            val now = 1_000L + w * 3_000L
+            if (w == 300) health.transportChanged(now - 100)
+            val muted = w in 130..160
+            assertNull(health.report(7, 2, w, now, true, !muted, w % 5 == 0,
+                if (muted) 0 else now - 20, !muted))
+        }
+        assertTrue(health.recentPlayback(1_801_100L))
+        assertFalse(health.recentPlayback(1_808_000L))
+        assertNull(report(601, received = false))
+        assertFalse(health.recentPlayback(1_804_100L))
+        assertEquals(LiveCallHealth.Gap.DOWNLINK, report(602, received = false))
+    }
+
     private val health = LiveCallHealth(7, 2, 1_000L)
     private fun report(window: Int, received: Boolean = true, sending: Boolean = false,
                        played: Boolean = false, decoded: Long = 0L, session: Int = 7, ready: Int = 2,

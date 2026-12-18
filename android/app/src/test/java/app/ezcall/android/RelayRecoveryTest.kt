@@ -8,6 +8,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RelayRecoveryTest {
+    @Test fun onlyTheActiveRevisionCanRepeatItsAcknowledgementOnce() {
+        val reply = RelayService.ActivationReply()
+        assertFalse(reply.reserve(0, 0, true))
+        assertFalse(reply.reserve(1, 2, true))
+        assertFalse(reply.reserve(2, 2, false))
+        assertTrue(reply.reserve(2, 2, true))
+        assertFalse(reply.reserve(2, 2, true))
+        reply.reset()
+        assertFalse(reply.reserve(2, 3, true))
+        assertTrue(reply.reserve(3, 3, true))
+    }
+
     @Test fun reconnectingRequiresAnUnpausedPairedReceiverAndBluetooth() {
         val receiver = ReceiverDevice("receiver", "iPhone", connected = false, paused = false)
         val waiting = RelayState(running = true, receivers = listOf(receiver))

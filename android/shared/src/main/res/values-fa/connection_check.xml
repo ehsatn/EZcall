@@ -21,4 +21,11 @@
     <string name="ez_link_check_link_lost">اتصال بلوتوث قطع شد</string>
     <string name="ez_link_check_timeout">مهلت انتظار تمام شد</string>
     <string name="ez_link_check_send_failed">پیام آزمایشی ارسال نشد</string>
+    <string name="ez_link_check_rtt">رفت‌وبرگشت پیام آزمایشی · %1$d میلی‌ثانیه</string>
+    <string name="ez_link_check_resent">پاسخ پس از تلاش مجدد · %1$d میلی‌ثانیه از اولین ارسال</string>
+    <string name="ez_link_check_allow">مجوزهای بلوتوث را در تنظیمات اندروید بررسی کنید. در گوشی‌های قدیمی‌تر دسترسی مکان را هم بررسی کنید.</string>
+    <string name="ez_link_check_pair">در هر دو برنامه بررسی کنید که گوشی درست جفت شده باشد.</string>
+    <string name="ez_link_check_restricted">اندروید فعالیت پس‌زمینه را محدود کرده است. هر دو برنامه را باز نگه دارید و دوباره امتحان کنید.</string>
+    <string name="ez_link_check_reply">برنامه را روی گوشی مقابل باز کنید و تست پیام را تکرار کنید.</string>
+    <string name="ez_link_check_near">گوشی‌ها را نزدیک هم بگذارید و با هر دو برنامه باز دوباره امتحان کنید.</string>
 </resources>

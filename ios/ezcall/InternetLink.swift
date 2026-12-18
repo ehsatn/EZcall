@@ -131,16 +131,19 @@ final class InternetLink: NSObject, @preconcurrency RTCPeerConnectionDelegate, @
     private var authorizing: Task<Void, Never>?
     private static let keyName = "ezcall.internet.attest.v2"
 
-    private func proofRequest(_ path: String, _ body: [String: String]) async throws -> [String: Any] {
+    private func proofRequest(_ host: String, _ path: String, _ body: [String: String]) async throws -> [String: Any] {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForResource = 14
+        config.timeoutIntervalForResource = path == "challenge" ? 4 : 14
         let client = URLSession(configuration: config, delegate: SocketObserver(), delegateQueue: nil)
         defer { client.invalidateAndCancel() }
-        var request = URLRequest(url: URL(string: "https://signal.nian.trade/v2/\(path)")!)
+        var request = URLRequest(url: URL(string: "https://\(host)/v2/\(path)")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await client.data(for: request)
+        if let status = (response as? HTTPURLResponse)?.statusCode, status >= 500 {
+            throw URLError(.badServerResponse)
+        }
         guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 2048,
               let result = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw WireError.malformed }
         return result
@@ -163,10 +166,22 @@ final class InternetLink: NSObject, @preconcurrency RTCPeerConnectionDelegate, @
         guard service.isSupported else { throw WireError.malformed }
         let defaults = UserDefaults.standard
         var id = defaults.string(forKey: Self.keyName) ?? ""
-        var challenge = try await proofRequest("challenge", ["id":id])
-        let known = challenge["known"] as? Bool == true
+        var issuer = "signal.nian.trade"
+        var challenge: [String: Any] = [:]
+        // Keep the proof on the selected route. Never replay a consumed nonce.
+        for host in [issuer, "connect.nian.trade", "connect-backup.nian.trade"] {
+            try Task.checkCancellation()
+            do {
+                challenge = try await proofRequest(host, "challenge", ["id":id])
+                issuer = host
+                break
+            } catch let error as URLError where error.code != .cancelled {
+                continue
+            }
+        }
+        guard let known = challenge["known"] as? Bool else { throw WireError.malformed }
         if !known {
-            if !id.isEmpty { challenge = try await proofRequest("challenge", ["id":""]) }
+            if !id.isEmpty { challenge = try await proofRequest(issuer, "challenge", ["id":""]) }
             try Task.checkCancellation()
             guard Date() >= Self.enrollAfter else { throw WireError.malformed }
             Self.enrollAfter = Date().addingTimeInterval(60)
@@ -189,7 +204,7 @@ final class InternetLink: NSObject, @preconcurrency RTCPeerConnectionDelegate, @
             }
             throw error
         }
-        guard let ticket = try await proofRequest("proof", body)["ticket"] as? String else { throw WireError.malformed }
+        guard let ticket = try await proofRequest(issuer, "proof", body)["ticket"] as? String, ticket.hasPrefix("v2.") else { throw WireError.malformed }
         defaults.set(id, forKey: Self.keyName)
         return ticket
     }

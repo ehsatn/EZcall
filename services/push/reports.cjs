@@ -50,6 +50,8 @@ const eventDetails = {
     status,
     screen_on: flag,
     relay_running: flag,
+    subscribed: flag,
+    hello: flag,
     route,
     selection: choices('calibration guided platform_normal manual_normal manual_redirect firmware_normal saved_calibration learned automatic fallback'),
     media: choices('wifi gatt coc'),
@@ -73,6 +75,7 @@ const audioAttempt = {
     trial: ordinal,
     elapsed_ms: integer,
     stage: audioStage,
+    stall: choices('playback_head capture_worker write_worker stale_capture write_zero'),
     route,
     active_route: route,
     ...fields(`duration_ms received_ms voiced_ms missing_ms downlink_ms expired_frames overflow_frames
@@ -106,6 +109,7 @@ const validSetup = value => validFields(value, {
     last_component: validComponent,
     age_minutes: age => integer(age) && age < 1440,
     last_wireless_error: choices('port_not_found connect_failed identity_unverified timeout permission_denied component_not_ready other'),
+    last_shizuku_issue: choices('inactive unsupported denied request_failed no_prompt limited_audio bind_timeout component_not_ready launch_failed'),
     ...fields('wireless_enabled wireless_paired', flag),
 }) && setupState(value.state) && (value.last_component == null
     ? value.age_minutes == null

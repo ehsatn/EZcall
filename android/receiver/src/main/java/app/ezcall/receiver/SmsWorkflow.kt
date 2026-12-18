@@ -19,7 +19,13 @@ internal data class SmsLocal(
     val pinned: Set<String> = emptySet(),
     val archived: Set<String> = emptySet(),
     val deletedRows: Map<String, Set<Long>> = emptyMap(),
+    val readGeneration: String? = null,
 ) {
+    fun withReadAccess(enabled: Boolean, generation: String?) = copy(
+        mirrorRead = enabled, readGeneration = generation,
+        pending = if (enabled && generation == readGeneration) pending else emptySet()
+    )
+
     fun normalizedThreads(country: String): SmsLocal {
         fun key(value: String) = iranianThreadKey(value, country) ?: value
         val mergedFolders = folders.entries.sortedBy { it.key }.associate { key(it.key) to it.value }.toMutableMap()
@@ -38,7 +44,7 @@ internal data class SmsLocal(
     fun encode() = JSONObject().put("read", JSONObject(read)).put("pending", JSONArray(pending))
         .put("deleted", JSONArray(deleted)).put("starred", JSONArray(starred))
         .put("muted", JSONArray(muted)).put("blocked", JSONArray(blocked))
-        .put("folders", JSONObject(folders)).put("mirrorRead", mirrorRead)
+        .put("folders", JSONObject(folders)).put("mirrorRead", mirrorRead).put("readGeneration", readGeneration)
         .put("pinned", JSONArray(pinned)).put("archived", JSONArray(archived))
         .put("deletedRows", JSONObject(deletedRows.mapValues { JSONArray(it.value) }))
 
@@ -58,7 +64,7 @@ internal data class SmsLocal(
                     (value as? JSONArray)?.let { rows ->
                         (0 until rows.length()).mapNotNull { rows.optLong(it, -1).takeIf { row -> row > 0 } }.toSet()
                     }
-                })
+                }, json.opt("readGeneration") as? String)
         }
     }
 }

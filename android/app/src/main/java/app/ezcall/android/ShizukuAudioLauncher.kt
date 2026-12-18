@@ -39,20 +39,36 @@ class ShizukuAudioLauncher(private val context: Context) : IShizukuAudioLauncher
     }
 
     internal companion object {
-        fun supportsUid(uid: Int) = uid == 0 || uid == Process.SHELL_UID
+        // Android's shell UID is also 2000 before Process.SHELL_UID became public in API 29.
+        fun isShell(uid: Int) = uid == 2000
+
+        fun supportsUid(uid: Int) = uid == 0 || isShell(uid)
+
+        // The app grant and the debugging service's own audio privileges are independent.
+        fun restrictedAudio(uid: Int, permission: (String) -> Int) =
+            isShell(uid) && listOf("CALL_AUDIO_INTERCEPTION", "CAPTURE_AUDIO_OUTPUT", "MODIFY_AUDIO_ROUTING")
+                .any { permission("android.permission.$it") == PackageManager.PERMISSION_DENIED }
 
         fun supported() = !Shizuku.isPreV11() && Shizuku.getVersion() >= 13 &&
             supportsUid(Shizuku.getUid())
 
-        fun authorized() = runCatching {
-            Shizuku.pingBinder() && supported() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
+        fun issue() = runCatching {
+            when {
+                !Shizuku.pingBinder() -> AudioSetupDiagnostics.ShizukuIssue.INACTIVE
+                !supported() -> AudioSetupDiagnostics.ShizukuIssue.UNSUPPORTED
+                Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED -> AudioSetupDiagnostics.ShizukuIssue.DENIED
+                else -> null
+            }
+        }.getOrElse { AudioSetupDiagnostics.ShizukuIssue.REQUEST_FAILED }
 
-        fun launch(context: Context, port: Int, token: ByteArray) = useLauncher(context) { it.start(port, token) }
+        fun authorized() = issue() == null
+
+        fun launch(context: Context, port: Int, token: ByteArray, interactive: Boolean) =
+            useLauncher(context, interactive && XiaomiBackground.applies()) { it.start(port, token) }
 
         fun grantSmsDeletion(context: Context) = useLauncher(context) { it.grantSmsDeletion() }
 
-        private fun useLauncher(context: Context, action: (IShizukuAudioLauncher) -> Unit) {
+        private fun useLauncher(context: Context, slowStart: Boolean = false, action: (IShizukuAudioLauncher) -> Unit) {
             check(authorized())
             val args = Shizuku.UserServiceArgs(ComponentName(context, ShizukuAudioLauncher::class.java))
                 .processNameSuffix("audio_launcher").daemon(false)
@@ -69,7 +85,9 @@ class ShizukuAudioLauncher(private val context: Context) : IShizukuAudioLauncher
             }
             try {
                 Shizuku.bindUserService(args, connection)
-                action(bound.get(7, TimeUnit.SECONDS))
+                // Allow a slow Xiaomi cold start, never replay a privileged action.
+                val service = bound.get(if (slowStart) 12L else 7L, TimeUnit.SECONDS)
+                action(service)
             } finally {
                 runCatching { Shizuku.unbindUserService(args, connection, true) }
                 runCatching { Shizuku.unbindUserService(args, connection, false) }

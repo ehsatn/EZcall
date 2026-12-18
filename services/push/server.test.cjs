@@ -190,6 +190,12 @@ test('wireless reports separate live permissions, previous snapshots and in-call
             {elapsed_ms: 400, code: 'UPLINK_CHECK', direct: 'none', result: 'reached'}]};
     assert.equal(await send(report), 204);
     assert.equal(await send({...report, audio_setup: {state: 'live'}, audio_component: component}), 204);
+    assert.equal(await send({...report, audio_setup: {state: 'unconfigured', last_shizuku_issue: 'bind_timeout'},
+        event_details: [{code: 'BLE_HANDSHAKE_TIMEOUT', elapsed_ms: 10, subscribed: true, hello: false}],
+        audio_attempts: [{...attempt, stage: 'inject_stalled', stall: 'write_zero'}]}), 204);
+    assert.equal(await send({...report, audio_setup: {...setup, last_shizuku_issue: 'private'}}), 400);
+    assert.equal(await send({...report, audio_attempts: [{...attempt, stall: 'raw'}]}), 400);
+    assert.equal(await send({...report, event_details: [{code: 'BLE_HANDSHAKE_TIMEOUT', elapsed_ms: 10, hello: 'raw'}]}), 400);
     for (const change of [{age_minutes: 1440}, {age_minutes: null}, {state: 'live'}, {port: 5555},
         {last_wireless_error: 'private text'}, {last_component: {...component, raw: 'private'}}]) {
         assert.equal(await send({...report, audio_setup: {...setup, ...change}}), 400);

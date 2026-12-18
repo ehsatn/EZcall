@@ -7,6 +7,15 @@ import java.nio.ByteOrder
 import java.util.ArrayDeque
 
 class AudioRecoveryTest {
+    @Test fun onlyOneSilentProbeForACompletelyBlockedLiveFrame() {
+        val probe = SilentWriteProbe()
+        assertFalse(probe.reserve(2, false, false))
+        assertFalse(probe.reserve(0, true, false))
+        assertFalse(probe.reserve(0, false, true))
+        assertTrue(probe.reserve(0, false, false))
+        assertFalse(probe.reserve(0, false, false))
+    }
+
     private val primary = CallAudioCalibration.Route(true, CallMedia.COC, HandsetMethod.MUTE)
     private val backup = primary.copy(sim = SimPath.BOTH)
 

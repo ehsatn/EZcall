@@ -32,6 +32,7 @@ internal class CallAudio(private val context: Context, private val events: Event
     interface Events {
         fun onNumberSpoken(attempt: Int, readiness: Int, probe: GuidedNumber, value: Int?, available: Boolean)
         fun onAudioStatus(status: Status)
+        fun onAutomaticSetupIssue(issue: AudioSetupDiagnostics.ShizukuIssue)
         fun onAudioStarted(attempt: Int, key: ByteArray, uplink: Boolean, pairedDownlink: Boolean, lanPcm: Boolean, directOpus: Boolean)
         fun onRouteActive(attempt: Int, readiness: Int, mode: Int)
         fun onAudioStopped(attempt: Int, reason: String?, routeFailed: Boolean, uplinkReception: String? = null)
@@ -93,7 +94,7 @@ internal class CallAudio(private val context: Context, private val events: Event
         var capturedDownlinkFrames = 0
         var encodedDownlinkFrames = 0
         var encoder: Opus.CallEncoder? = null
-        var decoder: Opus.Decoder? = null
+        var decoder: Opus.CallDecoder? = null
         @Volatile var readiness = 0
         @Volatile var activeReadiness = 0
         @Volatile var lastDecodedAt = 0L
@@ -275,7 +276,13 @@ internal class CallAudio(private val context: Context, private val events: Event
     private fun ensureLink(launch: Boolean): Link? {
         link?.let { if (!it.socket.isClosed) return it }
         val opened = if (launch && Setup.enabled(context)) {
-            runCatching { Setup.launch(context) }.getOrNull()
+            runCatching { Setup.launch(context) }.onFailure { error ->
+                if (Setup.method(context) == Setup.Method.SHIZUKU) {
+                    val issue = ShizukuAudioLauncher.issue() ?: AudioSetupDiagnostics.launchIssue(error)
+                    AudioSetupDiagnostics.shizukuAttempt(context, issue)
+                    events.onAutomaticSetupIssue(issue)
+                }
+            }.getOrNull()
         } else Setup.open(context)
         link = opened
         setStatus(opened?.status ?: Status.NONE)
@@ -354,13 +361,14 @@ internal class CallAudio(private val context: Context, private val events: Event
         val injectionOpened = active and AudioBridge.UPLINK != 0
         val directOpus = synchronized(current) {
             if (active and AudioBridge.DOWNLINK != 0) {
-                val direct = if (current.directOpus && !current.preparedWifiReady() && NativeCallOpus.available) {
-                    runCatching { NativeCallOpus(current.downlink.frameLimit) }.getOrNull()
-                } else null
-                current.encoder = direct ?: runCatching { Opus.Encoder(current.downlink.frameLimit) }.getOrNull()
+                current.encoder = NativeCallOpus.openEncoderOrNull(current.downlink.frameLimit)
+                    ?: runCatching { Opus.Encoder(current.downlink.frameLimit) }.getOrNull()
             }
-            if (injectionOpened) current.decoder = runCatching { Opus.Decoder() }.getOrNull()
-            current.encoder is NativeCallOpus
+            if (injectionOpened) {
+                current.decoder = NativeCallOpus.Decoder.openOrNull()
+                    ?: runCatching { Opus.Decoder() }.getOrNull()
+            }
+            current.directOpus && !current.preparedWifiReady() && current.encoder is NativeCallOpus
         }
         if (current.encoder == null || current.decoder == null) {
             endStream("Android couldn't start the Opus codec.")
@@ -625,7 +633,7 @@ internal class CallAudio(private val context: Context, private val events: Event
                     su() ?: throw ComponentNotReady(), rootLaunchCommand(apk, port, token),
                     if (interactive) 45 else 5, onRootGranted
                 )
-                Method.SHIZUKU -> ShizukuAudioLauncher.launch(context, port, token)
+                Method.SHIZUKU -> ShizukuAudioLauncher.launch(context, port, token, interactive)
                 Method.WIRELESS -> LocalAdb.shell(context, launchCommand(apk, port, token), connectPort)
                 Method.USB -> error("USB requires external setup")
             }

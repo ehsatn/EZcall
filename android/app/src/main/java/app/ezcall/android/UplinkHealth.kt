@@ -3,6 +3,17 @@ package app.ezcall.android
 import android.content.Context
 import android.os.Build
 
+// Only a completely unwritten speech frame can be replaced without corrupting PCM or a tone.
+internal class SilentWriteProbe {
+    private var used = false
+
+    fun reserve(offset: Int, calibration: Boolean, tone: Boolean): Boolean {
+        if (offset != 0 || calibration || tone || used) return false
+        used = true
+        return true
+    }
+}
+
 /** A few HALs expose a permanently zero counter. Require observed movement before trusting it.
  * The injection worker feeds silence even while the receiver is muted or disconnected.
  */

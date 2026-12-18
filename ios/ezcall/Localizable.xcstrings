@@ -775,9 +775,9 @@
         "fa": { "stringUnit": { "state": "translated", "value": "پاسخ ارسال نشد. پس از اتصال گوشی فرستنده، پیام‌ها را باز کنید." } }
       }
     },
-    "Read changes apply on this iPhone. Android only allows the default SMS app to update its inbox.": {
+    "Read changes apply on this iPhone. Turn on Sync SMS read status in EZcall Sender to update Android messages.": {
       "localizations": {
-        "fa": { "stringUnit": { "state": "translated", "value": "تغییر وضعیت خواندن در همین گوشی اعمال می‌شود. در Android فقط برنامهٔ پیش‌فرض پیامک می‌تواند صندوق ورودی را تغییر دهد." } }
+        "fa": { "stringUnit": { "state": "translated", "value": "تغییر وضعیت خواندن در همین گوشی اعمال می‌شود. برای به‌روزرسانی پیامک‌های اندروید، همگام‌سازی وضعیت خوانده‌شدن پیامک‌ها را در فرستندهٔ ایزی‌کال روشن کنید." } }
       }
     },
     "EasyCall couldn’t update its contact copies.": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "ایزی‌کال نتوانست کپی‌های مخاطبان را به‌روزرسانی کند." } } } },

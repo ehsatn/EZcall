@@ -611,7 +611,8 @@ internal class Peripheral(
         fun close() {
             if (internet[id] !== this) return
             internet.remove(id)
-            val quick = link == null && rtc.fastRelayRetry && id !in retries
+            val quick = if (link == null) rtc.fastRelayRetry && id !in retries
+                else rtc.handoffRetry && LinkPreference.read(appContext) != LinkPreference.BLUETOOTH
             if (link == null && !stoppedInternet && readyPeer(id) == null) {
                 rtc.handshakeFailed()
                 val delay = if (quick) 700L else ((retries[id]?.second ?: 3000L).coerceAtLeast(3000L) * 2).coerceAtMost(180000L)

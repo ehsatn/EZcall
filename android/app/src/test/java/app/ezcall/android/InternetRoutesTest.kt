@@ -4,6 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class InternetRoutesTest {
+    @Test fun handoffNeedsAnAuthenticatedLinkAndTwoDifferentKnownNetworks() {
+        assertEquals(false, lostOnHandoff(false, 10, 11))
+        assertEquals(false, lostOnHandoff(true, 10, 10))
+        assertEquals(false, lostOnHandoff(true, 10, 0))
+        assertEquals(true, lostOnHandoff(true, 10, 11))
+    }
+
     @Test fun waitOnlyForAnEmptyEarlyIceDescription() {
         val empty = "v=0\r\na=end-of-candidates\r\n"
         assertEquals(true, InternetRoutes.waitForNetwork(empty, false))

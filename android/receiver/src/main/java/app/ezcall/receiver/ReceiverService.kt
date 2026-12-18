@@ -1,6 +1,8 @@
 package app.ezcall.receiver
 
 import app.ezcall.android.RouteState
+import app.ezcall.android.resumeNotice
+import app.ezcall.android.RESUME_NOTICE_ID
 
 import app.ezcall.android.ezcallContext
 import app.ezcall.android.BleAudioReception
@@ -214,6 +216,14 @@ internal class ReceiverCallRecovery(val id: String, private val deadline: Long, 
 internal fun foregroundTypeFallbacks(requested: Int, link: Int): List<Int> =
     listOf(requested, link, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE).distinct()
 
+@android.annotation.SuppressLint("InlinedApi") // The SDK argument is Build.VERSION.SDK_INT, injected for tests.
+internal fun microphoneForegroundAllowed(sdk: Int, grantedTypes: Int?) =
+    grantedTypes != null && (sdk < 30 || grantedTypes and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE != 0)
+
+internal fun awaitingActivation(revision: Int, committed: Boolean, recovering: Boolean,
+                                connected: Boolean, playback: Boolean, microphone: Boolean) =
+    revision > 0 && !committed && !recovering && connected && playback && microphone
+
 /** True for a completed sync, false for a failure the user can retry, null for progress notices. */
 internal fun syncOutcome(detail: String): Boolean? = when (detail) {
     "Messages and contacts are up to date." -> true
@@ -240,6 +250,7 @@ internal class ReceiverService : Service() {
     @Volatile private var leaving = false
     private var microphone = false
     private var microphoneDeferred = false
+    private var microphoneRepairs = DeviceRepairs(limit = 1)
     private var audio: ReceiverAudio? = null
     private var playbackReady = false
     private var seal: Wire.AudioSeal? = null
@@ -285,6 +296,14 @@ internal class ReceiverService : Service() {
     private var healthSent = 0
     private var healthPlayed = false
     private val retryAudioReadiness = Runnable { updateAudioReadiness() }
+    private val repeatReady = Runnable {
+        val id = audioID ?: return@Runnable
+        val session = audioSession ?: return@Runnable
+        if (!awaitingActivation(pendingReadyID, audioCommitted, recovery != null, state.connected,
+                playbackReady, state.microphoneAvailable) || !acceptsAudio(id)) return@Runnable
+        val queued = send("audio_ready", id, JSONObject().put("audio_session", session).put("ready_id", pendingReadyID))
+        realAudioLog()?.add("Audio activation pending, repeated readiness once: sent=$queued")
+    }
     private var lanAudio: LanAudio? = null
     private var keepsWifiAudio = false
     private var preparedLanAudio: Pair<String, LanAudio>? = null
@@ -430,7 +449,13 @@ internal class ReceiverService : Service() {
             return START_NOT_STICKY
         }
         if (leaving) return START_NOT_STICKY
-        updateForeground()
+        if (updateForeground() == null && current !== this) {
+            // A notification alone cannot keep a newly started foreground service alive.
+            if (PairKey(this).exists()) receiverResumeNotice()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        alerts.cancel(RESUME_NOTICE_ID)
         if (current !== this) loadSavedState()
         if (link == null) {
             val pairing = intent?.getByteArrayExtra(PAIR)
@@ -467,6 +492,7 @@ internal class ReceiverService : Service() {
     override fun onDestroy() {
         clearPreparedLanAudio()
         closing = true
+        updateCallPriority()
         snapshot?.prepared?.discard()
         syncWriter.shutdown()
         handler.removeCallbacksAndMessages(null)
@@ -1199,14 +1225,15 @@ internal class ReceiverService : Service() {
                 state.canDeleteSms = grants.first == true && message.optBoolean("sms_delete")
                 state.canDeclineWithSms = message.optBoolean("call_decline_sms")
                 val mirror = workflow && grants.first == true && message.optBoolean("sms_read_write")
-                if (!mirror) {
+                val generation = message.opt("sms_read_generation") as? String
+                if (!mirror || generation != state.data.smsLocal.readGeneration) {
                     smsReadRequest = null
                     smsReadPaused = false
                     state.smsReadIssue = 0
                 }
-                if (state.data.smsLocal.mirrorRead != mirror) {
-                    updateData(state.data.copy(smsLocal = state.data.smsLocal.copy(mirrorRead = mirror,
-                        pending = if (mirror) state.data.smsLocal.pending else emptySet())))
+                val local = state.data.smsLocal.withReadAccess(mirror, generation)
+                if (local != state.data.smsLocal && !updateData(state.data.copy(smsLocal = local))) {
+                    smsReadPaused = true
                 }
                 if (restartSync || syncAgain && smsReadRequest == null) {
                     syncAgain = false
@@ -1359,7 +1386,9 @@ internal class ReceiverService : Service() {
                 message.optInt("ready_id") == pendingReadyID && playbackReady && state.microphoneAvailable) {
                 val mode = message.optString("mode")
                 if (mode != "normal" && mode != "redirect") return
-                if (reportHealth && !audioCommitted) startHealthReports(id, message.optInt("audio_session"), pendingReadyID)
+                handler.removeCallbacks(repeatReady)
+                if (audioCommitted) return
+                if (reportHealth) startHealthReports(id, message.optInt("audio_session"), pendingReadyID)
                 audioCommitted = true
                 recordAudioProbe(audioDiagnosticId, "active")
                 realAudioLog()?.add("Sender call audio active in ${mode} mode")
@@ -1866,7 +1895,31 @@ internal class ReceiverService : Service() {
     }
 
     private fun updateCallPriority() {
-        link?.setCallPriority(state.inCall != null || pendingCallID != null)
+        val priority = !closing && (state.inCall != null || pendingCallID != null)
+        link?.setCallPriority(priority)
+        val active = priority && (state.connected || hasRetainedWifiAudio())
+        if (active && !callWakeLock.isHeld) {
+            callWakeLock.acquire(30 * 60_000L)
+            handler.removeCallbacks(renewCallLock)
+            handler.postDelayed(renewCallLock, 25 * 60_000L)
+        } else if (!active) {
+            handler.removeCallbacks(renewCallLock)
+            if (callWakeLock.isHeld) callWakeLock.release()
+        }
+    }
+
+    private val callWakeLock by lazy {
+        getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "$packageName:receiver-call")
+            .apply { setReferenceCounted(false) }
+    }
+    private val renewCallLock = object : Runnable {
+        override fun run() {
+            if (!closing && state.inCall != null && (state.connected || hasRetainedWifiAudio())) {
+                callWakeLock.acquire(30 * 60_000L)
+                handler.postDelayed(this, 25 * 60_000L)
+            }
+        }
     }
 
     private fun prepareMicrophone(requested: Boolean): Boolean {
@@ -1878,15 +1931,17 @@ internal class ReceiverService : Service() {
         }
         microphoneDeferred = false
         microphone = true
-        runCatching { updateForeground() }.onFailure {
+        val granted = runCatching { updateForeground() }.getOrNull()
+        if (!microphoneForegroundAllowed(Build.VERSION.SDK_INT, granted)) {
             microphone = false
             microphoneDeferred = true
-            Log.w("EzcallReceiver", "Could not enable microphone foreground service: ${it.javaClass.simpleName}")
+            realAudioLog()?.add("Microphone deferred: foreground type unavailable")
         }
         return microphone
     }
 
     private fun releaseMicrophone() {
+        microphoneDeferred = false
         val wasEnabled = microphone
         microphone = false
         state.microphoneAvailable = false
@@ -1990,6 +2045,7 @@ internal class ReceiverService : Service() {
         }
         val manager = getSystemService(AudioManager::class.java)
         if (reportedAudioID != id) {
+            microphoneRepairs = DeviceRepairs(limit = 1)
             reportedAudioID = id
             state.lastCallAudio = AudioTestLog("Receiver", now = SystemClock::elapsedRealtime).apply {
                 describeDevice(this@ReceiverService)
@@ -2035,7 +2091,7 @@ internal class ReceiverService : Service() {
                 if (seal === cipher) {
                     diagnostics?.add("Audio playback exception: ${error.javaClass.simpleName}")
                     stopPlayback()
-                    show("Connecting…")
+                    show(ezcallContext().getString(R.string.r_playback_failed))
                 }
             }
         }, onTestDetail = detail,
@@ -2167,6 +2223,17 @@ internal class ReceiverService : Service() {
                     microphoneDeferred = true
                     pauseAudioRoute()
                     updateAudioReadiness()
+                    if (error !is SecurityException && !calibratingAudio && !muted &&
+                        microphoneRepairs.reserve(SystemClock.elapsedRealtime())) {
+                        handler.postDelayed({
+                            if (!closing && !leaving && currentCapture() && microphoneDeferred &&
+                                recovery == null && !muted && appVisible() &&
+                                checkSelfPermission(permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                diagnostics?.add("Retrying interrupted microphone in the foreground")
+                                retryDeferredMicrophone()
+                            }
+                        }, 750L)
+                    }
                 }
             }
         })
@@ -2199,6 +2266,9 @@ internal class ReceiverService : Service() {
             if (!queued) {
                 pendingReadyID = 0
                 handler.postDelayed(retryAudioReadiness, 300)
+            } else if (audioSession != null && pendingReadyID == revision && !audioCommitted) {
+                handler.removeCallbacks(repeatReady)
+                handler.postDelayed(repeatReady, 3_000)
             }
             realAudioLog()?.add("Receiver audio ready: sent=$queued")
         }
@@ -2207,8 +2277,12 @@ internal class ReceiverService : Service() {
                 state.microphoneAvailable && (audioSession == null || audioCommitted) ->
                     show("Call audio is on this phone.")
                 state.microphoneOffered && !state.microphoneAvailable -> show(
-                    if (checkSelfPermission(permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
-                        "Connecting…" else "Allow microphone access to take the call.")
+                    when {
+                        checkSelfPermission(permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ->
+                            "Allow microphone access to take the call."
+                        microphoneDeferred -> ezcallContext().getString(R.string.r_mic_deferred)
+                        else -> "Connecting…"
+                    })
                 !state.microphoneOffered -> show("Listening on this phone. Speak into the sending phone.")
                 else -> state.changed()
             }
@@ -2216,6 +2290,7 @@ internal class ReceiverService : Service() {
     }
 
     private fun pauseAudioRoute() {
+        handler.removeCallbacks(repeatReady)
         handler.removeCallbacks(retryAudioReadiness)
         val revision = pendingReadyID
         val session = audioSession
@@ -2266,6 +2341,7 @@ internal class ReceiverService : Service() {
     }
 
     private fun stopPlayback(notifySender: Boolean = true) {
+        handler.removeCallbacks(repeatReady)
         handler.removeCallbacks(retryAudioReadiness)
         val downlink = downlinkReception.finish()
             ?: "${if (lanAudio == null) "BLE" else "Call"} downlink RX: received=0 missingInSpan=0 missingAudioMs=0"
@@ -2311,7 +2387,6 @@ internal class ReceiverService : Service() {
         incomingAudioOffer = null
         audioIntentID = null
         releaseMicrophone()
-        microphoneDeferred = false
         muted = false
     }
 
@@ -2460,6 +2535,7 @@ internal class ReceiverService : Service() {
         awaitingSystemCall = null
         pendingCall = pendingDial?.takeIf { recovery?.id == it.id }
         state.pendingCall = pendingCall != null
+        updateCallPriority()
         if (hadUnconfirmedSms) smsUnconfirmed = true
         alerts.cancel(CALL_ALERT)
         if (state.paired && !leaving && !closing) saveLiveCalls(state.data.closeCallHistory(recovery?.id.orEmpty()))
@@ -2587,26 +2663,27 @@ internal class ReceiverService : Service() {
             .build()
     }
 
-    private fun updateForeground() {
+    private fun updateForeground(): Int? {
         val link = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
             (if (ReceiverBluetooth.needsLocation()) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
         val types = link or (if (Build.VERSION.SDK_INT >= 30 && microphone) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
         val notification = runCatching { linkNotification() }.getOrElse {
             Log.w("EzcallReceiver", "Could not build the link notification", it)
-            return
+            return null
         }
         // Android 14+ rejects some types (notably microphone) while the app is in the background.
         // Fall back to narrower types instead of crashing the service.
         for (attempt in foregroundTypeFallbacks(types, link)) {
             try {
                 startForeground(LINK_ALERT, notification, attempt)
-                return
+                return attempt
             } catch (error: Exception) {
                 if (error !is SecurityException && error !is IllegalStateException && error !is IllegalArgumentException) throw error
                 Log.w("EzcallReceiver", "Foreground service types $attempt were not allowed", error)
             }
         }
         runCatching { alerts.notify(LINK_ALERT, notification) }
+        return null
     }
 
     fun canActOnCallNotification(callID: String?): Boolean =
@@ -2797,10 +2874,18 @@ internal class DeclineCallNotification : BroadcastReceiver() {
     }
 }
 
+private fun Context.receiverResumeNotice(message: Int = R.string.r_resume_after_boot) =
+    resumeNotice(ReceiverActivity::class.java, "sender_health", R.string.health_channel,
+        R.drawable.ic_ezcall_notification, R.string.r_receiver_name, message)
+
 internal class ReceiverBoot : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED) ||
-            ReceiverBluetooth.needsLocation() || !ReceiverBluetooth.hasPermission(context) || !PairKey(context).exists()) return
-        runCatching { ReceiverService.start(context) }
+            !PairKey(context).exists()) return
+        when {
+            ReceiverBluetooth.needsLocation() -> context.receiverResumeNotice()
+            !ReceiverBluetooth.hasPermission(context) -> context.receiverResumeNotice(R.string.r_nearby_denied)
+            else -> runCatching { ReceiverService.start(context) }.onFailure { context.receiverResumeNotice() }
+        }
     }
 }

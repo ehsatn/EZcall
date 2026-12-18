@@ -103,8 +103,8 @@ For a bug report, include both device models, OS and app versions, and the steps
 [background]: https://ehsatn.github.io/EZcall/faq-en.html#background
 [server]: https://ehsatn.github.io/EZcall/faq-en.html#server-use
 [support]: https://ehsatn.github.io/EZcall/en.html#support
-[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.79-0.1.56/ezcall-sender-0.1.79-release.apk
-[download-receiver]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.79-0.1.56/ezcall-receiver-0.1.56-release.apk
+[download-sender]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.81-0.1.58/ezcall-sender-0.1.81-release.apk
+[download-receiver]: https://github.com/ehsatn/EZcall/releases/download/android-0.1.81-0.1.58/ezcall-receiver-0.1.58-release.apk
 [releases]: https://github.com/ehsatn/EZcall/releases
 [app-store]: https://apps.apple.com/app/id6839342016
 [telegram]: https://t.me/ezcallapp

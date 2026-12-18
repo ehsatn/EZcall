@@ -1,15 +1,35 @@
-// Each hostname is an alias of one existing room namespace. Never proxy admin or issuer traffic.
+// Each hostname is an alias of one existing room namespace. Only the two public proof endpoints can reach the fixed issuer.
 const origins = new Map([
   ['connect.nian.trade', 'ezcall-connect.ehsatnb.workers.dev'],
   ['connect-backup.nian.trade', 'ezcall-connect-backup.e1gszq85ysqhuo635nweegodhk-wo.workers.dev']
 ])
 
-export async function forward(request, upstream = fetch) {
+export async function forward(request, upstream = fetch, limiter) {
   const url = new URL(request.url)
   const origin = origins.get(url.hostname)
   const reject = status => new Response(null, {status})
-  if (!origin || request.method !== 'GET' || url.protocol !== 'https:' || url.port || url.search)
+  if (!origin || url.protocol !== 'https:' || url.port || url.search)
     return reject(404)
+  if (request.method === 'POST' && ['/v2/challenge','/v2/proof'].includes(url.pathname)) {
+    const ip = request.headers.get('CF-Connecting-IP')
+    const length = Number(request.headers.get('Content-Length'))
+    if (!ip || request.headers.get('Content-Type')?.split(';')[0] !== 'application/json' ||
+        !Number.isInteger(length) || length < 2 || length > 32768 || request.headers.has('Content-Encoding'))
+      return reject(400)
+    if (!limiter || !(await limiter.limit({key:ip})).success) return reject(429)
+    try {
+      const body = await request.arrayBuffer()
+      if (body.byteLength !== length) return reject(400)
+      const reply = await upstream('https://signal.nian.trade' + url.pathname, {
+        method:'POST', redirect:'manual', headers:{'Content-Type':'application/json'}, body,
+        signal:AbortSignal.timeout(12000)
+      })
+      if (reply.status !== 200) return reject(reply.status >= 400 ? reply.status : 502)
+      if (reply.headers.get('Content-Type')?.split(';')[0] !== 'application/json') return reject(502)
+      return new Response(reply.body, {headers:{'Content-Type':'application/json','Cache-Control':'no-store'}})
+    } catch { return reject(502) }
+  }
+  if (request.method !== 'GET') return reject(404)
   const headers = new Headers()
   if (url.pathname === '/v1/link') {
     const auth = request.headers.get('Authorization') || ''
@@ -38,4 +58,4 @@ export async function forward(request, upstream = fetch) {
   } catch { return reject(502) }
 }
 
-export default { fetch(request) { return forward(request) } }
+export default { fetch(request, env) { return forward(request, fetch, env.PROOF_LIMIT) } }

@@ -40,6 +40,10 @@ internal object InternetSignal {
         }
 }
 
+// Only an authenticated path lost after a default-network change gets a fast reconnect.
+internal fun lostOnHandoff(authenticated: Boolean, initial: Long, current: Long) =
+    authenticated && initial != 0L && current != 0L && initial != current
+
 // One negotiation per instance. The relay never sees the SDP, control frames or audio.
 internal class InternetLink(
     context: Context, private val handler: Handler, keys: List<ByteArray>, private val sender: Boolean,
@@ -71,6 +75,9 @@ internal class InternetLink(
         }
     }
     private val disconnect = Runnable { fail() }
+    private var awaitingIce = false
+    var handoffRetry = false
+        private set
 
     // The sender also listens on the legacy hubs. The receiver visits one at a time
     // so only one matching hub can start a negotiation.
@@ -448,6 +455,8 @@ internal class InternetLink(
     }
     private fun fail() {
         if (stopped) return
+        handoffRetry = authenticated && InternetRoutes.retryAfterMs() == 0L &&
+            lostOnHandoff(authenticated, network, runCatching { networkId() }.getOrDefault(0L))
         if (socket != null && !authenticated) {
             lastFailure = RouteState.ICE_FAILED
             handshakeFailed()
@@ -475,11 +484,17 @@ internal class InternetLink(
     }
     override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) = post {
         android.util.Log.i("EzcallInternet", "ICE state=$state")
-        handler.removeCallbacks(disconnect)
         when (state) {
             PeerConnection.IceConnectionState.FAILED, PeerConnection.IceConnectionState.CLOSED -> fail()
-            PeerConnection.IceConnectionState.DISCONNECTED -> handler.postDelayed(disconnect, 6000)
-            else -> Unit
+            PeerConnection.IceConnectionState.DISCONNECTED -> if (!awaitingIce) {
+                awaitingIce = true
+                handler.postDelayed(disconnect, 6000)
+            }
+            PeerConnection.IceConnectionState.CONNECTED, PeerConnection.IceConnectionState.COMPLETED -> {
+                awaitingIce = false
+                handler.removeCallbacks(disconnect)
+            }
+            else -> Unit // CHECKING is not proof of recovery.
         }
     }
     override fun onIceCandidate(candidate: IceCandidate) = Unit
@@ -550,6 +565,8 @@ internal class NetworkRecovery(context: Context, private val handler: Handler, r
     fun start() {
         if (running) return
         val cm = manager ?: return
+        current = null
+        validated = false
         seen = runCatching { cm.activeNetwork == null }.getOrDefault(false)
         running = runCatching { cm.registerDefaultNetworkCallback(callback, handler) }.isSuccess
     }

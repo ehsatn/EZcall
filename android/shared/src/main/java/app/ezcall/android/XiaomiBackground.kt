@@ -6,13 +6,13 @@ import android.os.Build
 
 /**
  * Xiaomi, Redmi and POCO phones restrict background apps through their own Autostart and battery saver settings,
- * separately from Android's battery optimization. A relay left restricted there stops reaching the receiving phone
- * while the screen is off.
+ * separately from Android's battery optimization. Both ends need to stay reachable with the screen off.
  */
 internal object XiaomiBackground {
+    private val brands = setOf("xiaomi", "redmi", "poco")
+
     fun applies(manufacturer: String = Build.MANUFACTURER, brand: String = Build.BRAND) =
-        manufacturer.equals("Xiaomi", ignoreCase = true) ||
-            brand.lowercase() in setOf("xiaomi", "redmi", "poco")
+        manufacturer.trim().lowercase() in brands || brand.trim().lowercase() in brands
 
     fun autostart(): Intent = Intent().setComponent(
         ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"))

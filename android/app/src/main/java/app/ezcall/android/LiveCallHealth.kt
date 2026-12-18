@@ -28,6 +28,9 @@ internal class LiveCallHealth(private val attempt: Int, private val revision: In
     var playbackObserved = false
         private set
 
+    fun recentPlayback(now: Long) = playbackObserved && previous == null &&
+        now - lastPlayback in 0L..6_000L && now - lastReceived in 0L..4_000L
+
     fun report(session: Int, ready: Int, window: Int, now: Long, received: Boolean,
                sending: Boolean, played: Boolean, lastDecodedAt: Long, micExpected: Boolean? = null): Gap? {
         if (session != attempt || ready != revision || window <= sequence) return null

@@ -16,6 +16,7 @@ import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import android.bluetooth.BluetoothManager
+import app.ezcall.android.ezcallContext
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.BluetoothStatusCodes
 import android.bluetooth.le.BluetoothLeScanner
@@ -39,6 +40,11 @@ import app.ezcall.android.NativeCallOpus
 import app.ezcall.android.Wire
 import app.ezcall.android.bleWriteRetryDelay
 import org.json.JSONObject
+
+// Keep the normal 15 s deadline, but leave a short authentication window after slow discovery.
+internal fun handshakeRemaining(elapsedMs: Long) = (15_000L - elapsedMs).coerceIn(5_000L, 15_000L)
+
+internal fun scanWait(last: Long, now: Long) = (6_500L - (now - last)).coerceIn(0L, 6_500L)
 
 /**
  * Limits how often one advertiser is retried. Unknown advertisers wait a fixed cooldown, while the
@@ -172,7 +178,8 @@ internal class BleReceiver(
             handler.postDelayed(setupTimeout,15000)
         },{ receive(it,SystemClock.elapsedRealtime()) },{ if (ready) audio(it) },{
             lastInternetState = online?.state ?: RouteState.UNREACHABLE
-            val quick = online?.fastRelayRetry == true && retryMs >= 8000L
+            val quick = (online?.fastRelayRetry == true && retryMs >= 8000L) ||
+                (online?.handoffRetry == true && LinkPreference.read(context) != LinkPreference.BLUETOOTH)
             online = null
             retryMs = if (quick) 1200L else (maxOf(4000L,retryMs)*2).coerceAtMost(120000)
             if (remoteOpened) retry("Looking for the sending phone…") else scheduleInternet()
@@ -212,6 +219,7 @@ internal class BleReceiver(
     private var writing: BluetoothGattCharacteristic? = null
     private var writeStarted = 0L
     private var lastScan = -6_500L
+    private var gattStartedAt = 0L
     private val tried = ScanCooldown()
     private val search = Runnable { startScan() }
     private val scanTimeout = Runnable {
@@ -264,14 +272,14 @@ internal class BleReceiver(
     }
 
     fun retryConnectionTest() {
-        if (peer != null && !ready) retry("Looking for the sending phone…")
+        if (peer != null && !ready && hello == null && session == null) retry("Looking for the sending phone…")
     }
 
-    /** Scans again immediately, for example after the user taps Reconnect. */
+    /** Keep a recent scan alive if Reconnect is tapped repeatedly. */
     fun reconnectNow() {
         if (!active || ready) return
         tried.clear(tried.trusted)
-        if (peer != null) return
+        if (peer != null || remoteOpened || scan != null && scanWait(lastScan, SystemClock.elapsedRealtime()) > 0) return
         handler.removeCallbacks(search)
         stopScan()
         startScan()
@@ -419,7 +427,22 @@ internal class BleReceiver(
     }
 
     private fun startScan() {
-        if (!active || remoteOpened || scan != null) return
+        if (!active || remoteOpened || scan != null || peer != null) return
+        handler.removeCallbacks(search)
+        if (!ReceiverBluetooth.canScan(context)) {
+            val permission = !ReceiverBluetooth.hasPermission(context)
+            ConnectionCheck.signal(LinkStage.PREREQUISITES,
+                if (permission) LinkIssue.PERMISSION_DENIED else LinkIssue.LOCATION_OFF)
+            status(context.ezcallContext().getString(
+                if (ReceiverBluetooth.needsLocation()) R.string.r_legacy_location_detail else R.string.r_nearby_denied))
+            handler.postDelayed(search, 15_000)
+            return
+        }
+        val delay = scanWait(lastScan, SystemClock.elapsedRealtime())
+        if (delay > 0) {
+            handler.postDelayed(search, delay)
+            return
+        }
         val adapter = context.getSystemService(BluetoothManager::class.java).adapter
         val current = runCatching { adapter?.bluetoothLeScanner }.getOrNull()
         if (current == null) {
@@ -433,8 +456,13 @@ internal class BleReceiver(
                 handler.post {
                     if (scan !== this || peer != null) return@post
                     val now = SystemClock.elapsedRealtime()
-                    if (!tried.allows(result.device.address, now)) return@post
-                    tried.attempted(result.device.address, now)
+                    val address = runCatching { result.device.address }.getOrElse {
+                        stopScan()
+                        startScan()
+                        return@post
+                    }
+                    if (!tried.allows(address, now)) return@post
+                    tried.attempted(address, now)
                     connect(result.device)
                 }
             }
@@ -460,7 +488,8 @@ internal class BleReceiver(
                 ScanSettings.Builder().setScanMode(mode).build(),
                 callback
             )
-            handler.postDelayed(scanTimeout, 45_000)
+            // A filtered low-power scan can stay registered while idle. Keep a watchdog for stuck stacks.
+            handler.postDelayed(scanTimeout, if (saved && mode == ScanSettings.SCAN_MODE_LOW_POWER) 90_000L else 45_000L)
         }
     }
 
@@ -481,6 +510,7 @@ internal class BleReceiver(
         status("Connecting to the sending phone…")
         guarded {
             peer = checkNotNull(device.connectGatt(context, false, callbacks, BluetoothDevice.TRANSPORT_LE))
+            gattStartedAt = SystemClock.uptimeMillis()
             handler.postDelayed(setupTimeout, 15_000)
         }
     }
@@ -548,8 +578,12 @@ internal class BleReceiver(
                     retry("Could not establish a secure Bluetooth link. Check the pairing code and try again.")
                     return@dispatch
                 }
+                if (hello != null || session != null) return@dispatch
                 ConnectionCheck.signal(LinkStage.AUTHENTICATION)
                 this@BleReceiver.status("Securing the Bluetooth link…")
+                // Slow MTU/service discovery must not consume the entire handshake window.
+                handler.removeCallbacks(setupTimeout)
+                handler.postDelayed(setupTimeout, handshakeRemaining(SystemClock.uptimeMillis() - gattStartedAt))
                 val handshake = Wire.CentralHello()
                 hello = handshake
                 val request = if (usesReceiverKeys) Wire.receiverHello(handshake.request, listOfNotNull(secret, candidate))

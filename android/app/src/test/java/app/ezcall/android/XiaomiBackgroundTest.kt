@@ -9,6 +9,8 @@ class XiaomiBackgroundTest {
         assertTrue(XiaomiBackground.applies("Xiaomi", "Xiaomi"))
         assertTrue(XiaomiBackground.applies("Xiaomi", "Redmi"))
         assertTrue(XiaomiBackground.applies("unknown", "POCO"))
+        assertTrue(XiaomiBackground.applies(" Poco ", "unknown"))
+        assertTrue(XiaomiBackground.applies("REDMI", "unknown"))
         assertFalse(XiaomiBackground.applies("samsung", "samsung"))
         assertFalse(XiaomiBackground.applies("Google", "google"))
     }

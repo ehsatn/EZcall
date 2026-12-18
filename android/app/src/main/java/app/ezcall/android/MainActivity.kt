@@ -69,6 +69,7 @@ import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.textview.MaterialTextView
 import rikka.shizuku.Shizuku
+import app.ezcall.android.AudioSetupDiagnostics.ShizukuIssue
 
 @SuppressLint("MissingPermission")
 class MainActivity : AppCompatActivity() {
@@ -129,7 +130,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private val audioBusy get() = SenderTasks.audioSetup.running
-    private val smsDeletionGrantInFlight get() = SenderTasks.smsDeletion.running
+    private val smsAccessGrantInFlight get() = SenderTasks.smsDeletion.running || SenderTasks.smsRead.running
     private val connectionReporting get() = SenderTasks.connectionReport.running
     private val taskListener: () -> Unit = {
         if (!isDestroyed) {
@@ -143,10 +144,22 @@ class MainActivity : AppCompatActivity() {
     private var pendingForgetReceiver: String? = null
     internal var uploadConnectionReport = ConnectionReport::upload
     private var cancelUsbSetup: (() -> Unit)? = null
+    private val shizukuConnected = Shizuku.OnBinderReceivedListener { refreshShizuku() }
+    private val shizukuDisconnected = Shizuku.OnBinderDeadListener { refreshShizuku() }
+
+    private fun refreshShizuku() {
+        if (isDestroyed || isFinishing || audioPanel == null) return
+        shownAudio = null
+        renderAudio()
+    }
+
     private val shizukuPermission = Shizuku.OnRequestPermissionResultListener { code, result ->
         if (code == SHIZUKU_AUDIO && !isDestroyed) {
             if (result == PackageManager.PERMISSION_GRANTED) setupShizukuAudio()
-            else shizukuNotice(R.string.s_audio_shizuku_denied)
+            else {
+                AudioSetupDiagnostics.shizukuAttempt(this, ShizukuIssue.DENIED)
+                shizukuNotice(R.string.s_audio_shizuku_denied)
+            }
         }
     }
     private var setupAudioReady: CallAudio.Status? = null
@@ -552,6 +565,8 @@ class MainActivity : AppCompatActivity() {
         RelayState.listener = ::render
         RelayState.callAudioListeners.add(callAudioNavigation)
         SenderTasks.listeners.add(taskListener)
+        Shizuku.addBinderReceivedListener(shizukuConnected)
+        Shizuku.addBinderDeadListener(shizukuDisconnected)
         showTaskOutcomes()
         val state = RelayState.current
         render(state)
@@ -618,6 +633,8 @@ class MainActivity : AppCompatActivity() {
         if (RelayState.listener == ::render) RelayState.listener = null
         RelayState.callAudioListeners.remove(callAudioNavigation)
         SenderTasks.listeners.remove(taskListener)
+        Shizuku.removeBinderReceivedListener(shizukuConnected)
+        Shizuku.removeBinderDeadListener(shizukuDisconnected)
         super.onStop()
     }
 
@@ -1187,11 +1204,17 @@ class MainActivity : AppCompatActivity() {
                 group.addView(sharingRow(feature, enabled), space())
             }
             if (!inGuide && Feature.SMS in features && Feature.SMS.active(this)) {
+                val inbox = SenderSmsInbox(this)
+                group.addView(divider(), space())
+                group.addView(sharingToggle(getString(R.string.s_remote_sms_read),
+                    getString(R.string.s_remote_sms_read_detail), visibleSummary = null,
+                    enabled = !smsAccessGrantInFlight && sharingRequestFromGuide == null,
+                    checked = inbox.canMirrorRead(), change = ::allowRemoteSmsRead), space())
                 group.addView(divider(), space())
                 group.addView(sharingToggle(getString(R.string.s_remote_sms_delete),
                     getString(R.string.s_remote_sms_delete_detail), visibleSummary = null,
-                    enabled = !smsDeletionGrantInFlight && sharingRequestFromGuide == null,
-                    checked = SenderSmsInbox(this).canDelete(), change = ::allowRemoteSmsDeletion), space())
+                    enabled = !smsAccessGrantInFlight && sharingRequestFromGuide == null,
+                    checked = inbox.canDelete(), change = ::allowRemoteSmsDeletion), space())
             }
             panel.addView(surfaceCard(group), space(top = 8))
             if (!inGuide && Feature.CALLS in features) addDialerOptions(panel)
@@ -1230,8 +1253,44 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun allowRemoteSmsRead(enabled: Boolean) {
+        if (smsAccessGrantInFlight) return
+        if (!enabled) {
+            SenderSmsInbox.allowReadState(this, false)
+            renderSharing()
+            return
+        }
+        val inbox = SenderSmsInbox(this)
+        if (inbox.hasWriteAccess()) {
+            SenderSmsInbox.allowReadState(this, true)
+            renderSharing()
+            return
+        }
+        if (!inbox.canTryWirelessAccess() && !ShizukuAudioLauncher.authorized()) {
+            android.widget.Toast.makeText(this, R.string.s_remote_sms_delete_setup, android.widget.Toast.LENGTH_LONG).show()
+            renderSharing()
+            return
+        }
+        ModalSheetBuilder(this).setTitle(R.string.s_remote_sms_read)
+            .setMessage(R.string.s_remote_sms_read_confirm)
+            .setNegativeButton(android.R.string.cancel) { _, _ -> renderSharing() }
+            .setPositiveButton(android.R.string.ok) { _, _ -> grantRemoteSmsRead() }
+            .show().setOnCancelListener { renderSharing() }
+    }
+
+    private fun grantRemoteSmsRead(port: Int? = null) {
+        if (smsAccessGrantInFlight || !Feature.SMS.active(this)) return
+        val context = applicationContext
+        SenderTasks.smsRead.start {
+            val result = runCatching { SenderSmsInbox(context).requestWriteAccess(port) }.getOrDefault(SmsDeleteGrant.DENIED)
+            if (result == SmsDeleteGrant.GRANTED) SenderSmsInbox.allowReadState(context, true)
+            result
+        }
+        renderSharing()
+    }
+
     private fun allowRemoteSmsDeletion(enabled: Boolean) {
-        if (smsDeletionGrantInFlight) return
+        if (smsAccessGrantInFlight) return
         if (!enabled) {
             SenderSmsInbox.allowDeletion(this, false)
             renderSharing()
@@ -1243,7 +1302,7 @@ class MainActivity : AppCompatActivity() {
             renderSharing()
             return
         }
-        if (!inbox.canTryWirelessDeletion() && !ShizukuAudioLauncher.authorized()) {
+        if (!inbox.canTryWirelessAccess() && !ShizukuAudioLauncher.authorized()) {
             android.widget.Toast.makeText(this, R.string.s_remote_sms_delete_setup, android.widget.Toast.LENGTH_LONG).show()
             renderSharing()
             return
@@ -1256,7 +1315,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun grantRemoteSmsDeletion(port: Int? = null) {
-        if (smsDeletionGrantInFlight || !Feature.SMS.active(this)) return
+        if (smsAccessGrantInFlight || !Feature.SMS.active(this)) return
         val context = applicationContext
         SenderTasks.smsDeletion.start {
             val result = runCatching { SenderSmsInbox(context).requestDeleteAccess(port) }.getOrDefault(SmsDeleteGrant.DENIED)
@@ -1275,6 +1334,14 @@ class MainActivity : AppCompatActivity() {
                 SmsDeleteGrant.DENIED -> alert(getString(R.string.s_remote_sms_delete_unavailable))
             }
         }
+        SenderTasks.smsRead.takeOutcome()?.let { outcome ->
+            when (outcome.getOrDefault(SmsDeleteGrant.DENIED)) {
+                SmsDeleteGrant.GRANTED -> Unit
+                SmsDeleteGrant.NEEDS_CONNECT_PORT -> showConnectPort(::grantRemoteSmsRead)
+                SmsDeleteGrant.WIRELESS_UNAVAILABLE -> alert(getString(R.string.s_remote_sms_delete_connect_failed))
+                SmsDeleteGrant.DENIED -> alert(getString(R.string.s_remote_sms_read_unavailable))
+            }
+        }
         SenderTasks.connectionReport.takeOutcome()?.let { outcome ->
             val message = when (outcome.getOrNull()) {
                 SenderTasks.ReportResult.SENT -> R.string.s_connection_report_sent
@@ -1290,6 +1357,9 @@ class MainActivity : AppCompatActivity() {
             val run = SenderTasks.audioSetupRun
             SenderTasks.audioSetupRun = null
             if (run?.canceled == true) return@let
+            if (run?.method == CallAudio.Setup.Method.SHIZUKU) {
+                AudioSetupDiagnostics.shizukuAttempt(this, outcome.exceptionOrNull()?.let(AudioSetupDiagnostics::launchIssue))
+            }
             outcome.onSuccess { status ->
                 setupAudioReady = status
                 setupAudioError = null
@@ -1298,8 +1368,15 @@ class MainActivity : AppCompatActivity() {
                 setupAudioError = when {
                     run?.usb == true -> R.string.s_audio_usb_failed
                     run?.method == CallAudio.Setup.Method.ROOT -> R.string.s_audio_root_failed
-                    run?.method == CallAudio.Setup.Method.SHIZUKU -> R.string.s_audio_shizuku_failed
+                    run?.method == CallAudio.Setup.Method.SHIZUKU -> when (it) {
+                        is java.util.concurrent.TimeoutException -> R.string.s_shizuku_timeout
+                        is SecurityException -> R.string.s_audio_shizuku_denied
+                        else -> R.string.s_audio_shizuku_failed
+                    }
                     else -> wirelessAudioSetupError(it, manualPort = run?.connectPort != null)
+                }
+                if (run?.method == CallAudio.Setup.Method.SHIZUKU && XiaomiBackground.applies()) {
+                    shizukuNotice(checkNotNull(setupAudioError))
                 }
             }
         }
@@ -2008,7 +2085,8 @@ class MainActivity : AppCompatActivity() {
         val mediaPreference: CallMediaPreference,
         val calibratedReceiver: String?,
         val calibratedRoute: CallAudioCalibration.Route?,
-        val audioOverrides: UplinkHealth.Overrides
+        val audioOverrides: UplinkHealth.Overrides,
+        val automaticIssue: ShizukuIssue? = RelayState.automaticSetupIssue
     ) {
         val shizuku get() = method == CallAudio.Setup.Method.SHIZUKU
     }
@@ -2101,6 +2179,14 @@ class MainActivity : AppCompatActivity() {
             ready -> R.string.s_ui_test_ready
             display.active == CallAudio.Status.LISTEN -> R.string.guide_live_check
             display.configured && !relay.running -> R.string.s_audio_resume_info
+            display.configured && display.shizuku && display.active == null -> when (display.automaticIssue) {
+                ShizukuIssue.INACTIVE -> R.string.s_audio_shizuku_start
+                ShizukuIssue.DENIED -> R.string.s_audio_shizuku_denied
+                ShizukuIssue.UNSUPPORTED -> R.string.s_audio_shizuku_unsupported
+                ShizukuIssue.BIND_TIMEOUT -> R.string.s_shizuku_timeout
+                ShizukuIssue.REQUEST_FAILED -> R.string.s_shizuku_request_failed
+                else -> R.string.s_audio_shizuku_failed
+            }
             !display.configured -> R.string.s_audio_setup_info
             else -> R.string.s_audio_two_way_required
         }
@@ -2158,7 +2244,10 @@ class MainActivity : AppCompatActivity() {
             val rows = linkedMapOf<CallAudio.Setup.Method, SettingsRow>()
             val wireless = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
             val rootAvailable = offersRoot && (networkSetup || supportsPstn)
+            val xiaomi = XiaomiBackground.applies()
             val shizukuReady = runCatching { Shizuku.pingBinder() && ShizukuAudioLauncher.supported() }.getOrDefault(false)
+            val shizukuDetail = shizukuSetupDetail(xiaomi, shizukuReady,
+                xiaomi && shizukuReady && ShizukuAudioLauncher.authorized())
             val preferred = recommendedSetupMethod(display.method, wireless, rootAvailable, shizukuReady)
             if (rootAvailable) {
                 rows[CallAudio.Setup.Method.ROOT] = settingsRow(R.drawable.ic_link, getString(R.string.s_audio_root_name),
@@ -2168,7 +2257,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             rows[CallAudio.Setup.Method.SHIZUKU] = settingsRow(R.drawable.ic_link, getString(if (display.shizuku) R.string.s_audio_shizuku_restart
-                else R.string.s_audio_shizuku), getString(R.string.s_audio_shizuku_detail),
+                else R.string.s_audio_shizuku), getString(shizukuDetail),
                 enabled = !display.busy, action = ::setupShizukuAudio)
             if (wireless) rows[CallAudio.Setup.Method.WIRELESS] = settingsRow(R.drawable.ic_settings,
                 getString(R.string.s_ui_wireless_method),
@@ -2180,7 +2269,13 @@ class MainActivity : AppCompatActivity() {
                 getString(R.string.s_audio_usb_detail), enabled = !display.busy, action = ::setupUsbAudio)
             panel.addView(groupLabel(R.string.ez_section_recommended), space(top = 12))
             panel.addView(settingsGroup(rows.getValue(preferred)), space(top = 8))
-            if (!otherMethods && display.error == null) {
+            if (shizukuDetail == R.string.s_shizuku_allow) {
+                panel.addView(textButton(getString(R.string.s_shizuku_no_prompt)) {
+                    AudioSetupDiagnostics.shizukuAttempt(this, ShizukuIssue.NO_PROMPT)
+                    shizukuNotice(R.string.s_audio_shizuku_denied, missingPrompt = true)
+                }.apply { isEnabled = !display.busy }, space(top = 8))
+            }
+            if (!xiaomi && !otherMethods && display.error == null) {
                 panel.addView(textButton(getString(R.string.ez_section_alternatives)) {
                     otherMethods = true
                     shownAudio = null
@@ -2747,7 +2842,20 @@ class MainActivity : AppCompatActivity() {
                 !Shizuku.pingBinder() -> R.string.s_audio_shizuku_start
                 !ShizukuAudioLauncher.supported() -> R.string.s_audio_shizuku_unsupported
                 Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> {
-                    setupAudio(method = CallAudio.Setup.Method.SHIZUKU)
+                    val restricted = XiaomiBackground.applies() && detail != Detail.NETWORK_SETUP &&
+                        supportsPstnCallAudio() && runCatching {
+                            ShizukuAudioLauncher.restrictedAudio(Shizuku.getUid(), Shizuku::checkRemotePermission)
+                        }.getOrDefault(false)
+                    if (restricted) {
+                        AudioSetupDiagnostics.shizukuAttempt(this, ShizukuIssue.LIMITED_AUDIO)
+                        ModalSheetBuilder(this).setTitle(R.string.s_shizuku_limited)
+                            .setMessage(R.string.s_shizuku_xiaomi_debug)
+                            .setPositiveButton(R.string.s_open_dev) { _, _ -> openDeveloperOptions() }
+                            .setNeutralButton(R.string.ez_continue) { _, _ ->
+                                setupAudio(method = CallAudio.Setup.Method.SHIZUKU)
+                            }
+                            .setNegativeButton(R.string.ez_cancel, null).show()
+                    } else setupAudio(method = CallAudio.Setup.Method.SHIZUKU)
                     null
                 }
                 Shizuku.shouldShowRequestPermissionRationale() -> R.string.s_audio_shizuku_denied
@@ -2756,17 +2864,48 @@ class MainActivity : AppCompatActivity() {
                     null
                 }
             }
-        }.getOrElse { R.string.s_audio_shizuku_start }
-        if (error != null) shizukuNotice(error)
+        }.getOrElse {
+            if (runCatching { Shizuku.pingBinder() }.getOrDefault(false)) R.string.s_shizuku_request_failed
+            else R.string.s_audio_shizuku_start
+        }
+        if (error != null) {
+            AudioSetupDiagnostics.shizukuAttempt(this, when (error) {
+                R.string.s_audio_shizuku_start -> ShizukuIssue.INACTIVE
+                R.string.s_audio_shizuku_unsupported -> ShizukuIssue.UNSUPPORTED
+                R.string.s_audio_shizuku_denied -> ShizukuIssue.DENIED
+                else -> ShizukuIssue.REQUEST_FAILED
+            })
+            shizukuNotice(error)
+        }
     }
 
-    private fun shizukuNotice(message: Int) {
-        val title = when (message) {
+    private fun shizukuNotice(message: Int, missingPrompt: Boolean = false) {
+        val title = if (missingPrompt) R.string.s_shizuku_no_prompt else when (message) {
             R.string.s_audio_shizuku_denied -> R.string.s_ui_shizuku_denied_title
             R.string.s_audio_shizuku_unsupported -> R.string.s_ui_shizuku_unsupported_title
+            R.string.s_shizuku_request_failed, R.string.s_shizuku_timeout, R.string.s_audio_shizuku_failed -> R.string.s_audio_setup_failed
             else -> R.string.s_ui_shizuku_inactive_title
         }
-        ModalSheetBuilder(this).setTitle(title).setMessage(message).setPositiveButton(R.string.s_ok, null).show()
+        val sheet = ModalSheetBuilder(this).setTitle(title).setMessage(message)
+        val manager = packageManager.getLaunchIntentForPackage(rikka.shizuku.ShizukuProvider.MANAGER_APPLICATION_ID)
+        if (manager != null) {
+            sheet.setPositiveButton(R.string.s_shizuku_open) { _, _ ->
+                runCatching { startActivity(manager) }.onFailure { alert(getString(R.string.s_audio_shizuku_start)) }
+            }.setNegativeButton(R.string.ez_cancel, null)
+        } else sheet.setPositiveButton(R.string.s_ok, null)
+        if (XiaomiBackground.applies()) {
+            val hint = when (message) {
+                R.string.s_audio_shizuku_start -> R.string.s_shizuku_xiaomi_pair
+                R.string.s_audio_shizuku_failed -> if (runCatching { ShizukuAudioLauncher.isShell(Shizuku.getUid()) }.getOrDefault(false))
+                    R.string.s_shizuku_xiaomi_debug else null
+                else -> null
+            }
+            if (hint != null) {
+                sheet.setMessage(getString(message) + "\n\n" + getString(hint))
+                sheet.setNeutralButton(R.string.s_open_dev) { _, _ -> openDeveloperOptions() }
+            }
+        }
+        sheet.show()
     }
 
     private fun setupAudio(connectPort: Int? = null, method: CallAudio.Setup.Method = CallAudio.Setup.Method.WIRELESS) {
@@ -2868,7 +3007,7 @@ class MainActivity : AppCompatActivity() {
                     runCatching { startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
                 }
             }
-            adapter == null || adapter.bluetoothLeAdvertiser == null -> {
+            adapter == null -> {
                 addingReceiver = false
                 showLinkIssue(R.string.s_no_advertising)
             }
@@ -3284,6 +3423,13 @@ internal fun recommendedGuideStep(paired: Boolean, calls: Boolean, supported: Bo
     !calls || !supported || !backgroundReady -> MainActivity.Step.SHARING
     !audioReady -> MainActivity.Step.AUDIO
     else -> MainActivity.Step.CALL_TEST
+}
+
+internal fun shizukuSetupDetail(xiaomi: Boolean, ready: Boolean, authorized: Boolean) = when {
+    !xiaomi -> R.string.s_audio_shizuku_detail
+    !ready -> R.string.s_shizuku_check
+    !authorized -> R.string.s_shizuku_allow
+    else -> R.string.s_shizuku_ready
 }
 
 internal fun recommendedSetupMethod(

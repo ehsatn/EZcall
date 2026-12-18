@@ -63,6 +63,7 @@ struct SMSLocal: Codable, Equatable, Sendable {
     var blocked: Set<String> = []
     var senderCountry: String? = nil
     var mirrorRead = false
+    var readGeneration: String? = nil
     var pinned: Set<String>? = nil
 
     func isMuted(_ address: String) -> Bool { matchesThread(address, in: muted) }

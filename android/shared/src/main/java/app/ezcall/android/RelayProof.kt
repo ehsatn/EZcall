@@ -30,10 +30,13 @@ internal object RelayProof {
     private val json = "application/json".toMediaType()
     private fun b64(value: ByteArray) = Base64.encodeToString(value, Base64.NO_WRAP)
     private fun sha(value: ByteArray) = MessageDigest.getInstance("SHA-256").digest(value)
-    private fun post(path: String, data: JSONObject): JSONObject {
-        val request = Request.Builder().url("https://signal.nian.trade/v2/$path")
+    private fun post(host: String, path: String, data: JSONObject): JSONObject {
+        val request = Request.Builder().url("https://$host/v2/$path")
             .post(data.toString().toRequestBody(json)).build()
-        return http.newCall(request).execute().use {
+        val call = http.newCall(request)
+        if (path == "challenge") call.timeout().timeout(4, TimeUnit.SECONDS)
+        return call.execute().use {
+            if (it.code in 500..599) throw java.io.IOException("Issuer unavailable")
             check(it.code == 200)
             JSONObject(it.peekBody(2048).string())
         }
@@ -64,7 +67,21 @@ internal object RelayProof {
     @Synchronized fun issue(context: Context, auth: String): JSONObject {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val old = store.getCertificate(KEY)?.publicKey?.encoded?.let { b64(sha(it)) }.orEmpty()
-        fun challenge(id: String) = post("challenge", JSONObject().put("id", id))
+        var issuer = "signal.nian.trade"
+        fun challenge(id: String): JSONObject {
+            val data = JSONObject().put("id", id)
+            // Only retry the challenge. A proof consumes its nonce even on rejection.
+            for (host in listOf(issuer, "connect.nian.trade", "connect-backup.nian.trade").distinct()) {
+                try {
+                    val response = post(host, "challenge", data)
+                    issuer = host
+                    return response
+                } catch (_: java.io.IOException) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                }
+            }
+            throw java.io.IOException("No verification route available")
+        }
         var challenge = challenge(old)
         val known = challenge.getBoolean("known")
         if (!known) {
@@ -90,7 +107,7 @@ internal object RelayProof {
             if (context.packageManager.getInstallerPackageName(context.packageName) == "com.android.vending")
                 runCatching { play(context, payload) }.getOrNull()?.let { body.put("play", it) }
         }
-        return post("proof", body)
+        return post(issuer, "proof", body)
     }
 }
 

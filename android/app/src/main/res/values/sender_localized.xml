@@ -147,6 +147,10 @@
     <string name="s_call_history">Call history</string>
     <string name="s_relay_open_call_audio">Call audio controls</string>
     <string name="s_android_setting_unchanged">The Android setting is unchanged.</string>
+    <string name="s_remote_sms_read">Sync SMS read status</string>
+    <string name="s_remote_sms_read_detail">Mark messages read on this phone when you read them on a paired receiver.</string>
+    <string name="s_remote_sms_read_confirm">Allow EZcall to update SMS read status for paired receivers. Android grants inbox write access. Turning sync off stops mirroring but leaves that grant in place. Deletion requires a separate switch.</string>
+    <string name="s_remote_sms_read_unavailable">Android did not grant access to update SMS read status.</string>
     <string name="s_remote_sms_delete">Allow receivers to delete SMS</string>
     <string name="s_remote_sms_delete_detail">Paired receivers can permanently delete selected SMS from this phone.</string>
     <string name="s_remote_sms_delete_setup">Pair EZcall with Wireless debugging on this phone, or start Shizuku and allow EZcall in it.</string>

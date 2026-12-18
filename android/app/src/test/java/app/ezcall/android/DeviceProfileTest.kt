@@ -7,6 +7,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeviceProfileTest {
+    @Test fun previousServerKeepsTheOriginalSetupAndAttemptWithoutNewRecoveryFields() {
+        val events = listOf(mapOf("code" to "BLE_HANDSHAKE_TIMEOUT", "elapsed_ms" to 3, "subscribed" to true, "hello" to false))
+        val attempts = listOf(mapOf("attempt" to 1, "stage" to "inject_stalled", "stall" to "write_zero", "rx_hz" to 16000))
+        val report = mapOf("audio_setup" to mapOf("state" to "live", "last_shizuku_issue" to "bind_timeout"),
+            "event_details" to events, "audio_attempts" to attempts)
+        val payload = DeviceProfile.payload(report, events, emptyList(), attempts)
+        val previous = checkNotNull(payload.previous)().decodeToString()
+        val legacy = payload.legacy().decodeToString()
+        for (field in listOf("last_shizuku_issue", "write_zero", "subscribed", "hello")) {
+            assertTrue(field in payload.current.decodeToString())
+            assertTrue(field !in previous && field !in legacy)
+        }
+        assertTrue("audio_setup" in previous && "rx_hz" in previous && "inject_stalled" in previous)
+        assertTrue("audio_setup" !in legacy && "rx_hz" !in legacy)
+    }
+
+    @Test fun shizukuFailuresDoNotIncludeExceptionText() {
+        assertEquals(AudioSetupDiagnostics.ShizukuIssue.BIND_TIMEOUT,
+            AudioSetupDiagnostics.launchIssue(java.util.concurrent.TimeoutException()))
+        assertEquals(AudioSetupDiagnostics.ShizukuIssue.DENIED, AudioSetupDiagnostics.launchIssue(SecurityException()))
+        assertEquals(AudioSetupDiagnostics.ShizukuIssue.COMPONENT_NOT_READY,
+            AudioSetupDiagnostics.launchIssue(CallAudio.Setup.ComponentNotReady()))
+        assertEquals(AudioSetupDiagnostics.ShizukuIssue.LAUNCH_FAILED, AudioSetupDiagnostics.launchIssue(Exception("private")))
+    }
+
     @Test fun reportSchemaFallbackPreservesOriginalDiagnosticsWithoutNewFields() {
         val audio = listOf(mapOf("code" to "AUDIO_ATTEMPT", "elapsed_ms" to 0, "selection" to "manual_redirect",
             "media" to "coc", "direct" to "none"),
@@ -18,6 +43,7 @@ class DeviceProfileTest {
         val report = mapOf("schema" to 1, "audio_setup" to mapOf("state" to "live"), "audio_details" to audio,
             "event_details" to audio, "audio_attempts" to attempts, "audio_component" to mapOf("telephony_tx" to true))
         val payload = DeviceProfile.payload(report, audio, audio, attempts)
+        assertNull(payload.previous)
         assertEquals(DeviceProfile.json(report), payload.current.decodeToString())
         val old = payload.legacy().decodeToString()
         assertTrue("coc_close" !in old && "handover" !in old)

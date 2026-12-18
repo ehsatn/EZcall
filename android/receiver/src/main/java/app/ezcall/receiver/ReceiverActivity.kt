@@ -84,6 +84,7 @@ import com.google.android.material.color.MaterialColors
 import app.ezcall.android.ModalSheetBuilder
 import app.ezcall.android.ConnectionCheck
 import app.ezcall.android.LinkIssue
+import app.ezcall.android.XiaomiBackground
 import app.ezcall.android.ModalSheetDialog
 import androidx.core.widget.NestedScrollView
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
@@ -124,6 +125,14 @@ internal fun AppCompatActivity.presentRingingCall(beforeOpen: () -> Unit = {}) {
 internal fun Context.receiverNumberDisplay(number: String) =
     BidiFormatter.getInstance(resources.configuration.locales[0]).unicodeWrap(number, TextDirectionHeuristicsCompat.LTR)
 
+internal fun receiverTestIssue(paired: Boolean, nearby: Boolean, bluetooth: Boolean, location: Boolean) = when {
+    !paired -> LinkIssue.NOT_PAIRED
+    !nearby -> LinkIssue.PERMISSION_DENIED
+    !bluetooth -> LinkIssue.BLUETOOTH_OFF
+    !location -> LinkIssue.LOCATION_OFF
+    else -> null
+}
+
 internal fun receiverConnectionAction(nearbyGranted: Boolean, bluetoothEnabled: Boolean, connected: Boolean, running: Boolean) = when {
     !nearbyGranted -> R.string.r_allow_nearby
     !bluetoothEnabled -> R.string.r_enable_bluetooth
@@ -156,6 +165,7 @@ open class ReceiverActivity : AppCompatActivity() {
     private lateinit var syncSetting: SettingRow
     private lateinit var routeSetting: SettingRow
     private lateinit var testSetting: SettingRow
+    private var backgroundSetting: SettingRow? = null
     private lateinit var senderBattery: SettingRow
     private lateinit var networkNote: TextView
     private lateinit var enableInternet: SettingRow
@@ -841,6 +851,18 @@ open class ReceiverActivity : AppCompatActivity() {
             startReceiver()
         }
         ReceiverService.current?.refreshLocale()
+        backgroundSetting?.let { row ->
+            val status = runCatching {
+                when {
+                    getSystemService(android.app.ActivityManager::class.java).isBackgroundRestricted ->
+                        R.string.r_background_restricted
+                    !getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(packageName) ->
+                        R.string.r_background_optimized
+                    else -> R.string.r_background_status
+                }
+            }.getOrDefault(R.string.r_background_status)
+            row.updateDetail(getString(status))
+        }
         render()
     }
 
@@ -1941,6 +1963,19 @@ open class ReceiverActivity : AppCompatActivity() {
             addView(settingsGroup {
                 testSetting = SettingRow(R.drawable.receiver_check, getString(R.string.r_test)) { testConnection() }
                 addView(testSetting)
+                if (XiaomiBackground.applies()) {
+                    addView(SettingRow(R.drawable.ic_battery, getString(R.string.r_background_access)) {
+                        ModalSheetBuilder(this@ReceiverActivity).setTitle(R.string.r_background_access)
+                            .setMessage(R.string.r_xiaomi_help)
+                            .setPositiveButton(R.string.r_autostart) { _, _ ->
+                                openSystemSettings(XiaomiBackground.autostart())
+                            }
+                            .setNeutralButton(R.string.r_battery_saver) { _, _ ->
+                                openSystemSettings(XiaomiBackground.batterySaver(packageName, getString(R.string.r_receiver_name)))
+                            }
+                            .setNegativeButton(R.string.ez_close, null).show()
+                    }.also { backgroundSetting = it })
+                }
                 addView(SettingRow(R.drawable.receiver_send, getString(R.string.r_share_call_audio_report),
                     opensPage = true, click = ::shareCallAudioReport))
             }, fullWidth(top = 6, bottom = 18))
@@ -2105,7 +2140,11 @@ open class ReceiverActivity : AppCompatActivity() {
         serverCheckCard.isVisible = !paired
         syncSetting.isVisible = paired
         testSetting.isEnabled = !ConnectionCheck.running && !state.syncing
-        testSetting.updateDetail(ConnectionCheck.detail(this) ?: getString(R.string.r_check_link))
+        testSetting.updateDetail(when {
+            !paired -> getString(R.string.r_pair_instructions)
+            !ReceiverBluetooth.hasPermission(this) -> getString(bluetoothPermissionTitle())
+            else -> ConnectionCheck.detail(this) ?: getString(R.string.r_check_link)
+        })
         if (!paired) return
         val recovery = connectionAction()
         val connected = state.connected && recovery == 0
@@ -2310,19 +2349,20 @@ open class ReceiverActivity : AppCompatActivity() {
 
     private fun testConnection() {
         val nearby = ReceiverBluetooth.hasPermission(this)
-        val bluetooth = getSystemService(BluetoothManager::class.java).adapter
-        val blocked = when {
-            !nearby -> LinkIssue.PERMISSION_DENIED
-            bluetooth?.isEnabled != true -> LinkIssue.BLUETOOTH_OFF
-            !ReceiverBluetooth.locationEnabled(this) -> LinkIssue.LOCATION_OFF
-            !state.paired -> LinkIssue.NOT_PAIRED
-            else -> null
+        val blocked = receiverTestIssue(state.paired, nearby,
+            nearby && getSystemService(BluetoothManager::class.java).adapter?.isEnabled == true,
+            ReceiverBluetooth.locationEnabled(this))
+        if (blocked == LinkIssue.NOT_PAIRED) {
+            showSettings(false)
+            return
         }
         if (blocked == null && ReceiverService.current == null) startReceiver()
         ConnectionCheck.start(applicationContext, "android_receiver", nearby, blocked,
             ping = { ReceiverService.current?.connectionTestPing(it) == true },
             reconnect = { ReceiverService.current?.retryConnectionTest() },
+            retryPing = state.inCall == null,
             serviceRunning = { ReceiverService.current != null }, changed = ReceiverState::changed)
+        if (blocked != null) recoverConnection()
     }
 
     private fun confirmForget() {

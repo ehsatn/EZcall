@@ -33,7 +33,7 @@
     <string name="sms_future_time">Choose a future time.</string>
     <string name="sms_reply">Reply</string>
     <string name="sms_reply_unavailable">Reply could not be sent. Open Messages when the sending phone is connected.</string>
-    <string name="sms_read_local">Read changes apply on this phone. Android only allows the default SMS app to update its inbox.</string>
+    <string name="sms_read_local">Read changes apply on this phone. Turn on Sync SMS read status in EZcall Sender to update Android messages.</string>
     <string name="sms_schedule_uncertain">Schedule was not confirmed. Refresh scheduled messages before trying again.</string>
     <string name="sms_schedule_failed">Could not change scheduled messages on the sending phone.</string>
     <string name="sms_schedule_saved">SMS scheduled on the sending phone.</string>

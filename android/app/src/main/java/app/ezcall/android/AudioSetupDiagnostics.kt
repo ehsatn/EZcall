@@ -2,6 +2,7 @@ package app.ezcall.android
 
 import android.content.Context
 import android.os.Build
+import androidx.core.content.edit
 import java.net.SocketTimeoutException
 
 /** Snapshot only the allowlisted component fields. No raw diagnostics, pairing codes, keys or ports. */
@@ -12,6 +13,27 @@ internal object AudioSetupDiagnostics {
 
     enum class Failure {
         PORT_NOT_FOUND, CONNECT_FAILED, IDENTITY_UNVERIFIED, TIMEOUT, PERMISSION_DENIED, COMPONENT_NOT_READY, OTHER
+    }
+
+    enum class ShizukuIssue {
+        INACTIVE, UNSUPPORTED, DENIED, REQUEST_FAILED, NO_PROMPT, LIMITED_AUDIO, BIND_TIMEOUT, COMPONENT_NOT_READY, LAUNCH_FAILED
+    }
+
+    fun launchIssue(error: Throwable) = when (error) {
+        is java.util.concurrent.TimeoutException -> ShizukuIssue.BIND_TIMEOUT
+        is SecurityException -> ShizukuIssue.DENIED
+        is CallAudio.Setup.ComponentNotReady -> ShizukuIssue.COMPONENT_NOT_READY
+        else -> ShizukuIssue.LAUNCH_FAILED
+    }
+
+    fun shizukuAttempt(context: Context, issue: ShizukuIssue?) {
+        runCatching {
+            prefs(context).edit {
+                putString("shizuku_issue", issue?.name)
+                putString("shizuku_scope", scope())
+                putLong("shizuku_time", System.currentTimeMillis())
+            }
+        }
     }
 
     fun classify(error: Throwable) = when (error) {
@@ -52,6 +74,11 @@ internal object AudioSetupDiagnostics {
         })
         val saved = prefs(context)
         val now = System.currentTimeMillis()
+        if (fresh(now - saved.getLong("shizuku_time", 0), saved.getString("shizuku_scope", null) == scope())) {
+            ShizukuIssue.entries.find { it.name == saved.getString("shizuku_issue", null) }?.let {
+                put("last_shizuku_issue", it.name.lowercase())
+            }
+        }
         val age = now - saved.getLong("time", 0)
         if (current == null && method != null && saved.getString("method", null) == method.name &&
             fresh(age, saved.getString("scope", null) == scope())) {

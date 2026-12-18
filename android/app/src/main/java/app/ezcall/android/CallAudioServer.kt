@@ -266,6 +266,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         @Volatile private var monitor: Thread? = null
         @Volatile private var checkedRevision = 0
         @Volatile private var lastWriteAt = 0L
+        private var stall: String? = null
         private var voiceAtActivation = 0
         private var trialDeadline: Long? = null
 
@@ -448,14 +449,14 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                             } else if (playback.stalled(runCatching { sink.playbackHeadPosition }.getOrNull(),
                                     SystemClock.elapsedRealtime())) {
                                 mediaFailed(Stage.INJECT_STALLED, "Android stopped playing audio into the call.",
-                                    IOException("Telephony playback position stalled"))
+                                    IOException("Telephony playback position stalled"), stall = "playback_head")
                             } else if (SystemClock.elapsedRealtime() - maxOf(lastDownlinkAt, readyAt) >= STREAM_GAP_MS) {
                                 mediaFailed(Stage.CAPTURE_STALLED, "Android stopped delivering call audio frames.",
-                                    IOException("Downlink capture stalled"))
+                                    IOException("Downlink capture stalled"), stall = "capture_worker")
                             } else if (SystemClock.elapsedRealtime() - maxOf(lastWriteAt, readyAt) >= STREAM_GAP_MS) {
                                 // A frozen HAL can block inside write() and never reach the worker's zero-write timeout.
                                 mediaFailed(Stage.INJECT_STALLED, "Android stopped accepting call audio frames.",
-                                    IOException("Uplink worker stalled"))
+                                    IOException("Uplink worker stalled"), stall = "write_worker")
                             } else if (calibration || voicedMs.get() - voiceAtActivation >= 200) {
                                 startCheck()
                             }
@@ -557,6 +558,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 "tap_hz" to test?.tapRate?.takeIf { it > 0 }, "tap_state" to test?.tapState,
                 "tap_score" to test?.tapScore, "reply_score" to test?.replyScore,
                 "attempt" to attempt, "stage" to stage.name.lowercase(),
+                "stall" to stall,
                 "route" to if (allowRedirect) "redirect" else "normal", "active_route" to activeRoute,
                 "duration_ms" to SystemClock.elapsedRealtime() - startedAt,
                 "received_ms" to receivedMs.get(), "voiced_ms" to voicedTime, "missing_ms" to missingMs.get(),
@@ -578,12 +580,13 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         }
 
         private fun mediaFailed(stage: Stage, message: String, error: Throwable, routeFailed: Boolean = true,
-                                expectedReadiness: Int? = null) {
+                                expectedReadiness: Int? = null, stall: String? = null) {
             if (!running) return
             val evidence = synchronized(this@CallAudioServer) {
                 if (!running || failed || expectedReadiness != null && readiness != expectedReadiness) return
                 failed = true
                 this.stage = stage
+                this.stall = stall
                 val detail = collectEvidence()
                 pauseRelay()
                 detail
@@ -659,7 +662,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         if (captureClock.isStalled(now)) {
                             mediaFailed(Stage.CAPTURE_STALLED, "Android could not keep telephony capture current.",
                                 IOException("Downlink capture delivered stale audio"),
-                                expectedReadiness = activeReadiness)
+                                expectedReadiness = activeReadiness, stall = "stale_capture")
                         }
                         continue
                     }
@@ -695,6 +698,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
 
         private fun inject() {
             var generation = uplinkGeneration
+            var writeProbe = SilentWriteProbe()
             var voice = AudioBridge.UplinkPcm(extraUplinkFrames)
             var converter: TelephonyPcm? = null
             var tone: ByteArray? = null
@@ -720,6 +724,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         converter?.reset()
                         stats.flush()
                         generation = uplinkGeneration
+                        writeProbe = SilentWriteProbe()
                         voice = AudioBridge.UplinkPcm(extraUplinkFrames)
                         tone = null
                         firstFrame = true
@@ -763,7 +768,9 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                     }
                     if (signal == null) check?.injected(SystemClock.elapsedRealtime(), UplinkCheck.rms(pcm))
                     echoFilter?.remember(generation, pcm)
-                    val outputPcm = converter?.convert(pcm) ?: pcm
+                    var outputPcm = converter?.convert(pcm) ?: pcm
+                    val activeReadiness = readiness
+                    var probing = false
                     var offset = 0
                     var writeProgressAt = SystemClock.elapsedRealtime()
                     while (running && receiverReady && generation == uplinkGeneration && offset < outputPcm.size) {
@@ -776,9 +783,19 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         }
                         if (written == 0) {
                             if (SystemClock.elapsedRealtime() - writeProgressAt >= PcmCaptureClock.MAX_DELAY_MS) {
+                                // Never replay stale speech. Give a full HAL buffer one silent frame
+                                // of grace before handing off to the existing bounded route recovery.
+                                if (writeProbe.reserve(offset, calibration || digital || acoustic || micTrial, signal != null)) {
+                                    probing = true
+                                    outputPcm = ByteArray(outputPcm.size)
+                                    if (received != null) expiredFrames.incrementAndGet()
+                                    writeProgressAt = SystemClock.elapsedRealtime()
+                                    continue
+                                }
                                 mediaFailed(Stage.INJECT_STALLED, "Android could not keep telephony playback current.",
-                                    IOException("Uplink playback stalled"))
-                                return
+                                    IOException("Uplink playback stalled"), expectedReadiness = activeReadiness,
+                                    stall = "write_zero")
+                                break
                             }
                             Thread.sleep(3)
                             continue
@@ -786,7 +803,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         writeProgressAt = SystemClock.elapsedRealtime()
                         lastWriteAt = writeProgressAt
                         offset += written
-                        if (!digital && !acoustic && received != null) writtenReceiverBytes.addAndGet(written.toLong())
+                        if (!probing && !digital && !acoustic && received != null) writtenReceiverBytes.addAndGet(written.toLong())
                     }
                 }
             } catch (error: Exception) {

@@ -33,7 +33,7 @@
     <string name="sms_future_time">زمانی در آینده انتخاب کنید.</string>
     <string name="sms_reply">پاسخ</string>
     <string name="sms_reply_unavailable">پاسخ ارسال نشد. پس از اتصال گوشی فرستنده، پیام‌ها را باز کنید.</string>
-    <string name="sms_read_local">تغییر وضعیت خواندن در همین گوشی اعمال می‌شود. در Android فقط برنامهٔ پیش‌فرض پیامک می‌تواند صندوق ورودی را تغییر دهد.</string>
+    <string name="sms_read_local">تغییر وضعیت خواندن در همین گوشی اعمال می‌شود. برای به‌روزرسانی پیامک‌های اندروید، «همگام‌سازی وضعیت خوانده‌شدن پیامک‌ها» را در ایزی‌کال فرستنده روشن کنید.</string>
     <string name="sms_schedule_uncertain">زمان‌بندی تأیید نشد. پیش از تلاش دوباره، پیامک‌های زمان‌بندی‌شده را به‌روز کنید.</string>
     <string name="sms_schedule_failed">تغییر پیامک‌های زمان‌بندی‌شده در گوشی فرستنده ممکن نشد.</string>
     <string name="sms_schedule_saved">پیامک در گوشی فرستنده زمان‌بندی شد.</string>

@@ -133,12 +133,30 @@ internal object DeviceProfile {
     }
 
     // Keep the same snapshot if an older server rejects the new allowlisted fields.
-    class Payload(val current: ByteArray, val legacy: () -> ByteArray)
+    class Payload(val current: ByteArray, val previous: (() -> ByteArray)?, val legacy: () -> ByteArray)
 
     internal fun payload(report: Map<String, Any?>, events: List<Map<String, Any>>, audio: List<Map<String, Any>>,
-                         attempts: List<Map<String, Any>>) = Payload(encodeCloudReport(report, events, audio)) {
+                         attempts: List<Map<String, Any>>): Payload {
+        val setup = report["audio_setup"] as? Map<*, *>
+        val extended = setup?.containsKey("last_shizuku_issue") == true || attempts.any { "stall" in it } ||
+            events.any { "subscribed" in it || "hello" in it }
+        fun previous(): ByteArray {
+            val fields = report.toMutableMap()
+            if (setup != null) fields["audio_setup"] = setup.filterKeys { it != "last_shizuku_issue" }
+            val general = events.map { it - "subscribed" - "hello" }
+            fields["event_details"] = general
+            if (attempts.isNotEmpty()) fields["audio_attempts"] = attempts.map { it - "stall" }
+            return encodeCloudReport(fields, general, audio)
+        }
+        return Payload(encodeCloudReport(report, events, audio), if (extended) ::previous else null) {
+            legacyPayload(report, events, audio, attempts)
+        }
+    }
+
+    private fun legacyPayload(report: Map<String, Any?>, events: List<Map<String, Any>>, audio: List<Map<String, Any>>,
+                              attempts: List<Map<String, Any>>): ByteArray {
         fun oldEvents(items: List<Map<String, Any>>) = items.map {
-            val base = it - "direct" - "media" - "coc_close" - "handover"
+            val base = it - "direct" - "media" - "coc_close" - "handover" - "subscribed" - "hello"
             if (base["selection"] == "manual_redirect") base - "selection" else base
         }
         val old = report.toMutableMap()
@@ -148,7 +166,7 @@ internal object DeviceProfile {
         old["event_details"] = general
         old["audio_details"] = timeline
         if (attempts.isNotEmpty()) old["audio_attempts"] = attempts.map { it - AudioDiagnostics.extendedFields }
-        encodeCloudReport(old, general, timeline)
+        return encodeCloudReport(old, general, timeline)
     }
 
     private val invalidBuildChar = Regex("[^A-Za-z0-9 _.,:/()+-]")

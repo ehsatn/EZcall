@@ -1,4 +1,12 @@
 <resources>
+    <string name="r_resume_after_boot">برای برقراری دوبارهٔ ارتباط با گوشی فرستنده، گیرنده را باز کنید.</string>
+    <string name="r_background_access">دریافت تماس با صفحهٔ خاموش</string>
+    <string name="r_background_status">بررسی اجرای خودکار و تنظیمات باتری</string>
+    <string name="r_background_restricted">اندروید اجرای گیرنده در پس‌زمینه را محدود کرده است.</string>
+    <string name="r_background_optimized">بهینه‌سازی باتری برای گیرنده فعال است.</string>
+    <string name="r_xiaomi_help">اگر با خاموش شدن صفحه تماس‌ها نمی‌رسند، در بخش برنامه‌ها یا مجوزها، اجرای خودکار گیرندهٔ ایزی‌کال را فعال کنید. در بخش صرفه‌جویی باتری، برای گیرنده «بدون محدودیت» را انتخاب کنید. اگر صفحهٔ اطلاعات برنامه باز شد، این گزینه‌ها را همان‌جا بررسی کنید.</string>
+    <string name="r_autostart">اجرای خودکار</string>
+    <string name="r_battery_saver">صرفه‌جویی باتری</string>
     <string name="r_turn_off_sender_hotspot">خاموش کردن نقطهٔ اتصال</string>
     <string name="r_sender_hotspot_without_internet">نقطهٔ اتصال روشن است و اینترنت سیم‌کارت در دسترس نیست</string>
     <string name="r_audio_codec_failed">اندروید نتوانست کدک Opus را راه‌اندازی کند. تماس را روی گوشی فرستنده ادامه دهید.</string>
@@ -143,4 +151,6 @@
     <string name="r_end_on_sender">این تماس را روی گوشی فرستنده رد کنید یا پایان دهید.</string>
     <string name="r_sms_read_partial">گوشی فرستنده نتوانست وضعیت خوانده‌شدن همهٔ پیام‌ها را به‌روز کند.</string>
     <string name="r_sms_read_unconfirmed">گوشی فرستنده به‌روزرسانی وضعیت خوانده‌شدن را تأیید نکرد.</string>
+    <string name="r_playback_failed">پخش صدا متوقف شد. انتقال صدای تماس را دوباره امتحان کنید.</string>
+    <string name="r_mic_deferred">رسیور را باز کنید و دسترسی میکروفون را بررسی کنید.</string>
 </resources>

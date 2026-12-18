@@ -7,6 +7,19 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ConnectionJournalTest {
+    @Test fun handshakeAndAudioStallsExportOnlyFixedFields() {
+        val events = ConnectionJournal.reportEvents(listOf(
+            Entry(10, Code.BLE_HANDSHAKE_TIMEOUT, "subscribed=true, hello=false, name=private"),
+            Entry(11, Code.BLE_HANDSHAKE_TIMEOUT, "subscribed=private, hello=unknown")), 10)
+        assertEquals(true, events[0]["subscribed"])
+        assertEquals(false, events[0]["hello"])
+        assertNull(events[0]["name"])
+        assertEquals(setOf("elapsed_ms", "code"), events[1].keys)
+        val prefix = "attempt=1 stage=inject_stalled route=normal voiced_ms=10 received_ms=10 stall="
+        assertEquals("write_zero", AudioDiagnostics.attempt(prefix + "write_zero")?.get("stall"))
+        assertNull(AudioDiagnostics.attempt(prefix + "private"))
+    }
+
     @Test fun internetAudioDoesNotClaimBluetoothDelivery() {
         val path = ConnectionJournal.audioPath(CallMedia.GATT, true, "gatt_completed")
         assertEquals("path=internet, media=webrtc, stage=webrtc_queued", path)

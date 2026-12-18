@@ -10,6 +10,17 @@ import org.junit.Test
 
 class ShizukuAudioLauncherTest {
     @Test
+    fun detectsMissingShellAudioPermissionsWithoutApplyingAdbAdviceToRoot() {
+        assertFalse(ShizukuAudioLauncher.restrictedAudio(0) { error("Root does not use ADB permissions") })
+        assertFalse(ShizukuAudioLauncher.restrictedAudio(2000) { 0 })
+        for (missing in listOf("CALL_AUDIO_INTERCEPTION", "CAPTURE_AUDIO_OUTPUT", "MODIFY_AUDIO_ROUTING")) {
+            assertTrue(ShizukuAudioLauncher.restrictedAudio(2000) {
+                if (it == "android.permission.$missing") -1 else 0
+            })
+        }
+    }
+
+    @Test
     fun acceptsShizukuRootAndAdbIdentities() {
         assertTrue(ShizukuAudioLauncher.supportsUid(0))
         assertTrue(ShizukuAudioLauncher.supportsUid(2000))

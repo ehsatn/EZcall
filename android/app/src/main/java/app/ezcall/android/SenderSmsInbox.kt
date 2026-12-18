@@ -16,28 +16,41 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 internal class SenderSmsInbox(private val context: Context) {
-    fun canWrite(): Boolean = Feature.SMS.active(context) && context.hasPermission(permission.READ_SMS) &&
-        Telephony.Sms.getDefaultSmsPackage(context) == context.packageName
+    private fun isDefaultSmsApp() = Telephony.Sms.getDefaultSmsPackage(context) == context.packageName
+
+    fun readGeneration() = deletionPreferences(context).getString("sms_read_generation", null)
 
     @Suppress("DEPRECATION")
-    fun hasDeleteAccess(): Boolean = Feature.SMS.active(context) && context.hasPermission(permission.READ_SMS) &&
-        (canWrite() || context.getSystemService(AppOpsManager::class.java)
-            .checkOpNoThrow("android:write_sms", Process.myUid(), context.packageName) == AppOpsManager.MODE_ALLOWED)
+    private fun hasSmsWriteOp() = context.getSystemService(AppOpsManager::class.java)
+        .checkOpNoThrow("android:write_sms", Process.myUid(), context.packageName) == AppOpsManager.MODE_ALLOWED
+
+    fun hasWriteAccess(): Boolean = Feature.SMS.active(context) && context.hasPermission(permission.READ_SMS) &&
+        (isDefaultSmsApp() || hasSmsWriteOp())
+
+    fun hasDeleteAccess() = hasWriteAccess()
 
     fun canDelete() = deletionEnabled(context) && hasDeleteAccess()
 
-    fun canTryWirelessDeletion() = WirelessPairing.isPaired(context) ||
+    fun canMirrorRead(): Boolean = hasWriteAccess() && mirrorSmsRead(readStatePreference(), isDefaultSmsApp())
+
+    private fun readStatePreference(): Boolean? = deletionPreferences(context).let {
+        if (it.contains(REMOTE_SMS_READ)) it.getBoolean(REMOTE_SMS_READ, false) else null
+    }
+
+    fun canTryWirelessAccess() = WirelessPairing.isPaired(context) ||
         (LocalAdb.hasKey() && LocalAdb.hasVerifiedSetup(context))
 
-    fun requestDeleteAccess(connectPort: Int? = null): SmsDeleteGrant {
+    fun requestWriteAccess(connectPort: Int? = null): SmsDeleteGrant {
         val shizuku: (() -> Unit)? = if (connectPort == null && ShizukuAudioLauncher.authorized()) {
             { ShizukuAudioLauncher.grantSmsDeletion(context) }
         } else null
-        val wireless: (() -> Unit)? = if (canTryWirelessDeletion()) {
+        val wireless: (() -> Unit)? = if (canTryWirelessAccess()) {
             { LocalAdb.shell(context, deleteAccessCommand(context.packageName, Process.myUid()), connectPort) }
         } else null
-        return grantSmsDeleteAccess(shizuku, wireless, connectPort == null, ::hasDeleteAccess)
+        return grantSmsDeleteAccess(shizuku, wireless, connectPort == null, ::hasWriteAccess)
     }
+
+    fun requestDeleteAccess(connectPort: Int? = null) = requestWriteAccess(connectPort)
 
     private val deletionReceipts = context.getSharedPreferences("sms_deletion_receipts", Context.MODE_PRIVATE)
     private val identityPreferences by lazy { context.getSharedPreferences("sms_identities", Context.MODE_PRIVATE) }
@@ -219,7 +232,7 @@ internal class SenderSmsInbox(private val context: Context) {
     }
 
     fun mark(row: Long, id: String, read: Boolean, stillConnected: () -> Boolean): Boolean {
-        if (!canWrite() || row <= 0 || !SMS_ID.matches(id)) return false
+        if (!canMirrorRead() || row <= 0 || !SMS_ID.matches(id)) return false
         var matched = false
         query("${Sms._ID} = ? AND ${Sms.TYPE} = ${Sms.MESSAGE_TYPE_INBOX}", arrayOf(row.toString()), false) { cursor ->
             if (!cursor.moveToFirst()) return@query
@@ -229,7 +242,7 @@ internal class SenderSmsInbox(private val context: Context) {
                 put(Sms.READ, if (read) 1 else 0)
                 if (read) put(Sms.SEEN, 1)
             }
-            if (stillConnected() && canWrite()) matched = context.contentResolver.update(
+            if (stillConnected() && canMirrorRead()) matched = context.contentResolver.update(
                 ContentUris.withAppendedId(Sms.CONTENT_URI, row), values,
                 "${Sms.TYPE} = ? AND ${Sms.DATE} = ? AND ${Sms.ADDRESS} = ? AND ${Sms.BODY} = ?",
                 arrayOf(Sms.MESSAGE_TYPE_INBOX.toString(), cursor.getLong(2).toString(),
@@ -328,12 +341,20 @@ internal class SenderSmsInbox(private val context: Context) {
             return "cmd appops set --user ${uid / 100_000} $packageName WRITE_SMS allow"
         }
 
+        private const val REMOTE_SMS_READ = "remote_sms_read"
         private fun deletionPreferences(context: Context) = context.getSharedPreferences("sharing", Context.MODE_PRIVATE)
         fun deletionEnabled(context: Context) = deletionPreferences(context).getBoolean("remote_sms_delete", false)
         fun allowDeletion(context: Context, enabled: Boolean) {
             deletionPreferences(context).edit().putBoolean("remote_sms_delete", enabled).apply()
-            RelayService.smsDeletionAccessChanged()
+            RelayService.smsAccessChanged()
         }
+        fun allowReadState(context: Context, enabled: Boolean) {
+            deletionPreferences(context).edit().putBoolean(REMOTE_SMS_READ, enabled)
+                .apply { if (!enabled) putString("sms_read_generation", java.util.UUID.randomUUID().toString()) }
+                .apply()
+            RelayService.smsAccessChanged()
+        }
+        fun mirrorSmsRead(stored: Boolean?, defaultSmsApp: Boolean) = stored ?: defaultSmsApp
 
         const val HISTORY = 5_000
         private const val PAGE_SIZE = 100

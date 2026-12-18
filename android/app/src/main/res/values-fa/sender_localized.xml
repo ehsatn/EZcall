@@ -147,6 +147,10 @@
     <string name="s_call_history">تاریخچهٔ تماس</string>
     <string name="s_relay_open_call_audio">کنترل صدای تماس</string>
     <string name="s_android_setting_unchanged">این تنظیم اندروید تغییر نکرد.</string>
+    <string name="s_remote_sms_read">همگام‌سازی وضعیت خوانده‌شدن پیامک‌ها</string>
+    <string name="s_remote_sms_read_detail">پیامک‌هایی را که روی گیرندهٔ جفت‌شده می‌خوانید، اینجا خوانده‌شده علامت بزنید.</string>
+    <string name="s_remote_sms_read_confirm">به ایزی‌کال اجازه دهید وضعیت خوانده‌شدن پیامک‌ها را به‌روزرسانی کند تا گیرنده‌های جفت‌شده با آن همگام بمانند. با خاموش کردن همگام‌سازی، مجوز نوشتن در صندوق پیامک اندروید باقی می‌ماند. حذف پیامک کلید جداگانه دارد.</string>
+    <string name="s_remote_sms_read_unavailable">اندروید اجازهٔ به‌روزرسانی وضعیت خوانده‌شدن پیامک را نداد.</string>
     <string name="s_remote_sms_delete">اجازهٔ حذف پیامک به گیرنده‌ها</string>
     <string name="s_remote_sms_delete_detail">گیرنده‌های جفت‌شده می‌توانند پیامک‌های انتخاب‌شده را برای همیشه از این گوشی حذف کنند.</string>
     <string name="s_remote_sms_delete_setup">ایزی‌کال را در اشکال‌زدایی بی‌سیم همین گوشی جفت کنید، یا Shizuku را اجرا کنید و به ایزی‌کال در آن مجوز بدهید.</string>

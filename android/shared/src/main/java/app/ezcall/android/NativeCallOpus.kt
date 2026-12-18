@@ -3,6 +3,7 @@ package app.ezcall.android
 internal class NativeCallOpus(packetLimit: Int) : Opus.CallEncoder {
     private var state = open(Opus.bitRate(packetLimit))
     private val packet = ByteArray(packetLimit)
+    private var fallback: Opus.CallEncoder? = null
 
     init {
         check(state != 0L)
@@ -10,11 +11,21 @@ internal class NativeCallOpus(packetLimit: Int) : Opus.CallEncoder {
 
     override fun encode(pcm: ByteArray): List<ByteArray> {
         require(pcm.size == Opus.FRAME_BYTES)
+        fallback?.let { return it.encode(pcm) }
+        check(state != 0L)
         val count = encodeFrame(state, pcm, packet)
-        return if (count > 0) listOf(packet.copyOf(count)) else emptyList()
+        if (count > 0) return listOf(packet.copyOf(count))
+        // A native encode error should not silence the rest of the call.
+        val system = runCatching { Opus.Encoder(packet.size) }.getOrNull() ?: return emptyList()
+        fallback = system
+        close(state)
+        state = 0L
+        return system.encode(pcm)
     }
 
     override fun release() {
+        fallback?.release()
+        fallback = null
         if (state == 0L) return
         close(state)
         state = 0L
@@ -45,6 +56,9 @@ internal class NativeCallOpus(packetLimit: Int) : Opus.CallEncoder {
 
     companion object {
         const val CAPABILITY = "libopus_downlink"
+
+        fun openEncoderOrNull(packetLimit: Int): Opus.CallEncoder? =
+            if (available && packetLimit in 1..1275) runCatching { NativeCallOpus(packetLimit) }.getOrNull() else null
 
         fun preferred(media: CallMedia, receiverSupportsLibOpus: Boolean, guided: Boolean) =
             media == CallMedia.COC && receiverSupportsLibOpus && !guided

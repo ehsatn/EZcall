@@ -7,6 +7,7 @@
   "observability": {
     "enabled": false
   },
+  "ratelimits": [{"name":"PROOF_LIMIT","namespace_id":"7287","simple":{"limit":60,"period":60}}],
   "routes": [
     {
       "pattern": "connect.nian.trade",

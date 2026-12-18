@@ -32,6 +32,17 @@ class SmsWorkflowTest {
         assertNull(matchingSms(thread, "Layla Rahimi", "call 202"))
     }
 
+    @Test fun offlineReadQueueExpiresOnRevocationButSurvivesOrdinaryReconnect() {
+        val local = SmsLocal(mirrorRead = true, pending = setOf("id"), read = mapOf("id" to true))
+        assertEquals(local, local.withReadAccess(true, null))
+        assertTrue(local.withReadAccess(false, null).pending.isEmpty())
+        val renewed = local.withReadAccess(true, "new")
+        assertTrue(renewed.pending.isEmpty())
+        assertEquals(local.read, renewed.read)
+        assertEquals("new", renewed.readGeneration)
+        assertEquals(renewed, SmsLocal.decode(renewed.encode()))
+    }
+
     @Test fun archiveAndPinRoundTripAndDefaultToEmptyForOldData() {
         val updated = SmsLocal(pinned = setOf("+12025550101"), archived = setOf("+12025550102"))
         assertEquals(updated, SmsLocal.decode(updated.encode()))

@@ -132,6 +132,10 @@ internal object ConnectionJournal {
                     entry.detail.substringAfter("error=", "").toIntOrNull()?.takeIf { it in 0..65_535 }
                         ?.let { fields["status"] = it }
                 }
+                Code.BLE_HANDSHAKE_TIMEOUT -> {
+                    flag("subscribed")
+                    flag("hello")
+                }
                 else -> Unit
             }
             if (entry.code in audioCodes) {

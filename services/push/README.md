@@ -1,5 +1,9 @@
 # EZcall push service
 
+## Local compatibility dashboard
+
+From this directory run `./report-summary.ps1 -OutputPath ./compatibility.html` in PowerShell 7.2+ with Node.js and the operator's DPAPI read key. Use a new output file outside version control for real reports. The script reads all pages and writes a standalone HTML file with grouped counts. Each flag counts once per report. One report can contain both successful and failed attempts. Reports are voluntary and can repeat, so percentages describe reports only. Build differences require at least ten eligible reports per build on matching hardware and firmware. Automatic Shizuku errors require clients and a server accepting the new diagnostics field.
+
 `server.cjs` wakes paired iPhones through APNs VoIP pushes and accepts technical reports (`reports.cjs`). It needs Node.js 22 or later for `node:sqlite`.
 
 ## Deployment
@@ -43,7 +47,11 @@ On a private container network, verify that the TLS proxy overwrites or appends 
 
 Deploy the updated validator before releasing the updated clients. It accepts both the original and extended reports. Device and build strings may contain up to 64 letters, digits, spaces and `_.,:/()+-`. SIM state, audio method, audio routes and guided test results accept only the values the apps send.
 
-Sender bridge 56 adds the following optional evidence. On HTTP 400 the Sender retries once with the same snapshot in the previous format. Other responses and transport failures do not trigger this fallback.
+On HTTP 400, a Sender with recovery details first retries the same snapshot without those fields. If the server still rejects the format with HTTP 400, Sender uses the legacy snapshot. Reports without recovery details go straight to the legacy fallback after HTTP 400. Other responses and transport failures do not trigger a retry.
+
+- `audio_setup.last_shizuku_issue` is a fixed category for the most recent interactive setup problem on this build within 24 hours. Successful setup clears the category. A missing prompt is recorded when the user selects the missing prompt action.
+- `audio_attempts[].stall` distinguishes a stationary playback head, a blocked write worker, repeated zero-byte writes, a capture worker gap and stale captured audio. Older running helpers can still report the stage without this field.
+- `BLE_HANDSHAKE_TIMEOUT` events can include the flags `subscribed` and `hello`. The latter indicates that Sender had established session keys when the deadline expired. It does not confirm that both peers completed authentication.
 
 - `audio_setup.state` distinguishes a live response, an invalid reply, no configuration and an unreachable helper. `last_component` is a historical sample with `age_minutes` under 1440, scoped to the same Android build, helper version and setup method. Only `audio_component` describes a live helper. Wireless setup reports local pairing state, the wireless debugging toggle when readable and a bounded failure category. No port, pairing code, network address, key or exception text is included.
 - `audio_attempts` records telephony RX/TX and interception at call setup, actual sample rates, downlink channel count (`rx_channels`), SIM path (`sim_path`), handset method, playback, microphone trial and uplink check when observed. `direct` describes device-to-device patches. Only a verified two-way candidate with two matching readings of `none` earns the isolation preference. Ordinary calls use one observation. Physical silence requires a listening check. A missing TX at report time alone does not establish a permanent device limitation.

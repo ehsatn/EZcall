@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>گزارش سازگاری ایزی‌کال</title>
+<style>
+body{background:#f3f7fd;color:#142e52;font:15px/1.9 Tahoma,sans-serif;margin:3vw}h1{font-size:24px;margin:0}
+section{padding:18px;background:white;border-radius:16px;box-shadow:0 3px 14px #18468c0c;overflow:auto;margin-top:1em}
+input,select{margin:5px;padding:8px;font:inherit;border:1px solid #90abce;border-radius:9px;max-width:90%}
+table{border-collapse:collapse;white-space:nowrap;width:100%;text-align:right;font-variant-numeric:tabular-nums}
+th,td{padding:7px 12px;border-bottom:1px solid #dfe9f6}th{background:#143f77;color:white;position:sticky;top:0}
+tr:hover{background:#edf5ff}strong{color:#1454ad}small{color:#526a89}#rows{max-height:57vh}
+</style>
+<h1>گزارش سازگاری ایزی‌کال</h1><div id="range"></div>
+<section><label>نوع گزارش <select id="role"></select></label>
+<label>مدل یا نسخهٔ سیستم‌عامل <input id="query" type="search"></label>
+<label>شاخص <select id="metric"></select></label>
+<label>حداقل گزارش در هر ردیف <input id="min" type="number" min="1" value="1" style="width:60px"></label>
+<p id="total"></p><small>هر شاخص در هر گزارش حداکثر یک بار شمرده می‌شود. گزارش‌ها ممکن است تکراری باشند. درصدها سهم گزارش‌های دارای نشانه‌اند و نرخ خرابی کاربران یا تماس‌ها را مشخص نمی‌کنند. نبود داده هم می‌تواند باعث صفر شدن یک شاخص شود.</small>
+</section>
+<section><strong>مقایسهٔ نسخه‌ها در مدل‌های انتخاب‌شده</strong><div id="versions"></div></section>
+<section><strong>پروفایل مدل و نسخهٔ سیستم‌عامل</strong>
+<p>اختلاف فقط بین دو بیلد متوالی موجود از همان مدل و فریم‌ور با حداقل ۱۰ گزارش در هر بیلد محاسبه می‌شود. اختلاف بر حسب واحد درصد است. این مقایسه برای بررسی بیشتر است و به‌تنهایی اثر نسخه را اثبات نمی‌کند.</p>
+<div id="rows"></div></section>
+<script>
+const data=/*DATA*/null;
+const el=id=>document.getElementById(id);
+const fa=n=>n.toLocaleString('fa-IR',{maximumFractionDigits:1});
+const date=n=>new Date(n).toLocaleString('fa-IR',{timeZone:'Asia/Tehran'});
+el('range').textContent=fa(data.rows)+' گزارش از '+date(data.first)+' تا '+date(data.last)+' به وقت تهران';
+const names={sender:'سندر اندروید',android_receiver:'رسیور اندروید',iphone_receiver:'آیفون'};
+const metrics=r=>r.endsWith(' test')?['پایان مهلت','قطع اتصال','خطای احراز هویت','نبود مجوز','جفت نشده','خطای GATT','خطای اسکن','خطای سرویس','رفت‌وبرگشت موفق']:
+r==='sender'?['خطای صدا','قطع بلوتوث','پایان مهلت احراز هویت','توقف غیرعادی','توقف تزریق صدا','شیزوکوی فعال بدون مجوز','شیزوکوی فعال با وضعیت مجوز مشخص','خطای اخیر راه‌اندازی شیزوکو','فعال شدن صدا','تأیید مسیر ارسال صدا']:['بازنشانی بلوتوث','قطع بلوتوث','احراز هویت','فعال شدن صدا'];
+const roles=[...new Set(data.groups.map(g=>g.labels[0]))].sort((a,b)=>Number(b==='sender')-Number(a==='sender'));
+for(const r of roles)el('role').add(new Option((r.endsWith(' test')?'تست اتصال · ':'')+(names[r.split(' ')[0]]||r),r));
+function table(id,headers,rows){
+ const t=document.createElement('table');
+ for(const [i,row] of [headers,...rows].entries()){
+  const tr=t.insertRow();
+  for(const v of row){const cell=document.createElement(i?'td':'th');cell.dir='auto';cell.textContent=v;tr.append(cell)}
+ }
+ el(id).replaceChildren(t);
+}
+function draw(){
+ const r=el('role').value,i=+el('metric').value,q=el('query').value.toLowerCase().trim(),min=Math.max(1,+el('min').value);
+ const gs=data.groups.filter(g=>g.labels[0]===r && g.labels.slice(1,5).join(' ').toLowerCase().includes(q));
+ const builds=new Map(),history=new Map(),details=[];let n=0,c=0;
+ const rate=g=>g.n?fa(100*g.c/g.n)+'٪':'—';
+ const compare=(a,b)=>a.labels[6].localeCompare(b.labels[6],'en',{numeric:true})||a.labels[5].localeCompare(b.labels[5],'en',{numeric:true});
+ for(const g of gs.sort(compare)){
+  const [,brand,model,os,fw,version,build]=g.labels;
+  const hit=g.counts[i],den=r==='sender'&&i===5?g.counts[6]:g.n;
+  n+=den;c+=hit;
+  const key=JSON.stringify([version,build]),b=builds.get(key)||{version,build,n:0,c:0};
+  b.n+=den;b.c+=hit;builds.set(key,b);
+  const device=JSON.stringify([brand,model,os,fw]),prev=history.get(device);
+  const delta=prev&&prev.n>=10&&den>=10&&[model,os,fw,build,prev.build].every(v=>/[\p{L}\p{N}]/u.test(v))&&+build>+prev.build?fa(100*(hit/den-prev.c/prev.n)):'—';
+  history.set(device,{n:den,c:hit,build});
+  if(den>=min)details.push([brand,model,os,fw,version,build,den,hit,rate({c:hit,n:den}),delta]);
+ }
+ el('total').textContent=fa(c)+' از '+fa(n)+' گزارش · '+rate({n,c})+(r==='sender'&&i===5?' · فقط شیزوکوی فعال با وضعیت مجوز مشخص':'');
+ table('versions',['نسخه','بیلد','گزارش','دارای نشانه','سهم'],[...builds.values()].reverse().filter(b=>b.n>=min).map(b=>[b.version,b.build,fa(b.n),fa(b.c),rate(b)]));
+ table('rows',['برند','مدل','سیستم‌عامل','فریم‌ور','نسخه','بیلد','گزارش','دارای نشانه','سهم','اختلاف'],details.sort((a,b)=>b[7]-a[7]||b[6]-a[6]));
+}
+function change(){el('metric').replaceChildren();metrics(el('role').value).forEach((m,i)=>el('metric').add(new Option(m,i)));draw()}
+el('role').onchange=change;for(const id of ['query','metric','min'])el(id).oninput=draw;change();
+</script></html>

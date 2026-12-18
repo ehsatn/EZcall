@@ -5,6 +5,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SetupRecommendationTest {
+    @Test fun xiaomiDistinguishesServiceAvailabilityFromPermission() {
+        assertEquals(R.string.s_shizuku_check, shizukuSetupDetail(true, false, false))
+        assertEquals(R.string.s_shizuku_allow, shizukuSetupDetail(true, true, false))
+        assertEquals(R.string.s_shizuku_ready, shizukuSetupDetail(true, true, true))
+        assertEquals(R.string.s_audio_shizuku_detail, shizukuSetupDetail(false, true, false))
+    }
+
     @Test fun guideStartsAtTheFirstMissingRequirement() {
         assertEquals(MainActivity.Step.LINK, recommendedGuideStep(false, true, true, true, true))
         assertEquals(MainActivity.Step.SHARING, recommendedGuideStep(true, true, true, false, true))

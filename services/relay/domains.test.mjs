@@ -53,3 +53,30 @@ test('gateway rejects unexpected destinations, administration, bad handshakes an
   assert.equal((await forward(new Request('https://connect.nian.trade/health'),redirect)).status,502)
   assert.equal(calls,1)
 })
+
+test('proof gateway forwards only bounded JSON to the fixed issuer, without credentials or redirects', async () => {
+  const request = path => new Request('https://connect.nian.trade'+path, {method:'POST',body:'{}',
+    headers:{'Content-Type':'application/json','Content-Length':'2','CF-Connecting-IP':'192.0.2.1',cookie:'omit'}})
+  const limiter = {limit:async()=>({success:true})}
+  let count=0
+  for (const path of ['/v2/challenge','/v2/proof']) {
+    const reply=await forward(request(path),async (url,options)=>{
+      count++
+      assert.equal(url,'https://signal.nian.trade'+path)
+      assert.equal(options.redirect,'manual')
+      assert.deepEqual(options.headers,{'Content-Type':'application/json'})
+      assert.equal(new TextDecoder().decode(options.body),'{}')
+      return Response.json({ok:true})
+    },limiter)
+    assert.equal(reply.status,200)
+    assert.equal(reply.headers.get('Cache-Control'),'no-store')
+  }
+  assert.equal(count,2)
+  const redirect=async()=>Response.redirect('https://example.org/')
+  assert.equal((await forward(request('/v2/proof'),redirect,limiter)).status,502)
+  assert.equal((await forward(request('/v2/proof'),redirect,{limit:async()=>({success:false})})).status,429)
+  assert.equal((await forward(request('/v2/admin'),redirect,limiter)).status,404)
+  const large=request('/v2/proof')
+  large.headers.set('Content-Length','32769')
+  assert.equal((await forward(large,redirect,limiter)).status,400)
+})

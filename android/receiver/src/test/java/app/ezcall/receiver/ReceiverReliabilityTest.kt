@@ -2,6 +2,10 @@ package app.ezcall.receiver
 
 import android.content.pm.ServiceInfo
 import app.ezcall.android.Wire
+import app.ezcall.android.LinkIssue
+import app.ezcall.android.LinkSignal
+import app.ezcall.android.LinkStage
+import app.ezcall.android.recoveryHint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -10,6 +14,46 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReceiverReliabilityTest {
+    @Test fun connectionAdviceMatchesTheObservedFailure() {
+        val reply = LinkSignal(LinkStage.ROUND_TRIP)
+        assertNull(reply.recoveryHint(true))
+        assertEquals("ez_link_check_reply", reply.copy(issue = LinkIssue.TIMEOUT).recoveryHint(false))
+        assertEquals("ez_link_check_restricted", reply.copy(issue = LinkIssue.TIMEOUT).recoveryHint(true))
+        assertEquals("ez_link_check_allow", LinkSignal(LinkStage.PREREQUISITES, LinkIssue.PERMISSION_DENIED).recoveryHint(true))
+        assertEquals("ez_link_check_pair", LinkSignal(LinkStage.AUTHENTICATION, LinkIssue.AUTH_FAILED).recoveryHint(false))
+    }
+
+    @Test fun reconnectTapsShareTheOriginalScanDeadline() {
+        assertEquals(0L, scanWait(-6500L, 0L))
+        assertEquals(6000L, scanWait(100L, 600L))
+        assertEquals(1L, scanWait(100L, 6599L))
+        assertEquals(0L, scanWait(100L, 6600L))
+    }
+
+    @Test fun repeatReadinessOnlyForAnUnconfirmedLiveAudioPath() {
+        assertTrue(awaitingActivation(1, false, false, true, true, true))
+        assertFalse(awaitingActivation(0, false, false, true, true, true))
+        assertFalse(awaitingActivation(1, true, false, true, true, true))
+        assertFalse(awaitingActivation(1, false, true, true, true, true))
+        assertFalse(awaitingActivation(1, false, false, false, true, true))
+        assertFalse(awaitingActivation(1, false, false, true, false, true))
+        assertFalse(awaitingActivation(1, false, false, true, true, false))
+    }
+
+    @Test fun onlySlowDiscoveryExtendsTheGattDeadline() {
+        assertEquals(15_000L, handshakeRemaining(0))
+        assertEquals(13_000L, handshakeRemaining(2_000))
+        assertEquals(5_000L, handshakeRemaining(14_950))
+    }
+
+    @Test fun linkOnlyFallbackDefersCaptureOnAndroidElevenAndLater() {
+        val link = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+        assertTrue(microphoneForegroundAllowed(29, link))
+        assertFalse(microphoneForegroundAllowed(30, link))
+        assertFalse(microphoneForegroundAllowed(35, null))
+        assertTrue(microphoneForegroundAllowed(35, link or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE))
+    }
+
     @Test fun trustedSenderBacksOffBrieflyWhileUnknownAdvertisersWaitTheFullCooldown() {
         val cooldown = ScanCooldown()
         cooldown.attempted("unknown", 0)
