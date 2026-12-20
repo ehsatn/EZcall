@@ -1,5 +1,6 @@
 package app.ezcall.android
 
+import app.ezcall.android.SenderNetworkControl.HotspotStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -8,6 +9,54 @@ import org.junit.Test
 import java.util.concurrent.CompletableFuture
 
 class SenderNetworkControlTest {
+    @Test fun directHotspotIsLimitedToTheVerifiedAndroid81Firmware() {
+        val model = "hanofer 5300 4G"
+        val build = "1721448493"
+        assertTrue(SenderNetworkControl.supportsHotspotOnly(27, model, build))
+        assertFalse(SenderNetworkControl.supportsHotspotOnly(26, model, build))
+        assertFalse(SenderNetworkControl.supportsHotspotOnly(28, model, build))
+        assertFalse(SenderNetworkControl.supportsHotspotOnly(27, model, "other"))
+        assertFalse(SenderNetworkControl.supportsHotspotOnly(27, "other", build))
+    }
+
+    @Test fun hotspotOnlyNeverExposesOrAcceptsDataAndCombinedInternetControls() {
+        val limited = SenderNetworkControl.Access.HOTSPOT_ONLY
+        assertEquals(listOf(SenderNetwork.HOTSPOT), SenderNetwork.entries.filter(limited::permits))
+        assertTrue(SenderNetwork.entries.all(SenderNetworkControl.Access.INTERNET::permits))
+    }
+
+    @Test fun hotspotReadsAndUnconfirmedChangesNeverStartTethering() {
+        fun unexpectedChange(target: Boolean): Boolean = error("Unexpected change to $target")
+        assertEquals(HotspotStatus(false), SenderNetworkControl.checkHotspot(null, { true }, { false }, ::unexpectedChange))
+        assertEquals(HotspotStatus(null, false), SenderNetworkControl.checkHotspot(true, { false }, { false }, ::unexpectedChange))
+        assertEquals(HotspotStatus(null, false), SenderNetworkControl.checkHotspot(true, { true }, { null }, ::unexpectedChange))
+        for (target in listOf(true, false)) {
+            assertEquals(HotspotStatus(target, true),
+                SenderNetworkControl.checkHotspot(target, { true }, { target }, ::unexpectedChange))
+        }
+    }
+
+    @Test fun hotspotConfirmationMustMatchTheFinalReportedState() {
+        for (target in listOf(true, false)) {
+            var enabled = !target
+            assertEquals(HotspotStatus(!target, false),
+                SenderNetworkControl.checkHotspot(target, { true }, { enabled }) { true })
+            assertEquals(HotspotStatus(!target, false),
+                SenderNetworkControl.checkHotspot(target, { true }, { enabled }) { throw SecurityException() })
+            assertEquals(HotspotStatus(target, true),
+                SenderNetworkControl.checkHotspot(target, { true }, { enabled }) { enabled = it; true })
+        }
+    }
+
+    @Test fun onlyStableHotspotStatesExposeAControl() {
+        assertEquals(false, SenderNetworkControl.hotspotEnabled(11))
+        assertEquals(false, SenderNetworkControl.hotspotEnabled(14))
+        assertEquals(true, SenderNetworkControl.hotspotEnabled(13))
+        for (unknown in listOf(10, 12, 0, null)) {
+            assertEquals(null, SenderNetworkControl.hotspotEnabled(unknown))
+        }
+    }
+
     @Test fun enablingStartsMobileDataBeforeHotspotAndDisablingReversesTheOrder() {
         for (enabled in listOf(true, false)) {
             val changes = mutableListOf<Pair<SenderNetwork, Boolean>>()

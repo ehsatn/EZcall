@@ -52,6 +52,14 @@ CI retains both variants of each app. For an explicitly requested universal APK 
 
 During device testing, run **Test connection** on the receiving phone after each recovery, then check call alerts and SMS and contact sync. Test screen lock, Recents and reboot separately. [Android foreground services](https://developer.android.com/develop/connectivity/bluetooth/ble/background) · [Android Force Stop behavior](https://developer.android.com/about/versions/15/behavior-changes-all#enhanced-stop-states)
 
+### Hotspot only on Hanofer 5300 4G
+
+On build `1721448493` (API 27), pair the phones and open **Sharing** on the Sender. Turn off **Internet** if enabled, select **Hotspot only**, then allow ezcall to **Modify system settings** and return to the app. No call audio setup, debugging session or root access is needed for this switch.
+
+On iPhone, open **Settings → Phone Tools → Hotspot**. Join the Sender’s Wi-Fi network using its existing password. For internet access, mobile data must already work on the Sender. Android may disconnect the Sender from Wi-Fi while its hotspot is active.
+
+Turn off **Hotspot only** to revoke remote control. This leaves the current hotspot state unchanged. You can also revoke **Modify system settings** in Android settings.
+
 ### Sync SMS read status
 
 When **Text messages** is shared, Sender advertises `sms_read_write` only while it can update the Android SMS provider. If EZcall is not the default SMS app, open **Sharing → Sync SMS read status**, then allow EZcall through Wireless debugging or Shizuku to grant the helper **WRITE_SMS** AppOp. The current messaging app stays the default. When enabled, reading a message on the receiver marks it read on the Sender and refreshes unread state on incremental sync. Turning the toggle off blocks read changes immediately. Updated receivers discard queued changes on the next capability exchange, even after an offline off/on cycle. Older receivers must reconnect while the switch is off to clear their queue. The Android write grant is shared with SMS deletion and remains in place. Each feature has its own switch.

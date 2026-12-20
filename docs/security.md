@@ -65,6 +65,8 @@ During a call, the Sender can offer its private or link-local IPv4 addresses on 
 
 ### Remote network settings
 
+On the supported Hanofer firmware, **Hotspot only** requires both an explicit Sender opt-in and Android’s **Modify system settings** grant. The latter is a broad local permission. The Sender limits this mode to reading and switching the existing Wi-Fi hotspot over an authenticated link. It checks access again before a change. The grant does not enable the separate mobile data, Wi-Fi management or combined internet commands.
+
 When the owner allows remote network control on the Sender, an authenticated Receiver can turn on mobile data and the hotspot and turn off the Sender's Wi-Fi client. The command travels only over the authenticated, encrypted link and has no effect when the setting is off. A compromised or lost Receiver could use it to expose the Sender's hotspot or use mobile data, so unpair a lost Receiver on the Sender. The hotspot password protects the hotspot itself.
 
 ### Synchronized SMS state, call history and phone tools

@@ -842,7 +842,8 @@ internal class RelayService : Service() {
             refreshNativeCalls()
             callAudio = CallAudio(applicationContext, audioEvents).also {
                 if (CallAudio.Setup.enabled(this)) it.connect(launch = true)
-                else if (SenderNetworkControl.allowed(this) || SenderPhoneTools.allowed(this, SenderPhoneTools.RADIOS)) {
+                else if (SenderNetworkControl.access(this) == SenderNetworkControl.Access.INTERNET ||
+                    SenderPhoneTools.allowed(this, SenderPhoneTools.RADIOS)) {
                     networkWorker.execute {
                         if (CallAudio.Setup.method(this) != null) {
                             runCatching { CallAudio.Setup.launch(this).socket.close() }
@@ -1476,23 +1477,27 @@ internal class RelayService : Service() {
 
     private fun publishSenderStatus(receiver: String? = null) {
         if (!RelayState.current.connected || stopped) return
-        val allowed = SenderNetworkControl.allowed(this)
+        val access = SenderNetworkControl.access(this)
         val battery = getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
         val signal = if (Build.VERSION.SDK_INT >= 28) runCatching {
             getSystemService(TelephonyManager::class.java)?.signalStrength?.level
         }.getOrNull() else null
         val packet = JSONObject().put("type", "sender_status")
-            .put("battery", SenderNetwork.batteryPercent(battery)).put("network_allowed", allowed)
+            .put("battery", SenderNetwork.batteryPercent(battery)).put("network_allowed", access != null)
             .put(SenderNetwork.CELLULAR_SIGNAL_FIELD, SenderNetwork.cellularSignalLevel(signal))
             .put("phone_tools", phoneTools.snapshot(radioStatus))
         if (Feature.SEND_SMS.active(this) || Feature.CONTROL.active(this)) {
             val routes = SenderSim(this).routes
             if (routes.lines.isNotEmpty() || routes.configured != null) packet.put("sim_routes", routes.packet())
         }
-        if (allowed) {
+        if (access != null) {
             packet.put("network_ready", networkStatus?.opt("network_ready"))
-            packet.put("wifi_tools", networkStatus?.opt("wifi_tools")).put("wifi", networkStatus?.opt("wifi"))
-            for (setting in SenderNetwork.entries) packet.put(setting.field, networkStatus?.opt(setting.field))
+            if (access == SenderNetworkControl.Access.INTERNET) {
+                packet.put("wifi_tools", networkStatus?.opt("wifi_tools")).put("wifi", networkStatus?.opt("wifi"))
+            }
+            for (setting in SenderNetwork.entries) {
+                if (access.permits(setting)) packet.put(setting.field, networkStatus?.opt(setting.field))
+            }
         }
         val serialized = packet.toString()
         if (receiver != null) transport?.sendTo(receiver, packet)
@@ -1511,15 +1516,15 @@ internal class RelayService : Service() {
     private fun refreshNetwork(requestID: String? = null, payload: ByteArray = byteArrayOf(), link: ReceiverLink? = null) {
         scheduleStatusPoll()
         val connected = !stopped && RelayState.current.connected
-        val legacyAllowed = SenderNetworkControl.allowed(this)
+        val access = SenderNetworkControl.access(this)
         val radioAllowed = SenderPhoneTools.allowed(this, SenderPhoneTools.RADIOS)
-        if (!connected || (!legacyAllowed && !radioAllowed)) {
+        if (!connected || (access == null && !radioAllowed)) {
             networkStatus = null
             radioStatus = null
             if (requestID != null) sendNetworkResult(checkNotNull(link), requestID, false)
             return
         }
-        if (requestID != null && !legacyAllowed) return sendNetworkResult(checkNotNull(link), requestID, false)
+        if (requestID != null && access == null) return sendNetworkResult(checkNotNull(link), requestID, false)
         if (requestID == null && networkBusy) return
         if (requestID != null) {
             if (networkCommand != null) {
@@ -1532,15 +1537,15 @@ internal class RelayService : Service() {
         networkBusy = true
         networkWorker.execute {
             fun authorized() = generation == activeGeneration && (link == null || link in liveLinks) &&
-                SenderNetworkControl.allowed(this)
-            val status = if (authorized()) SenderNetworkControl.request(this, payload, ::authorized) else null
+                access == SenderNetworkControl.access(this)
+            val status = if (access != null && authorized()) SenderNetworkControl.request(this, access, payload, ::authorized) else null
             val radios = if (requestID == null && radioAllowed) requestRadio(JSONObject().put("action", "status"), generation)
                 else null
             handler.post {
                 if (stopped || generation != activeGeneration) return@post
                 if (requestID != null) networkCommand = null
                 networkBusy = networkCommand != null
-                networkStatus = status.takeIf { SenderNetworkControl.allowed(this) }
+                networkStatus = status.takeIf { authorized() }
                 if (requestID == null && radioCommand == null) radioStatus = radios
                 publishSenderStatus()
                 if (requestID != null) sendNetworkResult(checkNotNull(link), requestID, networkStatus?.opt("ok") == true)
@@ -1578,7 +1583,8 @@ internal class RelayService : Service() {
         val action = request.opt("action") as? String ?: return
         when (action) {
             in SenderWifiControl.actions -> {
-                fun authorized() = generation == activeGeneration && link in liveLinks && SenderNetworkControl.allowed(this)
+                fun authorized() = generation == activeGeneration && link in liveLinks &&
+                    SenderNetworkControl.access(this) == SenderNetworkControl.Access.INTERNET
                 if (!authorized() || networkStatus?.opt("wifi_tools") != true) {
                     return phoneToolResult(link, id, SenderPhoneTools.result("unsupported"))
                 }
