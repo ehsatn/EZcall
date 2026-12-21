@@ -1,0 +1,518 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import worker, {
+  createTokenBucket,
+  normalizeNumber,
+  resetLimitersForTests,
+} from '../src/index.js'
+
+const enc = new TextEncoder()
+const sha = (value) =>
+  createHash('sha256')
+    .update(Buffer.from(typeof value === 'string' ? enc.encode(value) : value))
+    .digest('hex')
+
+function request(method, path, { body, headers } = {}) {
+  const init = { method, headers: headers || {} }
+  if (body !== undefined) init.body = body
+  return new Request(`https://edge.test${path}`, init)
+}
+
+function mockR2(files) {
+  return {
+    async get(key) {
+      if (!(key in files)) return null
+      const value = files[key]
+      const bytes = typeof value === 'string' ? enc.encode(value) : value
+      return {
+        async arrayBuffer() {
+          return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+        },
+        async text() {
+          return new TextDecoder().decode(bytes)
+        },
+      }
+    },
+  }
+}
+
+function mockKV(files) {
+  return {
+    async get(key, type) {
+      if (!(key in files)) return null
+      const value = files[key]
+      if (type === 'arrayBuffer') {
+        if (typeof value === 'string') return enc.encode(value).buffer
+        return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength)
+      }
+      return typeof value === 'string' ? value : new TextDecoder().decode(value)
+    },
+  }
+}
+
+function withMockOrigin(handler) {
+  const original = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url
+    calls.push({ url, init })
+    return handler(url, init)
+  }
+  return {
+    calls,
+    restore() {
+      globalThis.fetch = original
+    },
+  }
+}
+
+async function captureLogs(fn) {
+  const lines = []
+  const original = console.log
+  console.log = (...args) => {
+    lines.push(args.map(String).join(' '))
+  }
+  try {
+    const value = await fn()
+    return { value, lines }
+  } finally {
+    console.log = original
+  }
+}
+
+test('health returns ok json and safe logs', async () => {
+  resetLimitersForTests()
+  const { value: res, lines } = await captureLogs(() =>
+    worker.fetch(request('GET', '/health'), {}, {}),
+  )
+  assert.equal(res.status, 200)
+  assert.deepEqual(await res.json(), { ok: true })
+  assert.equal(res.headers.get('cache-control'), 'no-store')
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff')
+  assert.ok(res.headers.get('x-request-id'))
+  assert.equal(lines.length, 1)
+  const log = JSON.parse(lines[0])
+  assert.equal(log.event, 'request')
+  assert.equal(log.route, '/health')
+  assert.equal(log.method, 'GET')
+  assert.equal(log.status, 200)
+})
+
+test('unknown path with a phone-like segment is not reflected or logged', async () => {
+  resetLimitersForTests()
+  const { value: res, lines } = await captureLogs(() =>
+    worker.fetch(request('GET', '/v1/+989123456789'), {}, {}),
+  )
+  assert.equal(res.status, 404)
+  assert.deepEqual(await res.json(), { error: 'not_found', message: 'route not found' })
+  assert.ok(!lines.join('\n').includes('989123456789'))
+  assert.equal(JSON.parse(lines[0]).route, '/other')
+})
+
+test('snapshot endpoints from R2 have ETag, caching and versioned immutable route', async () => {
+  resetLimitersForTests()
+  const manifest = JSON.stringify({
+    format: 'ezcall-guard-snapshot-v1',
+    version: 3,
+    checksum: 'abc',
+    signature: 'sig',
+    public_key: 'pk',
+  })
+  const bin = enc.encode('EZGSNAP1-binary-snapshot-payload')
+  const env = {
+    SNAPSHOT_R2: mockR2({
+      'guard/snapshot/latest.json': manifest,
+      'guard/snapshot/latest.bin': bin,
+      'guard/snapshot/3.bin': bin,
+    }),
+  }
+
+  const manifestRes = await worker.fetch(request('GET', '/v1/snapshot/latest'), env, {})
+  assert.equal(manifestRes.status, 200)
+  assert.equal(manifestRes.headers.get('content-type'), 'application/json; charset=utf-8')
+  assert.equal(manifestRes.headers.get('cache-control'), 'public, max-age=30, must-revalidate')
+  const manifestEtag = `"${sha(manifest)}"`
+  assert.equal(manifestRes.headers.get('etag'), manifestEtag)
+  assert.equal(await manifestRes.text(), manifest)
+
+  const notModified = await worker.fetch(
+    request('GET', '/v1/snapshot/latest', { headers: { 'if-none-match': manifestEtag } }),
+    env,
+    {},
+  )
+  assert.equal(notModified.status, 304)
+  assert.equal(notModified.headers.get('etag'), manifestEtag)
+  assert.equal((await notModified.arrayBuffer()).byteLength, 0)
+
+  const binRes = await worker.fetch(request('GET', '/v1/snapshot/latest.bin'), env, {})
+  assert.equal(binRes.status, 200)
+  assert.equal(binRes.headers.get('content-type'), 'application/octet-stream')
+  assert.equal(binRes.headers.get('cache-control'), 'public, max-age=60, must-revalidate')
+  const binEtag = `"${sha(bin)}"`
+  assert.equal(binRes.headers.get('etag'), binEtag)
+  assert.deepEqual(new Uint8Array(await binRes.arrayBuffer()), bin)
+
+  const weakConditional = await worker.fetch(
+    request('GET', '/v1/snapshot/latest.bin', { headers: { 'if-none-match': `W/${binEtag}` } }),
+    env,
+    {},
+  )
+  assert.equal(weakConditional.status, 304)
+
+  const versioned = await worker.fetch(request('GET', '/v1/snapshot/3.bin'), env, {})
+  assert.equal(versioned.status, 200)
+  assert.equal(
+    versioned.headers.get('cache-control'),
+    'public, max-age=31536000, immutable',
+  )
+  assert.equal(versioned.headers.get('etag'), binEtag)
+  assert.deepEqual(new Uint8Array(await versioned.arrayBuffer()), bin)
+
+  const missingVersion = await worker.fetch(request('GET', '/v1/snapshot/4.bin'), env, {})
+  assert.equal(missingVersion.status, 404)
+
+  const emptyBinding = { SNAPSHOT_R2: mockR2({}) }
+  const missing = await worker.fetch(request('GET', '/v1/snapshot/latest'), emptyBinding, {})
+  assert.equal(missing.status, 404)
+  assert.equal((await missing.json()).error, 'not_found')
+
+  const unconfigured = await worker.fetch(request('GET', '/v1/snapshot/latest'), {}, {})
+  assert.equal(unconfigured.status, 503)
+  assert.equal((await unconfigured.json()).error, 'snapshot_unavailable')
+
+  const wrongMethod = await worker.fetch(request('POST', '/v1/snapshot/latest'), env, {})
+  assert.equal(wrongMethod.status, 405)
+  assert.equal(wrongMethod.headers.get('allow'), 'GET')
+
+  const customPrefix = {
+    SNAPSHOT_PREFIX: 'custom/',
+    SNAPSHOT_R2: mockR2({ 'custom/latest.json': manifest }),
+  }
+  const prefixed = await worker.fetch(request('GET', '/v1/snapshot/latest'), customPrefix, {})
+  assert.equal(prefixed.status, 200)
+})
+
+test('snapshot endpoints work with KV binding and local env fallback', async () => {
+  resetLimitersForTests()
+  const manifest = JSON.stringify({ version: 1 })
+  const bin = enc.encode('kv-snapshot-bytes')
+  const kvEnv = {
+    SNAPSHOT_KV: mockKV({
+      'guard/snapshot/latest.json': manifest,
+      'guard/snapshot/latest.bin': bin,
+    }),
+  }
+  const manifestRes = await worker.fetch(request('GET', '/v1/snapshot/latest'), kvEnv, {})
+  assert.equal(manifestRes.status, 200)
+  assert.equal(await manifestRes.text(), manifest)
+  const binRes = await worker.fetch(request('GET', '/v1/snapshot/latest.bin'), kvEnv, {})
+  assert.equal(binRes.status, 200)
+  assert.deepEqual(new Uint8Array(await binRes.arrayBuffer()), bin)
+
+  const fallbackEnv = {
+    SNAPSHOT_MANIFEST: manifest,
+    SNAPSHOT_BIN_BASE64: Buffer.from(bin).toString('base64'),
+  }
+  const fallbackManifest = await worker.fetch(
+    request('GET', '/v1/snapshot/latest'),
+    fallbackEnv,
+    {},
+  )
+  assert.equal(fallbackManifest.status, 200)
+  assert.equal(await fallbackManifest.text(), manifest)
+  const fallbackBin = await worker.fetch(
+    request('GET', '/v1/snapshot/latest.bin'),
+    fallbackEnv,
+    {},
+  )
+  assert.equal(fallbackBin.status, 200)
+  assert.deepEqual(new Uint8Array(await fallbackBin.arrayBuffer()), bin)
+})
+
+test('lookup proxy validates, normalizes, dedupes and never caches POST', async () => {
+  resetLimitersForTests()
+  const mock = withMockOrigin(async () => {
+    return new Response(JSON.stringify({ results: [{ number: '+989123456789', score: 0 }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=999' },
+    })
+  })
+  try {
+    const env = {
+      ORIGIN: 'http://origin.test/',
+      EDGE_LOOKUP_RATE_CAPACITY: '10',
+      EDGE_LOOKUP_RATE_REFILL_PER_SEC: '0',
+    }
+    const res = await worker.fetch(
+      request('POST', '/v1/lookup', {
+        headers: {
+          'content-type': 'application/json; charset=utf-8',
+          'cf-connecting-ip': '203.0.113.5',
+          authorization: 'Bearer should-not-forward',
+          cookie: 'session=should-not-forward',
+        },
+        body: JSON.stringify({
+          numbers: ['+۹۸ 912 345 6789', '+989123456789', '+15551234567'],
+        }),
+      }),
+      env,
+      {},
+    )
+    assert.equal(res.status, 200)
+    assert.deepEqual(await res.json(), { results: [{ number: '+989123456789', score: 0 }] })
+    assert.equal(res.headers.get('cache-control'), 'no-store')
+    assert.equal(res.headers.get('content-type'), 'application/json')
+    assert.ok(res.headers.get('x-request-id'))
+    assert.equal(mock.calls.length, 1)
+    const call = mock.calls[0]
+    assert.equal(call.url, 'http://origin.test/v1/lookup')
+    assert.equal(call.init.method, 'POST')
+    assert.equal(call.init.headers['content-type'], 'application/json')
+    assert.equal(call.init.headers['x-forwarded-for'], '203.0.113.5')
+    assert.equal(call.init.headers.authorization, undefined)
+    assert.equal(call.init.headers.cookie, undefined)
+    assert.deepEqual(JSON.parse(call.init.body), {
+      numbers: ['+989123456789', '+15551234567'],
+    })
+  } finally {
+    mock.restore()
+  }
+})
+
+test('lookup rejects malformed requests without echoing raw input or contacting origin', async () => {
+  resetLimitersForTests()
+  const mock = withMockOrigin(async () => new Response('{}', { status: 200 }))
+  try {
+    const env = { ORIGIN: 'http://origin.test' }
+    const send = (body, headers = { 'content-type': 'application/json' }) =>
+      worker.fetch(
+        request('POST', '/v1/lookup', {
+          headers: { ...headers, 'cf-connecting-ip': '198.51.100.40' },
+          body,
+        }),
+        env,
+        {},
+      )
+
+    const badJson = await send('{')
+    assert.equal(badJson.status, 400)
+    assert.equal((await badJson.json()).error, 'invalid_json')
+
+    const extraField = await send(JSON.stringify({ numbers: ['+989123456789'], extra: 1 }))
+    assert.equal(extraField.status, 400)
+    assert.equal((await extraField.json()).error, 'invalid_request')
+
+    const empty = await send(JSON.stringify({ numbers: [] }))
+    assert.equal(empty.status, 400)
+
+    const tooMany = await send(
+      JSON.stringify({
+        numbers: Array.from(
+          { length: 101 },
+          (_, i) => `+98912${String(i).padStart(7, '0')}`,
+        ),
+      }),
+    )
+    assert.equal(tooMany.status, 400)
+
+    const badNumber = await send(JSON.stringify({ numbers: ['secret+98912abc'] }))
+    assert.equal(badNumber.status, 400)
+    const badNumberText = await badNumber.text()
+    assert.ok(!badNumberText.includes('secret+98912abc'))
+    assert.equal(JSON.parse(badNumberText).error, 'invalid_number')
+
+    const wrongType = await send('{}', { 'content-type': 'text/plain' })
+    assert.equal(wrongType.status, 415)
+
+    const method = await worker.fetch(request('GET', '/v1/lookup'), env, {})
+    assert.equal(method.status, 405)
+    assert.equal(method.headers.get('allow'), 'POST')
+
+    assert.equal(mock.calls.length, 0)
+
+    // Streaming body limit (env-configured smaller than payload).
+    const tiny = { ORIGIN: 'http://origin.test', EDGE_MAX_BODY_BYTES: '20' }
+    const oversized = await worker.fetch(
+      request('POST', '/v1/lookup', {
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.41' },
+        body: JSON.stringify({ numbers: ['+989123456789'] }),
+      }),
+      tiny,
+      {},
+    )
+    assert.equal(oversized.status, 413)
+    assert.equal((await oversized.json()).error, 'payload_too_large')
+
+    // Explicit Content-Length over limit is rejected before reading.
+    const lengthHeader = await worker.fetch(
+      {
+        method: 'POST',
+        url: 'https://edge.test/v1/lookup',
+        headers: new Headers({
+          'content-type': 'application/json',
+          'content-length': '999999',
+          'cf-connecting-ip': '198.51.100.42',
+        }),
+        body: null,
+      },
+      env,
+      {},
+    )
+    assert.equal(lengthHeader.status, 413)
+    assert.equal(mock.calls.length, 0)
+  } finally {
+    mock.restore()
+  }
+})
+
+test('lookup returns 503 when ORIGIN is unset and 502 when origin fails', async () => {
+  resetLimitersForTests()
+  const unset = await worker.fetch(
+    request('POST', '/v1/lookup', {
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ numbers: ['+989123456789'] }),
+    }),
+    {},
+    {},
+  )
+  assert.equal(unset.status, 503)
+  assert.equal((await unset.json()).error, 'origin_not_configured')
+
+  const original = globalThis.fetch
+  globalThis.fetch = async () => {
+    throw new Error('network down')
+  }
+  try {
+    const failed = await worker.fetch(
+      request('POST', '/v1/lookup', {
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.99' },
+        body: JSON.stringify({ numbers: ['+989123456789'] }),
+      }),
+      { ORIGIN: 'https://origin.example' },
+      {},
+    )
+    assert.equal(failed.status, 502)
+    assert.equal((await failed.json()).error, 'origin_unavailable')
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('lookup rate limit is per hashed client address', async () => {
+  resetLimitersForTests()
+  const mock = withMockOrigin(async () => new Response('{"results":[]}', { status: 200 }))
+  try {
+    const env = {
+      ORIGIN: 'https://origin.example',
+      EDGE_LOOKUP_RATE_CAPACITY: '2',
+      EDGE_LOOKUP_RATE_REFILL_PER_SEC: '0',
+    }
+    const call = (ip) =>
+      worker.fetch(
+        request('POST', '/v1/lookup', {
+          headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip },
+          body: JSON.stringify({ numbers: ['+989123456789'] }),
+        }),
+        env,
+        {},
+      )
+    assert.equal((await call('203.0.113.70')).status, 200)
+    assert.equal((await call('203.0.113.70')).status, 200)
+    const limited = await call('203.0.113.70')
+    assert.equal(limited.status, 429)
+    assert.ok(Number(limited.headers.get('retry-after')) >= 1)
+    const body = await limited.json()
+    assert.equal(body.error, 'rate_limited')
+    assert.ok(body.retry_after >= 1)
+    assert.equal(mock.calls.length, 2)
+    assert.equal((await call('203.0.113.71')).status, 200)
+    assert.equal(mock.calls.length, 3)
+  } finally {
+    mock.restore()
+  }
+})
+
+test('worker logs never contain raw phone numbers, IPs or headers', async () => {
+  resetLimitersForTests()
+  const mock = withMockOrigin(async () => new Response('{"results":[]}', { status: 200 }))
+  try {
+    const env = { ORIGIN: 'https://origin.example' }
+    const { lines } = await captureLogs(() =>
+      worker.fetch(
+        request('POST', '/v1/lookup', {
+          headers: {
+            'content-type': 'application/json',
+            'cf-connecting-ip': '203.0.113.88',
+            authorization: 'Bearer very-secret-token',
+          },
+          body: JSON.stringify({ numbers: ['+989123456789'] }),
+        }),
+        env,
+        {},
+      ),
+    )
+    assert.equal(lines.length, 1)
+    const joined = lines.join('\n')
+    assert.ok(!joined.includes('989123456789'))
+    assert.ok(!joined.includes('+98912'))
+    assert.ok(!joined.includes('203.0.113.88'))
+    assert.ok(!joined.includes('very-secret-token'))
+    const log = JSON.parse(lines[0])
+    assert.deepEqual(Object.keys(log).sort(), [
+      'duration_ms',
+      'event',
+      'method',
+      'request_id',
+      'route',
+      'status',
+    ])
+    assert.equal(log.route, '/v1/lookup')
+    assert.equal(log.status, 200)
+  } finally {
+    mock.restore()
+  }
+})
+
+test('number normalization mirrors the Rust origin rules', () => {
+  assert.equal(normalizeNumber('+۹۸ ۹۱۲ ۳۴۵ ۶۷۸۹'), '+989123456789')
+  assert.equal(normalizeNumber('+٩٨٩١٢٣٤٥٦٧٨٩'), '+989123456789')
+  assert.equal(normalizeNumber('0098-912-345-6789'), '+989123456789')
+  assert.equal(normalizeNumber('989123456789'), '+989123456789')
+  for (const bad of [
+    '',
+    '+98 912 abc 6789',
+    '123',
+    '( +98 ) 9123456789',
+    '9891+23456789',
+    '+1234567890123456',
+    '+0123456789',
+    '+98\t9123456789',
+  ]) {
+    assert.equal(normalizeNumber(bad), null, `expected reject: ${JSON.stringify(bad)}`)
+  }
+})
+
+test('token bucket refills, isolates keys and stays bounded', () => {
+  let now = 0
+  const bucket = createTokenBucket({
+    capacity: 2,
+    refillPerSec: 1,
+    maxKeys: 10,
+    now: () => now,
+  })
+  assert.equal(bucket.take('a').allowed, true)
+  assert.equal(bucket.take('a').allowed, true)
+  const denied = bucket.take('a')
+  assert.equal(denied.allowed, false)
+  assert.ok(denied.retryAfter > 0.9 && denied.retryAfter <= 1.0)
+  now = 1
+  assert.equal(bucket.take('a').allowed, true)
+  assert.equal(bucket.take('b').allowed, true)
+
+  const tiny = createTokenBucket({ capacity: 1, refillPerSec: 0, maxKeys: 2, now: () => 0 })
+  assert.equal(tiny.take('x').allowed, true)
+  assert.equal(tiny.take('y').allowed, true)
+  assert.equal(tiny.take('z').allowed, false)
+  assert.ok(tiny.size <= 2)
+})

@@ -1,0 +1,14 @@
+{
+  "name": "ezcall-guard-edge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "EZcall Guard edge: signed snapshot serving and validated lookup proxy (draft, not deployed)",
+  "scripts": {
+    "test": "node --test",
+    "dev": "wrangler dev --local"
+  },
+  "devDependencies": {
+    "wrangler": "4.147.0"
+  }
+}

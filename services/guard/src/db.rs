@@ -1,0 +1,687 @@
+//! SQLite storage layer with WAL, prepared statement cache, and a bounded
+//! connection pool. All methods are synchronous and are called from
+//! `tokio::task::spawn_blocking` by the HTTP layer.
+
+use crate::scoring::{compute_score, round4, ScoringParams};
+use crate::snapshot::SnapshotEntry;
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use std::error::Error;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+pub type BoxError = Box<dyn Error + Send + Sync>;
+pub type DbResult<T> = Result<T, BoxError>;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportKind {
+    Spam,
+    NotSpam,
+    Label,
+    Correction,
+}
+
+impl ReportKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ReportKind::Spam => "spam",
+            ReportKind::NotSpam => "not_spam",
+            ReportKind::Label => "label",
+            ReportKind::Correction => "correction",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ReportInput {
+    pub report_key: String,
+    pub number: String,
+    pub kind: ReportKind,
+    pub label: Option<String>,
+    pub category: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq)]
+pub struct LookupResult {
+    pub number: String,
+    pub label: Option<String>,
+    pub category: String,
+    pub score: f64,
+    pub confidence: f64,
+    pub reports: i64,
+    pub updated_at: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub enum ReportSubmit {
+    New(LookupResult),
+    Duplicate(LookupResult),
+    Conflict,
+}
+
+#[derive(Clone, Debug)]
+pub struct ImportEntry {
+    pub number: String,
+    pub label: Option<String>,
+    pub category: Option<String>,
+    pub spam_count: Option<i64>,
+    pub not_spam_count: Option<i64>,
+    pub updated_at: Option<i64>,
+}
+
+#[derive(Clone)]
+pub struct Db {
+    inner: Arc<DbInner>,
+}
+
+struct DbInner {
+    path: PathBuf,
+    max_conns: usize,
+    state: Mutex<PoolState>,
+    available: Condvar,
+}
+
+struct PoolState {
+    idle: Vec<Connection>,
+    open: usize,
+}
+
+pub struct PooledConn {
+    conn: Option<Connection>,
+    inner: Arc<DbInner>,
+}
+
+impl std::ops::Deref for PooledConn {
+    type Target = Connection;
+    fn deref(&self) -> &Self::Target {
+        self.conn.as_ref().expect("connection checked out")
+    }
+}
+
+impl std::ops::DerefMut for PooledConn {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.conn.as_mut().expect("connection checked out")
+    }
+}
+
+impl Drop for PooledConn {
+    fn drop(&mut self) {
+        if let Some(conn) = self.conn.take() {
+            let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+            state.idle.push(conn);
+            self.inner.available.notify_one();
+        }
+    }
+}
+
+fn open_connection(path: &Path) -> DbResult<Connection> {
+    let conn = Connection::open(path)?;
+    conn.busy_timeout(Duration::from_millis(5000))?;
+    conn.pragma_update(None, "journal_mode", "WAL")?;
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    conn.pragma_update(None, "foreign_keys", "ON")?;
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    conn.pragma_update(None, "cache_size", -4000)?;
+    Ok(conn)
+}
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS directory (
+    number TEXT PRIMARY KEY,
+    label TEXT NOT NULL DEFAULT '',
+    category TEXT NOT NULL DEFAULT 'unknown',
+    updated_at INTEGER NOT NULL
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS report_aggregates (
+    number TEXT PRIMARY KEY,
+    spam_count INTEGER NOT NULL DEFAULT 0,
+    not_spam_count INTEGER NOT NULL DEFAULT 0,
+    label_count INTEGER NOT NULL DEFAULT 0,
+    correction_count INTEGER NOT NULL DEFAULT 0,
+    total_reports INTEGER NOT NULL DEFAULT 0,
+    spam_weight REAL NOT NULL DEFAULT 0,
+    not_spam_weight REAL NOT NULL DEFAULT 0,
+    last_report_at INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL DEFAULT 0,
+    label TEXT,
+    category TEXT
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    report_key TEXT NOT NULL UNIQUE,
+    number TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('spam','not_spam','label','correction')),
+    label TEXT,
+    category TEXT,
+    note TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reports_number ON reports(number, created_at);
+"#;
+
+impl Db {
+    /// Open a SQLite database, initialize the schema and bounded connection pool.
+    pub fn open(path: impl AsRef<Path>, max_conns: usize, now: i64) -> DbResult<Self> {
+        let path = path.as_ref().to_path_buf();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        let max_conns = max_conns.max(1);
+        let conn = open_connection(&path)?;
+        conn.execute_batch(SCHEMA)?;
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT OR IGNORE INTO meta(key, value) VALUES ('snapshot_version', '1')",
+            [],
+        )?;
+        tx.execute(
+            "INSERT OR IGNORE INTO meta(key, value) VALUES ('snapshot_updated_at', ?1)",
+            params![now],
+        )?;
+        tx.commit()?;
+
+        let inner = Arc::new(DbInner {
+            path,
+            max_conns,
+            state: Mutex::new(PoolState {
+                idle: vec![conn],
+                open: 1,
+            }),
+            available: Condvar::new(),
+        });
+        Ok(Self { inner })
+    }
+
+    pub fn checkout(&self) -> DbResult<PooledConn> {
+        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(conn) = state.idle.pop() {
+                return Ok(PooledConn {
+                    conn: Some(conn),
+                    inner: self.inner.clone(),
+                });
+            }
+            if state.open < self.inner.max_conns {
+                state.open += 1;
+                drop(state);
+                match open_connection(&self.inner.path) {
+                    Ok(conn) => {
+                        return Ok(PooledConn {
+                            conn: Some(conn),
+                            inner: self.inner.clone(),
+                        })
+                    }
+                    Err(err) => {
+                        let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+                        state.open -= 1;
+                        self.inner.available.notify_one();
+                        return Err(err);
+                    }
+                }
+            }
+            state = self
+                .inner
+                .available
+                .wait(state)
+                .unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    pub fn health_check(&self) -> DbResult<()> {
+        let conn = self.checkout()?;
+        conn.query_row("SELECT 1", [], |_| Ok(()))?;
+        Ok(())
+    }
+
+    pub fn lookup_batch(
+        &self,
+        numbers: &[String],
+        now: i64,
+        scoring: &ScoringParams,
+    ) -> DbResult<Vec<LookupResult>> {
+        if numbers.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.checkout()?;
+        let placeholders = vec!["(?)"; numbers.len()].join(",");
+        let sql = format!(
+            "WITH requested(number) AS (VALUES {placeholders}) \
+             SELECT r.number AS number, \
+                    COALESCE(a.label, d.label) AS label, \
+                    COALESCE(a.category, d.category, 'unknown') AS category, \
+                    COALESCE(a.total_reports, 0) AS reports, \
+                    COALESCE(a.spam_weight, 0) AS spam_weight, \
+                    COALESCE(a.not_spam_weight, 0) AS not_spam_weight, \
+                    COALESCE(a.last_report_at, 0) AS last_report_at, \
+                    MAX(COALESCE(a.updated_at, 0), COALESCE(d.updated_at, 0)) AS updated_at \
+             FROM requested r \
+             LEFT JOIN directory d ON d.number = r.number \
+             LEFT JOIN report_aggregates a ON a.number = r.number"
+        );
+        let mut stmt = conn.prepare_cached(&sql)?;
+        let rows = stmt.query_map(params_from_iter(numbers.iter()), |row| {
+            Ok(RowData {
+                number: row.get(0)?,
+                label: row.get(1)?,
+                category: row.get(2)?,
+                reports: row.get(3)?,
+                spam_weight: row.get(4)?,
+                not_spam_weight: row.get(5)?,
+                last_report_at: row.get(6)?,
+                updated_at: row.get::<_, i64>(7)?,
+            })
+        })?;
+        let mut by_number = std::collections::HashMap::with_capacity(numbers.len());
+        for row in rows {
+            let row = row?;
+            let result = row.into_result(now, scoring);
+            by_number.insert(result.number.clone(), result);
+        }
+        let mut out = Vec::with_capacity(numbers.len());
+        for number in numbers {
+            if let Some(found) = by_number.remove(number) {
+                out.push(found);
+            }
+        }
+        Ok(out)
+    }
+
+    fn fetch_one(
+        conn: &Connection,
+        number: &str,
+        now: i64,
+        scoring: &ScoringParams,
+    ) -> DbResult<LookupResult> {
+        let mut stmt = conn.prepare_cached(
+            "WITH requested(number) AS (VALUES (?)) \
+             SELECT r.number AS number, \
+                    COALESCE(a.label, d.label) AS label, \
+                    COALESCE(a.category, d.category, 'unknown') AS category, \
+                    COALESCE(a.total_reports, 0) AS reports, \
+                    COALESCE(a.spam_weight, 0) AS spam_weight, \
+                    COALESCE(a.not_spam_weight, 0) AS not_spam_weight, \
+                    COALESCE(a.last_report_at, 0) AS last_report_at, \
+                    MAX(COALESCE(a.updated_at, 0), COALESCE(d.updated_at, 0)) AS updated_at \
+             FROM requested r \
+             LEFT JOIN directory d ON d.number = r.number \
+             LEFT JOIN report_aggregates a ON a.number = r.number",
+        )?;
+        let row = stmt.query_row([number], |row| {
+            Ok(RowData {
+                number: row.get(0)?,
+                label: row.get(1)?,
+                category: row.get(2)?,
+                reports: row.get(3)?,
+                spam_weight: row.get(4)?,
+                not_spam_weight: row.get(5)?,
+                last_report_at: row.get(6)?,
+                updated_at: row.get::<_, i64>(7)?,
+            })
+        })?;
+        Ok(row.into_result(now, scoring))
+    }
+
+    /// Store a report event and update aggregates atomically. Idempotency keys
+    /// are enforced by the UNIQUE index on `reports.report_key`.
+    pub fn submit_report(
+        &self,
+        input: &ReportInput,
+        now: i64,
+        scoring: &ScoringParams,
+    ) -> DbResult<ReportSubmit> {
+        let mut conn = self.checkout()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+
+        let existing: Option<(String, String)> = tx
+            .query_row(
+                "SELECT number, kind FROM reports WHERE report_key = ?1",
+                params![input.report_key],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if let Some((number, kind)) = existing {
+            if number != input.number || kind != input.kind.as_str() {
+                return Ok(ReportSubmit::Conflict);
+            }
+            let result = Self::fetch_one(&tx, &number, now, scoring)?;
+            tx.commit()?;
+            return Ok(ReportSubmit::Duplicate(result));
+        }
+
+        tx.execute(
+            "INSERT INTO reports(report_key, number, kind, label, category, note, created_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                input.report_key,
+                input.number,
+                input.kind.as_str(),
+                input.label,
+                input.category,
+                input.note,
+                now
+            ],
+        )?;
+
+        #[derive(Default)]
+        struct Agg {
+            spam_count: i64,
+            not_spam_count: i64,
+            label_count: i64,
+            correction_count: i64,
+            total_reports: i64,
+            spam_weight: f64,
+            not_spam_weight: f64,
+            last_report_at: i64,
+            label: Option<String>,
+            category: Option<String>,
+        }
+        let mut agg = tx
+            .query_row(
+                "SELECT spam_count, not_spam_count, label_count, correction_count, \
+                        total_reports, spam_weight, not_spam_weight, last_report_at, \
+                        label, category \
+                 FROM report_aggregates WHERE number = ?1",
+                params![input.number],
+                |row| {
+                    Ok(Agg {
+                        spam_count: row.get(0)?,
+                        not_spam_count: row.get(1)?,
+                        label_count: row.get(2)?,
+                        correction_count: row.get(3)?,
+                        total_reports: row.get(4)?,
+                        spam_weight: row.get(5)?,
+                        not_spam_weight: row.get(6)?,
+                        last_report_at: row.get(7)?,
+                        label: row.get(8)?,
+                        category: row.get(9)?,
+                    })
+                },
+            )
+            .optional()?
+            .unwrap_or_default();
+
+        // Decay stored weights to `now` before adding the new event.
+        if agg.last_report_at > 0 && now > agg.last_report_at {
+            let elapsed = (now - agg.last_report_at) as f64;
+            let decay = 0.5_f64.powf(elapsed / scoring.half_life_secs);
+            agg.spam_weight *= decay;
+            agg.not_spam_weight *= decay;
+        }
+        match input.kind {
+            ReportKind::Spam => {
+                agg.spam_count += 1;
+                agg.spam_weight += 1.0;
+            }
+            ReportKind::NotSpam => {
+                agg.not_spam_count += 1;
+                agg.not_spam_weight += 1.0;
+            }
+            ReportKind::Label => {
+                agg.label_count += 1;
+            }
+            ReportKind::Correction => {
+                agg.correction_count += 1;
+            }
+        }
+        agg.total_reports += 1;
+        if input.label.is_some() {
+            agg.label = input.label.clone();
+        }
+        if input.category.is_some() {
+            agg.category = input.category.clone();
+        }
+        agg.last_report_at = now;
+
+        tx.execute(
+            "INSERT INTO report_aggregates( \
+                number, spam_count, not_spam_count, label_count, correction_count, \
+                total_reports, spam_weight, not_spam_weight, last_report_at, updated_at, \
+                label, category \
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+             ON CONFLICT(number) DO UPDATE SET \
+                spam_count = excluded.spam_count, \
+                not_spam_count = excluded.not_spam_count, \
+                label_count = excluded.label_count, \
+                correction_count = excluded.correction_count, \
+                total_reports = excluded.total_reports, \
+                spam_weight = excluded.spam_weight, \
+                not_spam_weight = excluded.not_spam_weight, \
+                last_report_at = excluded.last_report_at, \
+                updated_at = excluded.updated_at, \
+                label = excluded.label, \
+                category = excluded.category",
+            params![
+                input.number,
+                agg.spam_count,
+                agg.not_spam_count,
+                agg.label_count,
+                agg.correction_count,
+                agg.total_reports,
+                agg.spam_weight,
+                agg.not_spam_weight,
+                agg.last_report_at,
+                now,
+                agg.label,
+                agg.category
+            ],
+        )?;
+        Self::bump_version(&tx, now)?;
+        let result = Self::fetch_one(&tx, &input.number, now, scoring)?;
+        tx.commit()?;
+        Ok(ReportSubmit::New(result))
+    }
+
+    /// Admin import upserts directory labels and optionally seeds absolute
+    /// spam/not_spam counts. Runs in one IMMEDIATE transaction.
+    pub fn admin_import(&self, entries: &[ImportEntry], now: i64) -> DbResult<(usize, u64)> {
+        let mut conn = self.checkout()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        {
+            let mut dir_stmt = tx.prepare_cached(
+                "INSERT INTO directory(number, label, category, updated_at) \
+                 VALUES (?1, COALESCE(?2, ''), COALESCE(?3, 'unknown'), ?4) \
+                 ON CONFLICT(number) DO UPDATE SET \
+                    label = COALESCE(?2, directory.label), \
+                    category = COALESCE(?3, directory.category), \
+                    updated_at = excluded.updated_at",
+            )?;
+            let mut agg_stmt = tx.prepare_cached(
+                "INSERT INTO report_aggregates( \
+                    number, spam_count, not_spam_count, total_reports, \
+                    spam_weight, not_spam_weight, last_report_at, updated_at \
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+                 ON CONFLICT(number) DO UPDATE SET \
+                    spam_count = excluded.spam_count, \
+                    not_spam_count = excluded.not_spam_count, \
+                    total_reports = excluded.total_reports, \
+                    spam_weight = excluded.spam_weight, \
+                    not_spam_weight = excluded.not_spam_weight, \
+                    last_report_at = excluded.last_report_at, \
+                    updated_at = excluded.updated_at",
+            )?;
+            for entry in entries {
+                let entry_updated = entry.updated_at.unwrap_or(now);
+                dir_stmt.execute(params![
+                    entry.number,
+                    entry.label,
+                    entry.category,
+                    entry_updated
+                ])?;
+                if entry.spam_count.is_some() || entry.not_spam_count.is_some() {
+                    let spam = entry.spam_count.unwrap_or(0);
+                    let not_spam = entry.not_spam_count.unwrap_or(0);
+                    let last = entry.updated_at.unwrap_or(now);
+                    agg_stmt.execute(params![
+                        entry.number,
+                        spam,
+                        not_spam,
+                        spam + not_spam,
+                        spam as f64,
+                        not_spam as f64,
+                        last,
+                        last
+                    ])?;
+                }
+            }
+        }
+        Self::bump_version(&tx, now)?;
+        let version = Self::read_version(&tx)?;
+        tx.commit()?;
+        Ok((entries.len(), version))
+    }
+
+    fn bump_version(conn: &Connection, now: i64) -> DbResult<()> {
+        conn.execute(
+            "UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) \
+             WHERE key = 'snapshot_version'",
+            [],
+        )?;
+        conn.execute(
+            "UPDATE meta SET value = ?1 WHERE key = 'snapshot_updated_at'",
+            params![now],
+        )?;
+        Ok(())
+    }
+
+    fn read_version(conn: &Connection) -> DbResult<u64> {
+        let raw: String = conn.query_row(
+            "SELECT value FROM meta WHERE key = 'snapshot_version'",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(raw.parse::<u64>().unwrap_or(1))
+    }
+
+    pub fn snapshot_meta(&self) -> DbResult<(u64, i64)> {
+        let conn = self.checkout()?;
+        let version = Self::read_version(&conn)?;
+        let updated: String = conn.query_row(
+            "SELECT value FROM meta WHERE key = 'snapshot_updated_at'",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok((version, updated.parse::<i64>().unwrap_or(0)))
+    }
+
+    /// All known numbers (directory or aggregate) evaluated at `eval_now`.
+    pub fn snapshot_entries(
+        &self,
+        eval_now: i64,
+        scoring: &ScoringParams,
+    ) -> DbResult<Vec<SnapshotEntry>> {
+        let conn = self.checkout()?;
+        let mut stmt = conn.prepare_cached(
+            "SELECT n.number AS number, \
+                    COALESCE(a.label, d.label) AS label, \
+                    COALESCE(a.category, d.category, 'unknown') AS category, \
+                    COALESCE(a.total_reports, 0) AS reports, \
+                    COALESCE(a.spam_weight, 0) AS spam_weight, \
+                    COALESCE(a.not_spam_weight, 0) AS not_spam_weight, \
+                    COALESCE(a.last_report_at, 0) AS last_report_at, \
+                    MAX(COALESCE(a.updated_at, 0), COALESCE(d.updated_at, 0)) AS updated_at \
+             FROM (SELECT number FROM directory UNION SELECT number FROM report_aggregates) n \
+             LEFT JOIN directory d ON d.number = n.number \
+             LEFT JOIN report_aggregates a ON a.number = n.number \
+             ORDER BY n.number ASC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(RowData {
+                number: row.get(0)?,
+                label: row.get(1)?,
+                category: row.get(2)?,
+                reports: row.get(3)?,
+                spam_weight: row.get(4)?,
+                not_spam_weight: row.get(5)?,
+                last_report_at: row.get(6)?,
+                updated_at: row.get::<_, i64>(7)?,
+            })
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let data = row?;
+            let result = data.into_result(eval_now, scoring);
+            out.push(SnapshotEntry {
+                number: result.number,
+                label: result.label,
+                category: result.category,
+                score: result.score,
+                confidence: result.confidence,
+                reports: result.reports,
+                updated_at: result.updated_at.unwrap_or(0),
+            });
+        }
+        Ok(out)
+    }
+}
+
+struct RowData {
+    number: String,
+    label: Option<String>,
+    category: String,
+    reports: i64,
+    spam_weight: f64,
+    not_spam_weight: f64,
+    last_report_at: i64,
+    updated_at: i64,
+}
+
+impl RowData {
+    fn into_result(self, now: i64, scoring: &ScoringParams) -> LookupResult {
+        let score = compute_score(
+            self.spam_weight,
+            self.not_spam_weight,
+            self.last_report_at,
+            now,
+            scoring,
+        );
+        let label = self
+            .label
+            .and_then(|l| if l.is_empty() { None } else { Some(l) });
+        let category = if self.category.is_empty() {
+            "unknown".to_string()
+        } else {
+            self.category
+        };
+        LookupResult {
+            number: self.number,
+            label,
+            category,
+            score: round4(score.score),
+            confidence: round4(score.confidence),
+            reports: self.reports,
+            updated_at: if self.updated_at > 0 {
+                Some(self.updated_at)
+            } else {
+                None
+            },
+        }
+    }
+}
+
+/// Convenience for tests: create a unique temporary database path.
+#[cfg(test)]
+pub fn temp_db_path(tag: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    std::env::temp_dir().join(format!(
+        "ezcall-guard-{tag}-{}-{nanos}-{n}.sqlite3",
+        std::process::id()
+    ))
+}
