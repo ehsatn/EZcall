@@ -8,11 +8,21 @@
 //!
 //! The window accepts one peer, expires after `ttl_ms` (default 180 s), and
 //! locks after `max_attempts` (default 5) failed QR or short-code attempts.
+//! After a valid SPAKE2 finish the window enters a non-terminal
+//! [`PairingPhase::Confirming`] state until the transport confirms the P-256
+//! link and mutual sealed `ready` exchange; only then does it become
+//! [`PairingPhase::Authenticated`]. A failed link/ready confirmation consumes
+//! one attempt and returns to `Waiting` while the window is still alive, so the
+//! peer can retry or the window can expire normally.
+//!
 //! Credential accessors ([`PairingWindow::qr_payload`],
 //! [`PairingWindow::code_display`], [`PairingWindow::nonce`],
 //! [`PairingWindow::nonce_b64`], [`PairingWindow::beacon`]) return `None`
 //! outside [`PairingPhase::Waiting`]. On `Authenticated`, `Expired` or
-//! `Locked` the secret, code and nonce are zeroized immediately.
+//! `Locked` the secret, code and nonce are zeroized immediately. While
+//! `Confirming` the credentials are hidden from callers but retained in memory
+//! only so a failed link attempt can return to `Waiting`; expiry still
+//! zeroizes them.
 //!
 //! # Time source requirement
 //!
@@ -35,7 +45,7 @@ use crate::wire::ct_eq;
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 use std::collections::BTreeMap;
 use thiserror::Error;
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 pub const DEFAULT_TTL_MS: u64 = 180_000;
 pub const DEFAULT_MAX_ATTEMPTS: u8 = 5;
@@ -49,6 +59,9 @@ const MAX_SLOT_KEY_BYTES: usize = 128;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PairingPhase {
     Waiting,
+    /// SPAKE2 succeeded (PSK derived), waiting for the P-256 link handshake and
+    /// mutual sealed `ready` frames. Not yet paired; credentials stay hidden.
+    Confirming,
     Authenticated,
     Expired,
     Locked,
@@ -62,6 +75,8 @@ pub enum PairingError {
     Locked,
     #[error("pairing window is no longer waiting")]
     NotWaiting,
+    #[error("pairing confirmation is no longer pending")]
+    NotConfirming,
     #[error("pairing attempt rejected")]
     Rejected,
     #[error("short-code handshake not started")]
@@ -79,12 +94,16 @@ pub struct ShortCodeAccepted {
     pub psk: [u8; 32],
     /// Confirmation MAC returned to the client.
     pub server_confirm: [u8; 32],
+    /// Opaque token tying the follow-up link/ready completion to this PAKE
+    /// success. A failed link attempt aborts this confirmation.
+    pub confirmation_id: u64,
 }
 
 impl std::fmt::Debug for ShortCodeAccepted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ShortCodeAccepted")
             .field("server_confirm", &"[redacted]")
+            .field("confirmation_id", &self.confirmation_id)
             .finish_non_exhaustive()
     }
 }
@@ -118,6 +137,10 @@ pub struct PairingWindow {
     attempts: u8,
     #[zeroize(skip)]
     phase: PairingPhase,
+    #[zeroize(skip)]
+    pending_confirmation: Option<u64>,
+    #[zeroize(skip)]
+    next_confirmation_id: u64,
     // `Spake2` does not implement `Zeroize`; dropping a slot cannot guarantee
     // wiping its internal scalars. Documented prototype gap.
     #[zeroize(skip)]
@@ -162,30 +185,35 @@ impl PairingWindow {
             max_attempts,
             attempts: 0,
             phase: PairingPhase::Waiting,
+            pending_confirmation: None,
+            next_confirmation_id: 0,
             pake_slots: BTreeMap::new(),
         }
     }
 
     /// QR credential to display during enrollment only. `None` once the window
     /// leaves `Waiting`.
-    pub fn qr_payload(&self) -> Option<String> {
-        self.is_waiting().then(|| pair::encode_qr(&self.secret))
+    pub fn qr_payload(&self) -> Option<Zeroizing<String>> {
+        self.is_waiting()
+            .then(|| Zeroizing::new(pair::encode_qr(&self.secret)))
     }
 
     /// 6-digit code to display during enrollment only. `None` once the window
     /// leaves `Waiting`.
-    pub fn code_display(&self) -> Option<String> {
-        self.is_waiting().then(|| pair::format_code(&self.code))
+    pub fn code_display(&self) -> Option<Zeroizing<String>> {
+        self.is_waiting()
+            .then(|| Zeroizing::new(pair::format_code(&self.code)))
     }
 
-    /// Desktop session nonce while waiting. `None` after `Authenticated`,
-    /// `Expired` or `Locked`.
+    /// Desktop session nonce while waiting. `None` after `Confirming`,
+    /// `Authenticated`, `Expired` or `Locked`.
     pub fn nonce(&self) -> Option<&[u8; NONCE_LEN]> {
         self.is_waiting().then_some(&self.nonce)
     }
 
-    pub fn nonce_b64(&self) -> Option<String> {
-        self.is_waiting().then(|| pair::encode_nonce(&self.nonce))
+    pub fn nonce_b64(&self) -> Option<Zeroizing<String>> {
+        self.is_waiting()
+            .then(|| Zeroizing::new(pair::encode_nonce(&self.nonce)))
     }
 
     pub fn created_at_ms(&self) -> u64 {
@@ -218,6 +246,7 @@ impl PairingWindow {
         self.code.zeroize();
         self.nonce.zeroize();
         self.pake_slots.clear();
+        self.pending_confirmation = None;
     }
 
     fn prune_pake_slots(&mut self, now_ms: u64) {
@@ -228,7 +257,9 @@ impl PairingWindow {
     /// Advance the expiry state at `now_ms` (must be monotonic) and drop
     /// short-code handshakes that timed out.
     pub fn refresh(&mut self, now_ms: u64) {
-        if self.phase == PairingPhase::Waiting && now_ms >= self.expires_at_ms {
+        if matches!(self.phase, PairingPhase::Waiting | PairingPhase::Confirming)
+            && now_ms >= self.expires_at_ms
+        {
             self.phase = PairingPhase::Expired;
             self.clear_secrets();
         } else if self.phase == PairingPhase::Waiting {
@@ -250,7 +281,7 @@ impl PairingWindow {
             PairingPhase::Waiting => Ok(()),
             PairingPhase::Expired => Err(PairingError::Expired),
             PairingPhase::Locked => Err(PairingError::Locked),
-            PairingPhase::Authenticated => Err(PairingError::NotWaiting),
+            PairingPhase::Confirming | PairingPhase::Authenticated => Err(PairingError::NotWaiting),
         }
     }
 
@@ -289,11 +320,15 @@ impl PairingWindow {
     /// Authenticate with the QR credential (`xcall:v1:<secret>`), the same
     /// PSK the Android Sender would use. Returns the PSK on success and
     /// clears all credential material from the window.
+    ///
+    /// This helper marks the window `Authenticated` immediately and is kept
+    /// for protocol tests/legacy callers; transports must use
+    /// [`PairingWindow::authenticate_qr_session`] only after mutual `ready`.
     pub fn verify_qr(&mut self, qr: &str, now_ms: u64) -> Result<[u8; 32], PairingError> {
         self.ensure_waiting(now_ms)?;
-        let parsed = pair::parse_qr(qr);
+        let parsed = pair::parse_qr(qr).map(Zeroizing::new);
         let matches = parsed
-            .as_ref()
+            .as_deref()
             .map(|candidate| ct_eq(candidate, &self.secret))
             .unwrap_or(false);
         if !matches {
@@ -372,6 +407,12 @@ impl PairingWindow {
     /// consumes one attempt; only that slot is removed, other peers' slots
     /// remain usable unless the window locks.
     ///
+    /// A successful finish moves the window to [`PairingPhase::Confirming`]
+    /// rather than `Authenticated`: the caller must complete the P-256 link
+    /// handshake and mutual sealed `ready` exchange, then call
+    /// [`PairingWindow::complete_short_code_confirmation`] (or
+    /// [`PairingWindow::abort_short_code_confirmation`] on failure/timeout).
+    ///
     /// Malformed PAKE messages also consume one attempt and end that slot:
     /// `Spake2::finish` consumes the state, so preserving it is not possible
     /// without a cloneable/constant-time PAKE implementation. This bounds
@@ -415,11 +456,15 @@ impl PairingWindow {
             psk.zeroize();
             return Err(self.record_failure());
         }
-        self.clear_secrets();
-        self.phase = PairingPhase::Authenticated;
+        self.pake_slots.clear();
+        self.next_confirmation_id = self.next_confirmation_id.wrapping_add(1);
+        let confirmation_id = self.next_confirmation_id;
+        self.pending_confirmation = Some(confirmation_id);
+        self.phase = PairingPhase::Confirming;
         Ok(ShortCodeAccepted {
             psk,
             server_confirm,
+            confirmation_id,
         })
     }
 
@@ -432,5 +477,53 @@ impl PairingWindow {
         now_ms: u64,
     ) -> Result<ShortCodeAccepted, PairingError> {
         self.short_code_finish_for(LEGACY_SLOT, client_message, client_confirm, now_ms)
+    }
+
+    /// Finish a pending short-code confirmation after the transport has
+    /// authenticated the peer's P-256 link and mutual sealed `ready` frames.
+    /// Clears credentials and transitions to `Authenticated`.
+    pub fn complete_short_code_confirmation(
+        &mut self,
+        confirmation_id: u64,
+        now_ms: u64,
+    ) -> Result<(), PairingError> {
+        self.refresh(now_ms);
+        match self.phase {
+            PairingPhase::Expired => Err(PairingError::Expired),
+            PairingPhase::Locked => Err(PairingError::Locked),
+            PairingPhase::Confirming if self.pending_confirmation == Some(confirmation_id) => {
+                self.clear_secrets();
+                self.phase = PairingPhase::Authenticated;
+                Ok(())
+            }
+            PairingPhase::Confirming | PairingPhase::Waiting | PairingPhase::Authenticated => {
+                Err(PairingError::NotConfirming)
+            }
+        }
+    }
+
+    /// Abort a pending short-code confirmation (link/ready failure or
+    /// transport error). Consumes one attempt; if the window still has
+    /// attempts left it returns to `Waiting` so the peer may retry while the
+    /// window TTL is still valid. Returns the resulting `PairingError` so the
+    /// caller can report `rejected`/`locked`/`expired`.
+    pub fn abort_short_code_confirmation(
+        &mut self,
+        confirmation_id: u64,
+        now_ms: u64,
+    ) -> Result<(), PairingError> {
+        self.refresh(now_ms);
+        match self.phase {
+            PairingPhase::Expired => return Err(PairingError::Expired),
+            PairingPhase::Locked => return Err(PairingError::Locked),
+            PairingPhase::Confirming if self.pending_confirmation == Some(confirmation_id) => {}
+            _ => return Err(PairingError::NotConfirming),
+        }
+        self.pending_confirmation = None;
+        let error = self.record_failure();
+        if self.phase != PairingPhase::Locked {
+            self.phase = PairingPhase::Waiting;
+        }
+        Err(error)
     }
 }

@@ -48,8 +48,8 @@
 //! - SPAKE2 from `spake2` 0.4 is still prototype-only and not side-channel
 //!   audited; see the `pake` and `pairing` module docs.
 
-use crate::pair::LanBeacon;
-use crate::pairing::{PairingPhase, PairingWindow};
+use crate::pair::{self, LanBeacon};
+use crate::pairing::{PairingError, PairingPhase, PairingWindow};
 use crate::wire::{self, frame, FrameReader, Session};
 use if_addrs::{get_if_addrs, IfAddr};
 use serde_json::Value;
@@ -83,7 +83,7 @@ pub const DEFAULT_MAX_PAKE_SLOTS: usize = crate::pairing::MAX_PAKE_SLOTS;
 /// Handshake bodies larger than this are rejected before parsing.
 pub const MAX_HANDSHAKE_BODY: usize = 256;
 pub const MAX_CONTROL_JSON: usize = 4_096;
-pub const MAX_PEER_ID_BYTES: usize = 128;
+pub const MAX_PEER_ID_BYTES: usize = pair::MAX_PEER_ID_BYTES;
 pub const PAKE_MESSAGE_LEN: usize = 33;
 const MAX_PENDING_FRAMES: usize = 32;
 
@@ -553,18 +553,29 @@ fn beacon_loop(
         if shared.stop.load(Ordering::SeqCst) {
             break;
         }
-        let beacon = shared.pairing.with_window(|window, now| {
+        let (phase, beacon) = shared.pairing.with_window(|window, now| {
             window.refresh(now);
-            window.beacon(&device_name, port).ok().flatten()
+            (
+                window.phase(),
+                window.beacon(&device_name, port).ok().flatten(),
+            )
         });
-        let Some(beacon) = beacon else {
-            break;
-        };
-        let payload = beacon.to_json();
-        for binding in &bindings {
-            for target in &binding.targets {
-                let _ = binding.socket.send_to(payload.as_bytes(), target);
+        match phase {
+            PairingPhase::Waiting => {
+                if let Some(beacon) = beacon {
+                    let payload = beacon.to_json();
+                    for binding in &bindings {
+                        for target in &binding.targets {
+                            let _ = binding.socket.send_to(payload.as_bytes(), target);
+                        }
+                    }
+                }
             }
+            // Keep the beacon thread alive while a short-code link is being
+            // confirmed; if the link fails the window returns to Waiting and
+            // beacons resume without restarting the server.
+            PairingPhase::Confirming => {}
+            PairingPhase::Authenticated | PairingPhase::Expired | PairingPhase::Locked => break,
         }
         sleep_unless_stopped(interval, &shared.stop);
     }
@@ -581,12 +592,92 @@ fn sleep_unless_stopped(duration: Duration, stop: &AtomicBool) {
     }
 }
 
+const MAX_TRACKED_SOURCES: usize = 1024;
+const LIMIT_RETENTION_MARGIN: Duration = Duration::from_secs(60);
+
 #[derive(Default)]
 struct LimitState {
     active_per_source: HashMap<Ipv4Addr, usize>,
     connects: HashMap<Ipv4Addr, VecDeque<Instant>>,
     failures: HashMap<Ipv4Addr, VecDeque<Instant>>,
     blocked_until: HashMap<Ipv4Addr, Instant>,
+    /// Last time a source was admitted or recorded a failure; used to evict
+    /// per-source bookkeeping so an attacker cycling addresses cannot grow
+    /// these maps without bound.
+    last_seen: HashMap<Ipv4Addr, Instant>,
+}
+
+impl LimitState {
+    fn prune(&mut self, now: Instant, config: &LanConfig) {
+        let retention = config
+            .connection_rate_window
+            .max(config.source_failure_window)
+            .max(config.source_block_duration)
+            .saturating_add(LIMIT_RETENTION_MARGIN);
+        let mut stale = Vec::new();
+        for (source, seen) in &self.last_seen {
+            let inactive = self.active_per_source.get(source).copied().unwrap_or(0) == 0;
+            let not_blocked = self
+                .blocked_until
+                .get(source)
+                .map_or(true, |until| now >= *until);
+            if inactive && not_blocked && now.saturating_duration_since(*seen) > retention {
+                stale.push(*source);
+            }
+        }
+        for source in stale {
+            self.last_seen.remove(&source);
+            self.connects.remove(&source);
+            self.failures.remove(&source);
+            self.blocked_until.remove(&source);
+        }
+
+        let connect_window = config.connection_rate_window;
+        for queue in self.connects.values_mut() {
+            while let Some(front) = queue.front().copied() {
+                if now.saturating_duration_since(front) > connect_window {
+                    queue.pop_front();
+                } else {
+                    break;
+                }
+            }
+        }
+        self.connects.retain(|_, queue| !queue.is_empty());
+        let failure_window = config.source_failure_window;
+        for queue in self.failures.values_mut() {
+            while let Some(front) = queue.front().copied() {
+                if now.saturating_duration_since(front) > failure_window {
+                    queue.pop_front();
+                } else {
+                    break;
+                }
+            }
+        }
+        self.failures.retain(|_, queue| !queue.is_empty());
+        self.blocked_until.retain(|_, until| now < *until);
+
+        if self.last_seen.len() > MAX_TRACKED_SOURCES {
+            let mut by_age: Vec<(Ipv4Addr, Instant)> = self
+                .last_seen
+                .iter()
+                .map(|(source, seen)| (*source, *seen))
+                .collect();
+            by_age.sort_by_key(|(_, seen)| *seen);
+            let excess = self.last_seen.len() - MAX_TRACKED_SOURCES;
+            for (source, _) in by_age.into_iter().take(excess) {
+                let inactive = self.active_per_source.get(&source).copied().unwrap_or(0) == 0;
+                let not_blocked = self
+                    .blocked_until
+                    .get(&source)
+                    .map_or(true, |until| now >= *until);
+                if inactive && not_blocked {
+                    self.last_seen.remove(&source);
+                    self.connects.remove(&source);
+                    self.failures.remove(&source);
+                }
+            }
+        }
+    }
 }
 
 struct ServerShared {
@@ -606,6 +697,8 @@ impl ServerShared {
         }
         let now = Instant::now();
         let mut limits = self.limits.lock().unwrap_or_else(|e| e.into_inner());
+        limits.prune(now, &self.config);
+        limits.last_seen.insert(source, now);
         if let Some(until) = limits.blocked_until.get(&source).copied() {
             if now < until {
                 return None;
@@ -645,6 +738,8 @@ impl ServerShared {
     fn record_source_failure(&self, source: Ipv4Addr) {
         let now = Instant::now();
         let mut limits = self.limits.lock().unwrap_or_else(|e| e.into_inner());
+        limits.prune(now, &self.config);
+        limits.last_seen.insert(source, now);
         let should_block = {
             let failures = limits.failures.entry(source).or_default();
             while let Some(front) = failures.front().copied() {
@@ -689,11 +784,14 @@ fn accept_loop(listener: TcpListener, shared: Arc<ServerShared>) {
         if shared.stop.load(Ordering::SeqCst) {
             break;
         }
-        let waiting = shared.pairing.with_window(|window, now| {
+        let accepting = shared.pairing.with_window(|window, now| {
             window.refresh(now);
-            window.phase() == PairingPhase::Waiting
+            matches!(
+                window.phase(),
+                PairingPhase::Waiting | PairingPhase::Confirming
+            )
         });
-        if !waiting {
+        if !accepting {
             break;
         }
         match listener.accept() {
@@ -708,11 +806,18 @@ fn accept_loop(listener: TcpListener, shared: Arc<ServerShared>) {
                 };
                 let _ = stream.set_nonblocking(false);
                 let _ = stream.set_nodelay(true);
+                let handshake_deadline = Instant::now() + shared.config.handshake_timeout;
                 let connection_shared = shared.clone();
                 match thread::Builder::new()
                     .name("ezcall-lan-conn".to_owned())
                     .spawn(move || {
-                        handle_connection(stream, source, connection_shared, guard);
+                        handle_connection(
+                            stream,
+                            source,
+                            connection_shared,
+                            guard,
+                            handshake_deadline,
+                        );
                     }) {
                     Ok(handle) => {
                         let mut list = shared
@@ -765,10 +870,23 @@ impl FrameStream {
     fn write_frame(&mut self, body: &[u8], timeout: Duration) -> io::Result<()> {
         let bytes =
             frame(body).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        self.stream
-            .set_write_timeout(Some(timeout.min(Duration::from_secs(1))))?;
+        let timeout = timeout.max(Duration::from_millis(1));
+        self.stream.set_write_timeout(Some(timeout))?;
         self.stream.write_all(&bytes)?;
         self.stream.flush()
+    }
+
+    /// Write one frame bounded by an absolute deadline. Returns `TimedOut`
+    /// once the deadline has passed instead of granting a fresh timeout.
+    fn write_frame_until(&mut self, body: &[u8], deadline: Instant) -> io::Result<()> {
+        let now = Instant::now();
+        if now >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "handshake deadline expired",
+            ));
+        }
+        self.write_frame(body, deadline - now)
     }
 
     fn read_frame(
@@ -841,20 +959,30 @@ fn read_checked(
     stream: &mut FrameStream,
     config: &LanConfig,
     stop: &AtomicBool,
-    timeout: Duration,
+    deadline: Instant,
 ) -> Result<Vec<u8>, ReadFrameError> {
-    let deadline = Instant::now() + timeout;
     let body = stream.read_frame(deadline, stop)?;
     check_frame_rate(stream, config)?;
     Ok(body)
 }
 
-fn send_error(stream: &mut FrameStream, config: &LanConfig, message: &str) {
+fn truncate_error_message(message: &str) -> &str {
+    if message.len() <= MAX_ERROR_MESSAGE {
+        return message;
+    }
+    let mut end = MAX_ERROR_MESSAGE;
+    while end > 0 && !message.is_char_boundary(end) {
+        end -= 1;
+    }
+    &message[..end]
+}
+
+fn send_error(stream: &mut FrameStream, deadline: Instant, message: &str) {
+    let message = truncate_error_message(message);
     let mut body = Vec::with_capacity(1 + message.len());
     body.push(TAG_ERROR);
-    let message = &message.as_bytes()[..message.len().min(MAX_ERROR_MESSAGE)];
-    body.extend_from_slice(message);
-    let _ = stream.write_frame(&body, config.handshake_timeout);
+    body.extend_from_slice(message.as_bytes());
+    let _ = stream.write_frame_until(&body, deadline);
 }
 
 struct PakeSlotGuard {
@@ -889,7 +1017,7 @@ impl Drop for PakeSlotGuard {
 }
 
 fn validate_peer_id(peer: &str) -> bool {
-    !peer.is_empty() && peer.len() <= MAX_PEER_ID_BYTES && !peer.chars().any(char::is_control)
+    pair::validate_peer_id(peer)
 }
 
 fn parse_pake_start(body: &[u8]) -> Option<(&[u8], Option<String>)> {
@@ -957,11 +1085,56 @@ fn session_reply(plaintext: &[u8]) -> Result<Option<Vec<u8>>, ()> {
     }
 }
 
+fn emit_pairing_failed(shared: &ServerShared, source: Ipv4Addr, reason: &str) {
+    shared.handler.handle(LanEvent::PairingFailed {
+        source,
+        reason: reason.to_owned(),
+    });
+}
+
+fn record_failed_attempt(shared: &ServerShared) {
+    shared.pairing.with_window(|window, now| {
+        let _ = window.record_failed_attempt(now);
+    });
+}
+
+fn abort_confirmation(shared: &ServerShared, confirmation_id: u64) {
+    shared.pairing.with_window(|window, now| {
+        let _ = window.abort_short_code_confirmation(confirmation_id, now);
+    });
+}
+
+fn pairing_error_reason(error: PairingError) -> &'static str {
+    match error {
+        PairingError::Expired => "expired",
+        PairingError::Locked => "locked",
+        PairingError::NotWaiting | PairingError::NotConfirming => "not-waiting",
+        PairingError::HandshakeInProgress | PairingError::TooManyHandshakes => "busy",
+        PairingError::Rejected | PairingError::NotStarted | PairingError::InvalidSlot => "rejected",
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ReadyMode {
+    Qr,
+    ShortCode { confirmation_id: u64 },
+}
+
+fn fail_ready_attempt(shared: &ServerShared, mode: ReadyMode) {
+    match mode {
+        ReadyMode::Qr => record_failed_attempt(shared),
+        ReadyMode::ShortCode { confirmation_id } => {
+            abort_confirmation(shared, confirmation_id);
+        }
+    }
+}
+
 fn handle_connection(
     stream: TcpStream,
     source: Ipv4Addr,
     shared: Arc<ServerShared>,
     _guard: ConnectionGuard,
+    handshake_deadline: Instant,
 ) {
     let mut stream = FrameStream::new(stream);
     let config = &shared.config;
@@ -969,6 +1142,7 @@ fn handle_connection(
     let mut stage = Stage::Initial;
     let mut pake_guard: Option<PakeSlotGuard> = None;
     let mut pake_peer: Option<String> = None;
+    let mut info_requests: u8 = 0;
 
     loop {
         if stop.load(Ordering::SeqCst) {
@@ -977,13 +1151,14 @@ fn handle_connection(
         let current = std::mem::replace(&mut stage, Stage::Initial);
         match current {
             Stage::Initial => {
-                let body = match read_checked(&mut stream, config, stop, config.handshake_timeout) {
+                let body = match read_checked(&mut stream, config, stop, handshake_deadline) {
                     Ok(body) => body,
-                    Err(ReadFrameError::Timeout | ReadFrameError::RateLimited) => {
-                        shared.record_source_failure(source);
-                        break;
-                    }
-                    Err(ReadFrameError::Protocol | ReadFrameError::TooManyFramesBuffered) => {
+                    Err(
+                        ReadFrameError::Timeout
+                        | ReadFrameError::RateLimited
+                        | ReadFrameError::Protocol
+                        | ReadFrameError::TooManyFramesBuffered,
+                    ) => {
                         shared.record_source_failure(source);
                         break;
                     }
@@ -991,25 +1166,32 @@ fn handle_connection(
                 };
                 if body.len() > MAX_HANDSHAKE_BODY {
                     shared.record_source_failure(source);
-                    send_error(&mut stream, config, "malformed");
+                    send_error(&mut stream, handshake_deadline, "malformed");
                     break;
                 }
                 if body.len() == 1 && body[0] == TAG_INFO_REQUEST {
+                    if info_requests >= 1 {
+                        shared.record_source_failure(source);
+                        send_error(&mut stream, handshake_deadline, "repeated-info");
+                        break;
+                    }
+                    info_requests = info_requests.saturating_add(1);
                     let nonce = shared.pairing.with_window(|window, now| {
                         window.refresh(now);
                         window.nonce().copied()
                     });
                     let Some(nonce) = nonce else {
-                        send_error(&mut stream, config, "not-waiting");
+                        send_error(&mut stream, handshake_deadline, "not-waiting");
                         break;
                     };
                     let mut reply = Vec::with_capacity(1 + nonce.len());
                     reply.push(TAG_INFO_REPLY);
                     reply.extend_from_slice(&nonce);
                     if stream
-                        .write_frame(&reply, config.handshake_timeout)
+                        .write_frame_until(&reply, handshake_deadline)
                         .is_err()
                     {
+                        shared.record_source_failure(source);
                         break;
                     }
                     continue;
@@ -1017,7 +1199,9 @@ fn handle_connection(
                 if body.first() == Some(&TAG_PAKE_START) {
                     let Some((_client_message, peer)) = parse_pake_start(&body) else {
                         shared.record_source_failure(source);
-                        send_error(&mut stream, config, "malformed");
+                        record_failed_attempt(&shared);
+                        emit_pairing_failed(&shared, source, "invalid short-code start");
+                        send_error(&mut stream, handshake_deadline, "malformed");
                         break;
                     };
                     let slot_key = format!("lan:{source}");
@@ -1030,15 +1214,12 @@ fn handle_connection(
                         Err(error) => {
                             guard.disarm();
                             shared.record_source_failure(source);
-                            let reason = match error {
-                                crate::pairing::PairingError::HandshakeInProgress
-                                | crate::pairing::PairingError::TooManyHandshakes => "busy",
-                                crate::pairing::PairingError::Expired => "expired",
-                                crate::pairing::PairingError::Locked => "locked",
-                                crate::pairing::PairingError::NotWaiting => "not-waiting",
-                                _ => "rejected",
-                            };
-                            send_error(&mut stream, config, reason);
+                            emit_pairing_failed(&shared, source, "short-code start rejected");
+                            send_error(
+                                &mut stream,
+                                handshake_deadline,
+                                pairing_error_reason(error),
+                            );
                             break;
                         }
                     };
@@ -1046,9 +1227,12 @@ fn handle_connection(
                     reply.push(TAG_PAKE_REPLY);
                     reply.extend_from_slice(&server_message);
                     if stream
-                        .write_frame(&reply, config.handshake_timeout)
+                        .write_frame_until(&reply, handshake_deadline)
                         .is_err()
                     {
+                        shared.record_source_failure(source);
+                        record_failed_attempt(&shared);
+                        emit_pairing_failed(&shared, source, "short-code reply failed");
                         break;
                     }
                     pake_peer = peer;
@@ -1061,57 +1245,72 @@ fn handle_connection(
                         window.refresh(now);
                         window
                             .qr_payload()
-                            .and_then(|payload| crate::pair::parse_qr(&payload))
+                            .and_then(|payload| pair::parse_qr(payload.as_str()))
                     });
                     let Some(secret) = secret else {
-                        send_error(&mut stream, config, "not-waiting");
+                        send_error(&mut stream, handshake_deadline, "not-waiting");
                         break;
                     };
                     let (reply, session) = match wire::make_hello(&secret, &body) {
                         Ok(result) => result,
                         Err(_) => {
-                            shared.pairing.with_window(|window, now| {
-                                let _ = window.record_failed_attempt(now);
-                            });
+                            record_failed_attempt(&shared);
                             shared.record_source_failure(source);
-                            send_error(&mut stream, config, "malformed");
+                            emit_pairing_failed(&shared, source, "invalid QR link hello");
+                            send_error(&mut stream, handshake_deadline, "malformed");
                             break;
                         }
                     };
                     if stream
-                        .write_frame(&reply, config.handshake_timeout)
+                        .write_frame_until(&reply, handshake_deadline)
                         .is_err()
                     {
+                        record_failed_attempt(&shared);
+                        shared.record_source_failure(source);
+                        emit_pairing_failed(&shared, source, "QR hello reply failed");
                         break;
                     }
                     let mut session = session;
                     let ready = match session.seal(br#"{"type":"ready"}"#) {
                         Ok(ready) => ready,
-                        Err(_) => break,
+                        Err(_) => {
+                            record_failed_attempt(&shared);
+                            shared.record_source_failure(source);
+                            emit_pairing_failed(&shared, source, "QR ready seal failed");
+                            break;
+                        }
                     };
                     if stream
-                        .write_frame(&ready, config.handshake_timeout)
+                        .write_frame_until(&ready, handshake_deadline)
                         .is_err()
                     {
+                        record_failed_attempt(&shared);
+                        shared.record_source_failure(source);
+                        emit_pairing_failed(&shared, source, "QR ready reply failed");
                         break;
                     }
                     stage = Stage::AwaitReady {
                         session,
                         psk: Zeroizing::new(secret),
                         fallback_peer: format!("android-{source}"),
-                        qr_mode: true,
+                        mode: ReadyMode::Qr,
                     };
                     continue;
                 }
                 shared.record_source_failure(source);
-                send_error(&mut stream, config, "unsupported");
+                send_error(&mut stream, handshake_deadline, "unsupported");
                 break;
             }
             Stage::AwaitPakeFinish { slot_key } => {
-                let body = match read_checked(&mut stream, config, stop, config.handshake_timeout) {
+                let body = match read_checked(&mut stream, config, stop, handshake_deadline) {
                     Ok(body) => body,
                     Err(_) => {
                         shared.record_source_failure(source);
+                        emit_pairing_failed(
+                            &shared,
+                            source,
+                            "short-code handshake did not complete",
+                        );
                         break;
                     }
                 };
@@ -1124,7 +1323,8 @@ fn handle_connection(
                         window.short_code_abort(&slot_key);
                     });
                     shared.record_source_failure(source);
-                    send_error(&mut stream, config, "malformed");
+                    emit_pairing_failed(&shared, source, "invalid short-code finish");
+                    send_error(&mut stream, handshake_deadline, "malformed");
                     break;
                 };
                 let result = shared.pairing.with_window(|window, now| {
@@ -1137,43 +1337,53 @@ fn handle_connection(
                     Ok(accepted) => {
                         let psk = Zeroizing::new(accepted.psk);
                         let server_confirm = accepted.server_confirm;
+                        let confirmation_id = accepted.confirmation_id;
                         let mut reply = Vec::with_capacity(1 + server_confirm.len());
                         reply.push(TAG_PAKE_ACCEPT);
                         reply.extend_from_slice(&server_confirm);
                         if stream
-                            .write_frame(&reply, config.handshake_timeout)
+                            .write_frame_until(&reply, handshake_deadline)
                             .is_err()
                         {
+                            abort_confirmation(&shared, confirmation_id);
+                            shared.record_source_failure(source);
+                            emit_pairing_failed(
+                                &shared,
+                                source,
+                                "short-code acceptance reply failed",
+                            );
                             break;
                         }
                         stage = Stage::AwaitLinkHello {
                             psk,
                             peer_hint: pake_peer.take(),
+                            confirmation_id,
                         };
                         continue;
                     }
                     Err(error) => {
                         shared.record_source_failure(source);
-                        let reason = match error {
-                            crate::pairing::PairingError::Locked => "locked",
-                            crate::pairing::PairingError::Expired => "expired",
-                            crate::pairing::PairingError::NotWaiting => "not-waiting",
-                            _ => "rejected",
-                        };
-                        send_error(&mut stream, config, reason);
+                        emit_pairing_failed(&shared, source, "short-code confirmation failed");
+                        send_error(&mut stream, handshake_deadline, pairing_error_reason(error));
                         break;
                     }
                 }
             }
-            Stage::AwaitLinkHello { psk, peer_hint } => {
-                let body = match read_checked(&mut stream, config, stop, config.handshake_timeout) {
+            Stage::AwaitLinkHello {
+                psk,
+                peer_hint,
+                confirmation_id,
+            } => {
+                let body = match read_checked(&mut stream, config, stop, handshake_deadline) {
                     Ok(body) => body,
                     Err(_) => {
+                        abort_confirmation(&shared, confirmation_id);
                         shared.record_source_failure(source);
-                        shared.handler.handle(LanEvent::PairingFailed {
+                        emit_pairing_failed(
+                            &shared,
                             source,
-                            reason: "secure link handshake did not complete".to_owned(),
-                        });
+                            "secure link handshake did not complete",
+                        );
                         break;
                     }
                 };
@@ -1181,40 +1391,47 @@ fn handle_connection(
                     || body.first() != Some(&1)
                     || !matches!(body.len(), 66 | 82 | 98)
                 {
+                    abort_confirmation(&shared, confirmation_id);
                     shared.record_source_failure(source);
-                    send_error(&mut stream, config, "malformed");
-                    shared.handler.handle(LanEvent::PairingFailed {
-                        source,
-                        reason: "invalid secure link hello".to_owned(),
-                    });
+                    send_error(&mut stream, handshake_deadline, "malformed");
+                    emit_pairing_failed(&shared, source, "invalid secure link hello");
                     break;
                 }
                 let (reply, mut session) = match wire::make_hello(psk.as_ref(), &body) {
                     Ok(result) => result,
                     Err(_) => {
+                        abort_confirmation(&shared, confirmation_id);
                         shared.record_source_failure(source);
-                        send_error(&mut stream, config, "malformed");
-                        shared.handler.handle(LanEvent::PairingFailed {
-                            source,
-                            reason: "invalid secure link hello".to_owned(),
-                        });
+                        send_error(&mut stream, handshake_deadline, "malformed");
+                        emit_pairing_failed(&shared, source, "invalid secure link hello");
                         break;
                     }
                 };
                 if stream
-                    .write_frame(&reply, config.handshake_timeout)
+                    .write_frame_until(&reply, handshake_deadline)
                     .is_err()
                 {
+                    abort_confirmation(&shared, confirmation_id);
+                    shared.record_source_failure(source);
+                    emit_pairing_failed(&shared, source, "secure link reply failed");
                     break;
                 }
                 let ready = match session.seal(br#"{"type":"ready"}"#) {
                     Ok(ready) => ready,
-                    Err(_) => break,
+                    Err(_) => {
+                        abort_confirmation(&shared, confirmation_id);
+                        shared.record_source_failure(source);
+                        emit_pairing_failed(&shared, source, "secure link ready seal failed");
+                        break;
+                    }
                 };
                 if stream
-                    .write_frame(&ready, config.handshake_timeout)
+                    .write_frame_until(&ready, handshake_deadline)
                     .is_err()
                 {
+                    abort_confirmation(&shared, confirmation_id);
+                    shared.record_source_failure(source);
+                    emit_pairing_failed(&shared, source, "secure link ready reply failed");
                     break;
                 }
                 let psk = Zeroizing::new(*psk);
@@ -1223,7 +1440,7 @@ fn handle_connection(
                     session,
                     psk,
                     fallback_peer,
-                    qr_mode: false,
+                    mode: ReadyMode::ShortCode { confirmation_id },
                 };
                 continue;
             }
@@ -1231,62 +1448,61 @@ fn handle_connection(
                 mut session,
                 mut psk,
                 fallback_peer,
-                qr_mode,
+                mode,
             } => {
-                let body = match read_checked(&mut stream, config, stop, config.handshake_timeout) {
+                let body = match read_checked(&mut stream, config, stop, handshake_deadline) {
                     Ok(body) => body,
                     Err(_) => {
-                        if qr_mode {
-                            shared.pairing.with_window(|window, now| {
-                                let _ = window.record_failed_attempt(now);
-                            });
-                        }
+                        fail_ready_attempt(&shared, mode);
                         shared.record_source_failure(source);
+                        emit_pairing_failed(&shared, source, "ready confirmation failed");
                         break;
                     }
                 };
                 let plaintext = match session.open(&body) {
                     Ok(plaintext) => plaintext,
                     Err(_) => {
-                        if qr_mode {
-                            shared.pairing.with_window(|window, now| {
-                                let _ = window.record_failed_attempt(now);
-                            });
-                        }
+                        fail_ready_attempt(&shared, mode);
                         shared.record_source_failure(source);
-                        send_error(&mut stream, config, "ready-rejected");
+                        send_error(&mut stream, handshake_deadline, "ready-rejected");
+                        emit_pairing_failed(&shared, source, "ready confirmation rejected");
                         break;
                     }
                 };
                 let peer_id = match parse_ready_peer(&plaintext, &fallback_peer) {
                     Ok(peer) => peer,
                     Err(()) => {
-                        if qr_mode {
-                            shared.pairing.with_window(|window, now| {
-                                let _ = window.record_failed_attempt(now);
-                            });
-                        }
+                        fail_ready_attempt(&shared, mode);
                         shared.record_source_failure(source);
-                        send_error(&mut stream, config, "malformed");
+                        send_error(&mut stream, handshake_deadline, "malformed");
+                        emit_pairing_failed(&shared, source, "invalid ready message");
                         break;
                     }
                 };
-                let final_psk = if qr_mode {
-                    let authenticated = shared
+                let final_psk = match mode {
+                    ReadyMode::Qr => match shared
                         .pairing
-                        .with_window(|window, now| window.authenticate_qr_session(now));
-                    match authenticated {
+                        .with_window(|window, now| window.authenticate_qr_session(now))
+                    {
                         Ok(secret) => secret,
-                        Err(_) => {
-                            shared.handler.handle(LanEvent::PairingFailed {
-                                source,
-                                reason: "pairing window is no longer waiting".to_owned(),
-                            });
+                        Err(error) => {
+                            shared.record_source_failure(source);
+                            emit_pairing_failed(&shared, source, pairing_error_reason(error));
                             break;
                         }
+                    },
+                    ReadyMode::ShortCode { confirmation_id } => {
+                        match shared.pairing.with_window(|window, now| {
+                            window.complete_short_code_confirmation(confirmation_id, now)
+                        }) {
+                            Ok(()) => *psk,
+                            Err(error) => {
+                                shared.record_source_failure(source);
+                                emit_pairing_failed(&shared, source, pairing_error_reason(error));
+                                break;
+                            }
+                        }
                     }
-                } else {
-                    *psk
                 };
                 psk.zeroize();
                 shared.handler.handle(LanEvent::Paired {
@@ -1308,7 +1524,8 @@ fn run_session(stream: &mut FrameStream, shared: &ServerShared, mut session: Ses
         if stop.load(Ordering::SeqCst) {
             break;
         }
-        let body = match read_checked(stream, config, stop, config.idle_timeout) {
+        let deadline = Instant::now() + config.idle_timeout;
+        let body = match read_checked(stream, config, stop, deadline) {
             Ok(body) => body,
             Err(_) => break,
         };
@@ -1343,11 +1560,59 @@ enum Stage {
     AwaitLinkHello {
         psk: Zeroizing<[u8; 32]>,
         peer_hint: Option<String>,
+        confirmation_id: u64,
     },
     AwaitReady {
         session: Session,
         psk: Zeroizing<[u8; 32]>,
         fallback_peer: String,
-        qr_mode: bool,
+        mode: ReadyMode,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn error_truncation_is_utf8_safe() {
+        assert_eq!(truncate_error_message("short reason"), "short reason");
+        let multibyte = "€".repeat(100);
+        let truncated = truncate_error_message(&multibyte);
+        assert!(truncated.len() <= MAX_ERROR_MESSAGE);
+        assert!(truncated.len() > 0);
+        assert!(std::str::from_utf8(truncated.as_bytes()).is_ok());
+        assert!(truncated.chars().all(|ch| ch == '€'));
+        // A boundary that falls inside a multi-byte character backs off.
+        let mixed = format!("a{}", "€".repeat(100));
+        let truncated = truncate_error_message(&mixed);
+        assert!(truncated.len() <= MAX_ERROR_MESSAGE);
+        assert!(mixed.starts_with(truncated));
+    }
+
+    #[test]
+    fn limit_state_prunes_stale_sources_and_keeps_active_or_blocked() {
+        let config = LanConfig::default();
+        let now = Instant::now();
+        let mut limits = LimitState::default();
+        let stale: Ipv4Addr = "10.0.0.1".parse().unwrap();
+        let active: Ipv4Addr = "10.0.0.2".parse().unwrap();
+        let blocked: Ipv4Addr = "10.0.0.3".parse().unwrap();
+        let old = now - (LIMIT_RETENTION_MARGIN + Duration::from_secs(3600));
+        for source in [stale, active, blocked] {
+            limits.last_seen.insert(source, old);
+            limits.connects.insert(source, VecDeque::from([old]));
+            limits.failures.insert(source, VecDeque::from([old]));
+        }
+        limits.active_per_source.insert(active, 1);
+        limits
+            .blocked_until
+            .insert(blocked, now + Duration::from_secs(30));
+        limits.prune(now, &config);
+        assert!(!limits.last_seen.contains_key(&stale));
+        assert!(!limits.connects.contains_key(&stale));
+        assert!(!limits.failures.contains_key(&stale));
+        assert!(limits.last_seen.contains_key(&active));
+        assert!(limits.last_seen.contains_key(&blocked));
+    }
 }

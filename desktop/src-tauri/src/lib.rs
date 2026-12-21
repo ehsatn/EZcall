@@ -14,11 +14,13 @@ pub mod keychain;
 pub mod store;
 
 use ezcall_protocol::lan::{LanConfig, LanEvent, LanServer, SharedPairing};
+use ezcall_protocol::pair::validate_peer_id;
 use ezcall_protocol::pairing::{PairingPhase, PairingWindow};
-use keychain::{PairRecord, PairedDevice};
+use keychain::{PairRecord, PairedDevice, StoreError};
 use qrcode::render::svg;
 use qrcode::{EcLevel, QrCode};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 use store::{KeychainStore, PairStore};
@@ -68,14 +70,27 @@ struct DesktopState {
     lan_config: LanConfig,
     next_id: u64,
     last_note: Option<String>,
+    /// Incremented on begin/cancel so a begin whose old server join overlapped
+    /// another transition can detect it was superseded.
+    generation: u64,
+    /// Peers unpaired during the given runtime id; prevents an in-flight
+    /// `Paired` event from persisting a record after unpair.
+    unpaired_peers: HashMap<String, u64>,
 }
 
-/// Managed Tauri state. The lifecycle mutex serializes begin/cancel/unpair
-/// transitions; inner state is cloned into LAN event handlers as a `Weak` so
-/// no reference cycle keeps the state alive.
+/// Managed Tauri state. `lifecycle` serializes begin/cancel/unpair transitions,
+/// `store_ops` serializes every `PairStore` mutation together with runtime-id
+/// and tombstone checks, and `inner` holds the short-lived UI/runtime state.
+/// No lock is held across `LanServer::shutdown`/thread joins: transitions take
+/// the runtime out under the locks, release them, then join outside.
+///
+/// Lock order is `lifecycle` -> `store_ops` -> `inner`; LAN event handlers only
+/// take `store_ops` -> `inner`.
+#[derive(Clone)]
 pub struct AppState {
     inner: Arc<Mutex<DesktopState>>,
-    lifecycle: Mutex<()>,
+    lifecycle: Arc<Mutex<()>>,
+    store_ops: Arc<Mutex<()>>,
 }
 
 impl Default for AppState {
@@ -99,13 +114,22 @@ impl AppState {
                 lan_config,
                 next_id: 0,
                 last_note: None,
+                generation: 0,
+                unpaired_peers: HashMap::new(),
             })),
-            lifecycle: Mutex::new(()),
+            lifecycle: Arc::new(Mutex::new(())),
+            store_ops: Arc::new(Mutex::new(())),
         }
     }
 
     fn lock_lifecycle(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
         self.lifecycle
+            .lock()
+            .map_err(|_| "pairing state lock poisoned".to_owned())
+    }
+
+    fn lock_store_ops(&self) -> Result<std::sync::MutexGuard<'_, ()>, String> {
+        self.store_ops
             .lock()
             .map_err(|_| "pairing state lock poisoned".to_owned())
     }
@@ -121,28 +145,42 @@ impl AppState {
     /// starts TCP listeners on private/link-local interfaces plus the UDP
     /// discovery beacon with an ephemeral TCP port.
     pub fn begin(&self, ui: Arc<dyn UiEvents>) -> Result<PairingView, String> {
-        let _lifecycle = self.lock_lifecycle()?;
-        let old = {
+        let (old, id, generation) = {
+            let _lifecycle = self.lock_lifecycle()?;
+            let _ops = self.lock_store_ops()?;
             let mut guard = self.lock_inner()?;
+            guard.generation = guard.generation.wrapping_add(1);
             guard.last_note = None;
-            guard.pairing.take()
+            guard.unpaired_peers.clear();
+            guard.next_id = guard.next_id.wrapping_add(1);
+            let id = guard.next_id;
+            let generation = guard.generation;
+            (guard.pairing.take(), id, generation)
         };
+        // Shutdown/join outside every lock so connection threads can deliver
+        // events or finish keychain work without deadlocking.
         if let Some(runtime) = old {
             runtime.server.shutdown();
         }
 
+        let _lifecycle = self.lock_lifecycle()?;
+        {
+            let guard = self.lock_inner()?;
+            if guard.generation != generation {
+                return Err("pairing window changed while restarting".to_owned());
+            }
+        }
+        let config = {
+            let guard = self.lock_inner()?;
+            guard.lan_config.clone()
+        };
         let window = PairingWindow::new(wall_now_ms());
         let shared = Arc::new(SharedPairing::new(window));
-        let (id, config) = {
-            let mut guard = self.lock_inner()?;
-            guard.next_id = guard.next_id.wrapping_add(1);
-            (guard.next_id, guard.lan_config.clone())
-        };
-
         let weak = Arc::downgrade(&self.inner);
+        let store_ops = self.store_ops.clone();
         let handler_ui = ui.clone();
         let handler = move |event: LanEvent| {
-            handle_lan_event(&weak, id, handler_ui.as_ref(), event);
+            handle_lan_event(&weak, &store_ops, id, handler_ui.as_ref(), event);
         };
         let server = match LanServer::start(config.clone(), shared.clone(), handler) {
             Ok(server) => server,
@@ -165,11 +203,13 @@ impl AppState {
         let built = match build_view(&runtime, &config.device_name, true) {
             Ok(built) => built,
             Err(error) => {
+                drop(_lifecycle);
                 runtime.server.shutdown();
                 return Err(error);
             }
         };
         {
+            let _ops = self.lock_store_ops()?;
             let mut guard = self.lock_inner()?;
             guard.pairing = Some(runtime);
         }
@@ -192,21 +232,28 @@ impl AppState {
             built.terminal,
             Some(PairingPhase::Expired | PairingPhase::Locked)
         ) {
-            if let Some(runtime) = guard.pairing.take() {
-                drop(guard);
+            let old = guard.pairing.take();
+            let view = built.view;
+            drop(guard);
+            drop(_lifecycle);
+            if let Some(runtime) = old {
                 runtime.server.shutdown();
             }
+            return Ok(view);
         }
         Ok(built.view)
     }
 
     /// Forget the current pairing window and stop its LAN listener/session.
     pub fn cancel(&self) -> Result<PairingView, String> {
-        let _lifecycle = self.lock_lifecycle()?;
         let note = "Pairing window cancelled.";
         let old = {
+            let _lifecycle = self.lock_lifecycle()?;
+            let _ops = self.lock_store_ops()?;
             let mut guard = self.lock_inner()?;
+            guard.generation = guard.generation.wrapping_add(1);
             guard.last_note = Some(note.to_owned());
+            guard.unpaired_peers.clear();
             guard.pairing.take()
         };
         if let Some(runtime) = old {
@@ -227,48 +274,73 @@ impl AppState {
     }
 
     /// Remove a paired record from the injected store and close any active
-    /// session for that peer. Returns the updated device list.
+    /// session for that peer. The peer is tombstoned for the current runtime
+    /// before the store mutation so an in-flight LAN `Paired` event cannot
+    /// re-save it, and the active session is closed even if the store deletion
+    /// (or index repair) fails.
     pub fn unpair(&self, peer: &str) -> Result<Vec<PairedDevice>, String> {
+        if !validate_peer_id(peer) {
+            return Err("Invalid peer identifier.".to_owned());
+        }
         let _lifecycle = self.lock_lifecycle()?;
-        let store = {
-            let guard = self.lock_inner()?;
-            guard.store.clone()
-        };
-        store
-            .delete(peer)
-            .map_err(|error| format!("Could not unpair \"{peer}\": {error}"))?;
-        let old = {
+        let _ops = self.lock_store_ops()?;
+        let (store, old) = {
             let mut guard = self.lock_inner()?;
+            guard.generation = guard.generation.wrapping_add(1);
+            let store = guard.store.clone();
+            if let Some(runtime) = guard.pairing.as_ref() {
+                let runtime_id = runtime.id;
+                guard.unpaired_peers.insert(peer.to_owned(), runtime_id);
+            }
             let matches = guard
                 .pairing
                 .as_ref()
                 .and_then(|runtime| runtime.paired_peer.as_deref())
                 == Some(peer);
-            guard.last_note = Some(format!("Unpaired {peer}."));
-            if matches {
-                guard.pairing.take()
-            } else {
-                None
-            }
+            let old = if matches { guard.pairing.take() } else { None };
+            (store, old)
         };
+        // Keep store_ops serialized with LAN saves while allowing status/poll
+        // commands to proceed; release lifecycle during the blocking keychain
+        // delete so commands stay responsive.
+        drop(_lifecycle);
+        let delete_result = store.delete(peer);
+        drop(_ops);
         if let Some(runtime) = old {
             runtime.server.shutdown();
         }
-        store
-            .list()
-            .map_err(|error| format!("Could not list paired devices: {error}"))
+        match delete_result {
+            Err(error) => {
+                let message = format!("Could not unpair \"{peer}\": {error}");
+                if let Ok(mut guard) = self.lock_inner() {
+                    guard.last_note = Some(message.clone());
+                }
+                Err(message)
+            }
+            Ok(()) => {
+                let message = format!("Unpaired {peer}.");
+                if let Ok(mut guard) = self.lock_inner() {
+                    guard.last_note = Some(message);
+                }
+                store
+                    .list()
+                    .map_err(|error| format!("Could not list paired devices: {error}"))
+            }
+        }
     }
 
     /// Close any active LAN threads cleanly (used by tests and app shutdown).
     pub fn shutdown(&self) {
-        if let Ok(_lifecycle) = self.lock_lifecycle() {
-            let old = self
-                .lock_inner()
-                .ok()
-                .and_then(|mut guard| guard.pairing.take());
-            if let Some(runtime) = old {
-                runtime.server.shutdown();
-            }
+        let old = (|| -> Result<Option<PairingRuntime>, String> {
+            let _lifecycle = self.lock_lifecycle()?;
+            let _ops = self.lock_store_ops()?;
+            let mut guard = self.lock_inner()?;
+            Ok(guard.pairing.take())
+        })()
+        .ok()
+        .flatten();
+        if let Some(runtime) = old {
+            runtime.server.shutdown();
         }
     }
 }
@@ -290,6 +362,7 @@ fn runtime_now_ms(window: &PairingWindow, elapsed_ms: u64) -> u64 {
 fn phase_name(phase: PairingPhase) -> &'static str {
     match phase {
         PairingPhase::Waiting => "waiting",
+        PairingPhase::Confirming => "confirming",
         PairingPhase::Authenticated => "authenticated",
         PairingPhase::Expired => "expired",
         PairingPhase::Locked => "locked",
@@ -308,14 +381,14 @@ fn render_qr_svg(payload: &str) -> Result<String, String> {
         .build())
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PairingView {
     pub active: bool,
     pub phase: &'static str,
-    pub qr_svg: Option<String>,
-    pub code: Option<String>,
-    pub nonce: Option<String>,
+    pub qr_svg: Option<Zeroizing<String>>,
+    pub code: Option<Zeroizing<String>>,
+    pub nonce: Option<Zeroizing<String>>,
     pub expires_at_ms: Option<u64>,
     pub ttl_ms: Option<u64>,
     pub attempts_remaining: Option<u8>,
@@ -326,6 +399,9 @@ pub struct PairingView {
     pub listening: bool,
     pub discovery_port: u16,
     pub paired_peer: Option<String>,
+    /// Persistence outcome for an authenticated peer (`Some(true/false)` once
+    /// the save attempt completed), otherwise `None`.
+    pub saved: Option<bool>,
 }
 
 fn idle_view(note: Option<String>) -> PairingView {
@@ -345,6 +421,7 @@ fn idle_view(note: Option<String>) -> PairingView {
         listening: false,
         discovery_port: 0,
         paired_peer: None,
+        saved: None,
     }
 }
 
@@ -369,6 +446,7 @@ fn terminal_view(
         listening: false,
         discovery_port: 0,
         paired_peer,
+        saved: None,
     }
 }
 
@@ -379,20 +457,22 @@ struct BuiltView {
 
 enum ViewSnapshot {
     Waiting {
-        qr_payload: Option<String>,
-        code: Option<String>,
-        nonce: Option<String>,
+        qr_payload: Option<Zeroizing<String>>,
+        code: Option<Zeroizing<String>>,
+        nonce: Option<Zeroizing<String>>,
         expires_at_ms: u64,
         ttl_ms: u64,
         attempts_remaining: u8,
         discovery_json: Option<String>,
     },
+    Confirming,
     Terminal(PairingPhase),
 }
 
 /// Build a view for the current phase. Only `Waiting` exposes QR, code,
-/// nonce, discovery beacon and timing/attempt fields. Terminal phases carry
-/// `None` for every credential field.
+/// nonce, discovery beacon and timing/attempt fields. `Confirming` hides
+/// credentials but keeps polling/active state until mutual ready arrives.
+/// Terminal phases carry `None` for every credential field.
 fn build_view(
     runtime: &PairingRuntime,
     device_name: &str,
@@ -408,8 +488,10 @@ fn build_view(
     let discovery_port = runtime.server.discovery_port();
     let snapshot = runtime.shared.with_window(|window, now| {
         window.refresh(now);
-        if window.phase() != PairingPhase::Waiting {
-            return ViewSnapshot::Terminal(window.phase());
+        match window.phase() {
+            PairingPhase::Waiting => {}
+            PairingPhase::Confirming => return ViewSnapshot::Confirming,
+            phase => return ViewSnapshot::Terminal(phase),
         }
         let qr_payload = if include_qr {
             window.qr_payload()
@@ -447,7 +529,7 @@ fn build_view(
             discovery_json,
         } => {
             let qr_svg = match qr_payload {
-                Some(payload) => Some(render_qr_svg(&payload)?),
+                Some(payload) => Some(Zeroizing::new(render_qr_svg(payload.as_str())?)),
                 None => None,
             };
             Ok(BuiltView {
@@ -467,6 +549,32 @@ fn build_view(
                     listening: true,
                     discovery_port,
                     paired_peer: None,
+                    saved: None,
+                },
+                terminal: None,
+            })
+        }
+        ViewSnapshot::Confirming => {
+            Ok(BuiltView {
+                view: PairingView {
+                    active: true,
+                    phase: "confirming",
+                    qr_svg: None,
+                    code: None,
+                    nonce: None,
+                    expires_at_ms: None,
+                    ttl_ms: None,
+                    attempts_remaining: None,
+                    lan_port: port,
+                    discovery_json: None,
+                    note: Some(runtime.last_note.clone().unwrap_or_else(|| {
+                        "Confirming the secure link with the phone.".to_owned()
+                    })),
+                    endpoints,
+                    listening: true,
+                    discovery_port,
+                    paired_peer: None,
+                    saved: None,
                 },
                 terminal: None,
             })
@@ -487,8 +595,6 @@ fn build_view(
                             Some(format!(
                                 "Paired with {peer}, but saving to the OS keychain failed: {error}"
                             ))
-                        } else if runtime.store_saved {
-                            Some(format!("Paired with {peer}."))
                         } else {
                             Some(format!("Paired with {peer}."))
                         }
@@ -496,10 +602,14 @@ fn build_view(
                         Some("Confirming the secure link with the phone.".to_owned())
                     }
                 }
-                PairingPhase::Waiting => None,
+                PairingPhase::Waiting | PairingPhase::Confirming => None,
             };
+            let mut view = terminal_view(phase, note, runtime.paired_peer.clone());
+            if phase == PairingPhase::Authenticated && runtime.paired_peer.is_some() {
+                view.saved = Some(runtime.store_saved);
+            }
             Ok(BuiltView {
-                view: terminal_view(phase, note, runtime.paired_peer.clone()),
+                view,
                 terminal: Some(phase),
             })
         }
@@ -508,6 +618,7 @@ fn build_view(
 
 fn handle_lan_event(
     weak: &Weak<Mutex<DesktopState>>,
+    store_ops: &Mutex<()>,
     runtime_id: u64,
     ui: &dyn UiEvents,
     event: LanEvent,
@@ -522,7 +633,8 @@ fn handle_lan_event(
             psk,
         } => {
             let secret = Zeroizing::new(*psk);
-            let store = {
+            let _ops = store_ops.lock().unwrap_or_else(|e| e.into_inner());
+            let (store, rejected) = {
                 let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                 let Some(runtime) = guard.pairing.as_ref() else {
                     return;
@@ -530,10 +642,62 @@ fn handle_lan_event(
                 if runtime.id != runtime_id {
                     return;
                 }
-                guard.store.clone()
+                if guard.unpaired_peers.get(peer_id).copied() == Some(runtime_id) {
+                    (None, true)
+                } else {
+                    (Some(guard.store.clone()), false)
+                }
             };
-            let result = PairRecord::new(peer_id.clone(), *secret, keychain::now_ms())
-                .and_then(|record| store.save(peer_id, &record));
+            if rejected {
+                drop(_ops);
+                let payload = {
+                    let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                    let Some(runtime) = guard.pairing.as_mut() else {
+                        return;
+                    };
+                    if runtime.id != runtime_id {
+                        return;
+                    }
+                    let message = "Pairing was cancelled for this device.".to_owned();
+                    runtime.last_note = Some(message.clone());
+                    PairingEventPayload {
+                        kind: "pairing_failed".to_owned(),
+                        peer: Some(peer_id.clone()),
+                        saved: None,
+                        message: Some(message),
+                    }
+                };
+                ui.emit(&payload);
+                return;
+            }
+            let store = store.expect("store present when not rejected");
+            let result = if validate_peer_id(peer_id) {
+                PairRecord::new(peer_id.clone(), *secret, keychain::now_ms())
+                    .and_then(|record| store.save(peer_id, &record))
+            } else {
+                Err(StoreError::InvalidRecord)
+            };
+
+            // Re-check inside the serialized section after the potentially
+            // blocking save; if the runtime expired/dropped concurrently,
+            // roll back the just-written record instead of leaving a stale
+            // credential behind.
+            let current = {
+                let guard = inner.lock().unwrap_or_else(|e| e.into_inner());
+                guard
+                    .pairing
+                    .as_ref()
+                    .map(|runtime| runtime.id == runtime_id)
+                    .unwrap_or(false)
+                    && guard.unpaired_peers.get(peer_id).copied() != Some(runtime_id)
+            };
+            if !current {
+                if result.is_ok() {
+                    let _ = store.delete(peer_id);
+                }
+                return;
+            }
+
             let payload = {
                 let mut guard = inner.lock().unwrap_or_else(|e| e.into_inner());
                 let Some(runtime) = guard.pairing.as_mut() else {
@@ -574,6 +738,7 @@ fn handle_lan_event(
                     }
                 }
             };
+            drop(_ops);
             ui.emit(&payload);
         }
         LanEvent::PairingFailed { source: _, reason } => {
@@ -598,34 +763,52 @@ fn handle_lan_event(
     }
 }
 
-/// Start a fresh pairing window and LAN listener/beacon.
+async fn run_blocking<T, F>(task: F) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|error| format!("pairing background task failed: {error}"))?
+}
+
+/// Start a fresh pairing window and LAN listener/beacon on a blocking worker.
 #[tauri::command]
-fn pairing_begin(app: AppHandle, state: State<'_, AppState>) -> Result<PairingView, String> {
-    state.begin(Arc::new(TauriUi { app }))
+async fn pairing_begin(app: AppHandle, state: State<'_, AppState>) -> Result<PairingView, String> {
+    let state = state.inner().clone();
+    run_blocking(move || state.begin(Arc::new(TauriUi { app }))).await
 }
 
 /// Poll the current window; never contains the QR image after the first call.
 #[tauri::command]
-fn pairing_status(state: State<'_, AppState>) -> Result<PairingView, String> {
-    state.status()
+async fn pairing_status(state: State<'_, AppState>) -> Result<PairingView, String> {
+    let state = state.inner().clone();
+    run_blocking(move || state.status()).await
 }
 
 /// Forget the current pairing window and stop its LAN listener/session.
 #[tauri::command]
-fn pairing_cancel(state: State<'_, AppState>) -> Result<PairingView, String> {
-    state.cancel()
+async fn pairing_cancel(state: State<'_, AppState>) -> Result<PairingView, String> {
+    let state = state.inner().clone();
+    run_blocking(move || state.cancel()).await
 }
 
 /// List paired devices from OS keychain (metadata only, no secrets).
 #[tauri::command]
-fn paired_devices(state: State<'_, AppState>) -> Result<Vec<PairedDevice>, String> {
-    state.paired_devices()
+async fn paired_devices(state: State<'_, AppState>) -> Result<Vec<PairedDevice>, String> {
+    let state = state.inner().clone();
+    run_blocking(move || state.paired_devices()).await
 }
 
 /// Remove a paired device from the keychain and close its active session.
 #[tauri::command]
-fn pairing_unpair(peer: String, state: State<'_, AppState>) -> Result<Vec<PairedDevice>, String> {
-    state.unpair(&peer)
+async fn pairing_unpair(
+    peer: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<PairedDevice>, String> {
+    let state = state.inner().clone();
+    run_blocking(move || state.unpair(&peer)).await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -690,6 +873,55 @@ mod tests {
 
         fn list(&self) -> Result<Vec<PairedDevice>, StoreError> {
             Ok(Vec::new())
+        }
+    }
+
+    struct FailingDeleteStore {
+        inner: MemoryPairStore,
+    }
+
+    impl PairStore for FailingDeleteStore {
+        fn save(&self, peer_id: &str, record: &PairRecord) -> Result<(), StoreError> {
+            self.inner.save(peer_id, record)
+        }
+
+        fn load(&self, peer_id: &str) -> Result<Option<PairRecord>, StoreError> {
+            self.inner.load(peer_id)
+        }
+
+        fn delete(&self, _peer_id: &str) -> Result<(), StoreError> {
+            Err(StoreError::Unavailable("delete failed".to_owned()))
+        }
+
+        fn list(&self) -> Result<Vec<PairedDevice>, StoreError> {
+            self.inner.list()
+        }
+    }
+
+    struct GatedStore {
+        inner: MemoryPairStore,
+        entered: std::sync::mpsc::Sender<()>,
+        release: Mutex<std::sync::mpsc::Receiver<()>>,
+    }
+
+    impl PairStore for GatedStore {
+        fn save(&self, peer_id: &str, record: &PairRecord) -> Result<(), StoreError> {
+            let _ = self.entered.send(());
+            let release = self.release.lock().unwrap();
+            let _ = release.recv();
+            self.inner.save(peer_id, record)
+        }
+
+        fn load(&self, peer_id: &str) -> Result<Option<PairRecord>, StoreError> {
+            self.inner.load(peer_id)
+        }
+
+        fn delete(&self, peer_id: &str) -> Result<(), StoreError> {
+            self.inner.delete(peer_id)
+        }
+
+        fn list(&self) -> Result<Vec<PairedDevice>, StoreError> {
+            self.inner.list()
         }
     }
 
@@ -758,6 +990,18 @@ mod tests {
                     }
                     Err(error) => return Err(error),
                 }
+            }
+        }
+        fn is_closed(&mut self, timeout: Duration) -> bool {
+            match self.recv(timeout) {
+                Ok(_) => false,
+                Err(error) => matches!(
+                    error.kind(),
+                    std::io::ErrorKind::UnexpectedEof
+                        | std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::BrokenPipe
+                ),
             }
         }
     }
@@ -924,7 +1168,13 @@ mod tests {
             .seal(br#"{"type":"ready","peer":"Pixel Test"}"#)
             .unwrap();
         client.send(&client_ready);
-        assert!(wait_until(Duration::from_secs(2), || store.len() == 1));
+        assert!(wait_until(Duration::from_secs(2), || {
+            store.len() == 1
+                && ui
+                    .events()
+                    .iter()
+                    .any(|event| event.kind == "paired" && event.saved == Some(true))
+        }));
 
         let stored = store.load("Pixel Test").unwrap().unwrap();
         assert_eq!(stored.secret, secret);
@@ -958,6 +1208,8 @@ mod tests {
         let guard = state.inner.lock().unwrap();
         assert!(guard.pairing.is_none());
         drop(guard);
+        // Unpair closes the open authenticated TCP session.
+        assert!(client.is_closed(Duration::from_secs(2)));
         state.shutdown();
     }
 
@@ -985,9 +1237,12 @@ mod tests {
                 .with_window(|window, _| window.attempts_remaining())
                 == 4
         }));
-        std::thread::sleep(Duration::from_millis(50));
+        assert!(wait_until(Duration::from_secs(2), || ui
+            .events()
+            .iter()
+            .any(|event| event.kind == "pairing_failed")));
         assert!(store.is_empty());
-        assert!(ui.events().is_empty());
+        assert!(ui.events().iter().all(|event| event.kind != "paired"));
         assert!(state.paired_devices().unwrap().is_empty());
         state.shutdown();
     }
@@ -1071,5 +1326,148 @@ mod tests {
         let store = MemoryPairStore::new();
         let record = PairRecord::new("Peer A", [1u8; 32], 0).unwrap();
         assert!(store.save("Peer B", &record).is_err());
+    }
+
+    #[test]
+    fn stale_paired_event_after_begin_or_unpair_is_not_persisted() {
+        let store = Arc::new(MemoryPairStore::new());
+        let state = AppState::new(store.clone(), test_config());
+        let ui = Arc::new(RecordingUi::default());
+        state.begin(ui.clone()).unwrap();
+        let old_id = {
+            let guard = state.inner.lock().unwrap();
+            guard.pairing.as_ref().unwrap().id
+        };
+        let weak = Arc::downgrade(&state.inner);
+        let ops = state.store_ops.clone();
+        state.begin(ui.clone()).unwrap();
+        handle_lan_event(
+            &weak,
+            &ops,
+            old_id,
+            ui.as_ref(),
+            LanEvent::Paired {
+                peer_id: "Stale Peer".to_owned(),
+                source: Ipv4Addr::LOCALHOST,
+                psk: [9u8; 32],
+            },
+        );
+        assert!(store.is_empty());
+        assert!(ui.events().is_empty());
+
+        let current_id = {
+            let guard = state.inner.lock().unwrap();
+            guard.pairing.as_ref().unwrap().id
+        };
+        state.unpair("Blocked Peer").unwrap();
+        handle_lan_event(
+            &weak,
+            &ops,
+            current_id,
+            ui.as_ref(),
+            LanEvent::Paired {
+                peer_id: "Blocked Peer".to_owned(),
+                source: Ipv4Addr::LOCALHOST,
+                psk: [8u8; 32],
+            },
+        );
+        assert!(store.is_empty());
+        let events = ui.events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, "pairing_failed");
+        assert!(events[0].message.as_deref().unwrap().contains("cancelled"));
+        state.shutdown();
+    }
+
+    #[test]
+    fn unpair_closes_active_session_even_when_store_delete_fails() {
+        let store = Arc::new(FailingDeleteStore {
+            inner: MemoryPairStore::new(),
+        });
+        let state = AppState::new(store.clone(), test_config());
+        let ui = Arc::new(RecordingUi::default());
+        let view = state.begin(ui.clone()).unwrap();
+        let endpoint = parse_endpoint(&view);
+        let secret: [u8; 32] = {
+            let guard = state.inner.lock().unwrap();
+            let runtime = guard.pairing.as_ref().unwrap();
+            runtime.shared.with_window(|window, _| {
+                let payload = window.qr_payload().unwrap();
+                ezcall_protocol::pair::parse_qr(&payload).unwrap()
+            })
+        };
+        let mut client = TestClient::connect(endpoint);
+        let central = CentralHello::generate();
+        client.send(&central.request());
+        let reply = client.recv(Duration::from_secs(2)).unwrap();
+        let mut session = central.accept(&secret, &reply).unwrap();
+        let _desktop_ready = client.recv(Duration::from_secs(2)).unwrap();
+        let client_ready = session
+            .seal(br#"{"type":"ready","peer":"Pixel Err"}"#)
+            .unwrap();
+        client.send(&client_ready);
+        assert!(wait_until(Duration::from_secs(2), || state
+            .status()
+            .map(|view| view.paired_peer.as_deref() == Some("Pixel Err"))
+            .unwrap_or(false)));
+
+        let error = state.unpair("Pixel Err").unwrap_err();
+        assert!(error.contains("delete failed"));
+        // Active session/runtime was closed despite the store error.
+        assert!(client.is_closed(Duration::from_secs(2)));
+        assert!(state.inner.lock().unwrap().pairing.is_none());
+        // The store still reports the record because deletion failed (no lie).
+        assert_eq!(store.list().unwrap().len(), 1);
+        assert!(state.unpair("bad\npeer").is_err());
+        state.shutdown();
+    }
+
+    #[test]
+    fn concurrent_save_and_unpair_are_serialized_without_stale_record() {
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let store = Arc::new(GatedStore {
+            inner: MemoryPairStore::new(),
+            entered: entered_tx,
+            release: Mutex::new(release_rx),
+        });
+        let state = AppState::new(store.clone(), test_config());
+        let ui = Arc::new(RecordingUi::default());
+        state.begin(ui.clone()).unwrap();
+        let runtime_id = {
+            let guard = state.inner.lock().unwrap();
+            guard.pairing.as_ref().unwrap().id
+        };
+        let weak = Arc::downgrade(&state.inner);
+        let ops = state.store_ops.clone();
+        let event_ui = ui.clone();
+        let event_thread = std::thread::spawn(move || {
+            handle_lan_event(
+                &weak,
+                &ops,
+                runtime_id,
+                event_ui.as_ref(),
+                LanEvent::Paired {
+                    peer_id: "Pixel Gated".to_owned(),
+                    source: Ipv4Addr::LOCALHOST,
+                    psk: [7u8; 32],
+                },
+            );
+        });
+        entered_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("save started");
+        let unpair_state = state.clone();
+        let unpair_thread = std::thread::spawn(move || unpair_state.unpair("Pixel Gated"));
+        // Let unpair block on the serialized store operation, then release.
+        std::thread::sleep(Duration::from_millis(50));
+        release_tx.send(()).unwrap();
+        event_thread.join().unwrap();
+        let result = unpair_thread.join().unwrap();
+        assert!(result.unwrap().is_empty());
+        assert!(store.list().unwrap().is_empty());
+        assert!(store.load("Pixel Gated").unwrap().is_none());
+        assert!(state.inner.lock().unwrap().pairing.is_none());
+        state.shutdown();
     }
 }

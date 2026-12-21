@@ -8,11 +8,19 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 use thiserror::Error;
+use zeroize::Zeroizing;
 
 pub const QR_PREFIX: &str = "xcall:v1:";
 pub const SECRET_LEN: usize = 32;
 pub const CODE_DIGITS: usize = 6;
 pub const NONCE_LEN: usize = 16;
+pub const MAX_PEER_ID_BYTES: usize = 128;
+
+/// Validate a peer identifier consistently across LAN, store and commands:
+/// 1..=128 UTF-8 bytes and no Unicode control characters.
+pub fn validate_peer_id(peer: &str) -> bool {
+    !peer.is_empty() && peer.len() <= MAX_PEER_ID_BYTES && !peer.chars().any(char::is_control)
+}
 
 /// `xcall:v1:<32 random bytes, unpadded Base64url>` (43 characters).
 pub fn encode_qr(secret: &[u8; SECRET_LEN]) -> String {
@@ -32,8 +40,8 @@ pub fn parse_qr(value: &str) -> Option<[u8; SECRET_LEN]> {
     {
         return None;
     }
-    let decoded = URL_SAFE_NO_PAD.decode(encoded).ok()?;
-    let secret: [u8; SECRET_LEN] = decoded.try_into().ok()?;
+    let decoded = Zeroizing::new(URL_SAFE_NO_PAD.decode(encoded).ok()?);
+    let secret: [u8; SECRET_LEN] = decoded.as_slice().try_into().ok()?;
     // Reject non-canonical encodings (trailing bits in the last character).
     if URL_SAFE_NO_PAD.encode(secret) != encoded {
         return None;

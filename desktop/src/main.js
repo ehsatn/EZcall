@@ -32,14 +32,6 @@
     cancelCode: document.getElementById("cancel-code"),
   };
 
-  const PHASE_TEXT = {
-    idle: "Starting",
-    waiting: "Waiting",
-    authenticated: "Paired",
-    expired: "Expired",
-    locked: "Locked",
-  };
-
   let view = null;
 
   function errorMessage(error) {
@@ -96,9 +88,11 @@
     view = next;
     const phase = next.phase || "idle";
     const waiting = gateApi.shouldShowCredentials(next);
+    const paired = gateApi.isPairedView(next);
+    const confirming = gateApi.isConfirmingPhase(phase) || (phase === "authenticated" && !paired);
     const terminal = gateApi.isTerminalPhase(phase) || !waiting;
 
-    els.phaseChip.textContent = PHASE_TEXT[phase] || phase;
+    els.phaseChip.textContent = gateApi.phaseLabel(next);
     els.phaseChip.dataset.phase = phase;
 
     if (waiting) {
@@ -110,9 +104,16 @@
       if (includeQr && next.qrSvg) {
         // SVG is generated locally by the Rust backend from the pairing payload.
         els.qrHost.innerHTML = next.qrSvg;
+        els.qrPlaceholder.hidden = true;
+      } else if (els.qrHost.childElementCount > 0) {
+        els.qrPlaceholder.hidden = true;
+      } else {
+        // Returning from a failed confirmation hides the old QR; keep the
+        // placeholder visible until a new code is generated.
+        els.qrPlaceholder.hidden = false;
+        els.qrPlaceholder.textContent = "QR hidden — use the 6-digit code or New code";
       }
       els.qrFrame.classList.remove("is-dimmed");
-      els.qrPlaceholder.hidden = true;
       els.hint.textContent = "Scan the QR with EZcall on Android, or type the code below.";
       els.statusTitle.textContent = "Waiting for Android";
       els.statusCopy.textContent =
@@ -121,14 +122,14 @@
       els.newCode.textContent = "New code";
       els.cancelCode.disabled = false;
     } else {
-      // Terminal states (or any non-waiting view): never keep QR, code or nonce in the DOM.
+      // Terminal/confirming states: never keep QR, code or nonce in the DOM.
       clearCredentialDom();
       els.code.textContent = "—";
       els.attempts.textContent = "—";
       els.qrFrame.classList.add("is-dimmed");
       els.qrPlaceholder.hidden = false;
 
-      if (phase === "authenticated") {
+      if (paired) {
         els.qrPlaceholder.textContent = "Paired";
         els.hint.textContent = "A phone authenticated this window.";
         els.statusTitle.textContent = "Phone paired";
@@ -136,6 +137,15 @@
           next.note || "This pairing window is closed. Start a new code to pair another phone.";
         els.pulse.className = "pulse is-done";
         els.newCode.textContent = "Pair another";
+        els.cancelCode.disabled = false;
+      } else if (confirming) {
+        els.qrPlaceholder.textContent = "Confirming";
+        els.hint.textContent = "Waiting for the phone to finish the secure link handshake.";
+        els.statusTitle.textContent = "Confirming secure link";
+        els.statusCopy.textContent =
+          next.note || "Keep both devices on the same network while pairing completes.";
+        els.pulse.className = "pulse";
+        els.newCode.textContent = "New code";
         els.cancelCode.disabled = false;
       } else if (phase === "expired") {
         els.qrPlaceholder.textContent = "Code expired";
@@ -174,8 +184,7 @@
     if (!view || !gateApi.shouldShowCredentials(view) || typeof view.expiresAtMs !== "number") {
       els.bar.style.width = "0%";
       els.bar.classList.remove("is-low");
-      els.countdown.textContent =
-        view && view.phase === "expired" ? "Expired" : "Waiting for a phone";
+      els.countdown.textContent = gateApi.countdownText(view);
       return;
     }
     const remaining = Math.max(0, view.expiresAtMs - Date.now());
@@ -300,12 +309,12 @@
   }
 
   async function poll() {
-    if (!invoke || !gateApi.shouldShowCredentials(view)) return;
+    if (!invoke || !gateApi.shouldKeepPolling(view)) return;
     const token = gate.startPoll();
     try {
       const next = await call("pairing_status");
       if (!gate.accept(token)) return; // stale or out-of-order response
-      if (gateApi.shouldShowCredentials(next)) {
+      if (gateApi.shouldKeepPolling(next)) {
         view = Object.assign({}, view, next);
         render(view, false);
       } else {

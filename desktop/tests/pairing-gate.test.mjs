@@ -51,3 +51,44 @@ test("terminal phases hide credentials even if a backend view sets active", () =
   assert.equal(shouldShowCredentials({ active: false, phase: "waiting" }), false);
   assert.equal(shouldShowCredentials(null), false);
 });
+
+test("polling continues while confirming and stops at terminal states", () => {
+  const { shouldKeepPolling, isConfirmingPhase } = require("../src/pairing-gate.js");
+  assert.equal(shouldKeepPolling({ phase: "waiting", active: true }), true);
+  assert.equal(shouldKeepPolling({ phase: "confirming", active: true }), true);
+  assert.equal(isConfirmingPhase("confirming"), true);
+  assert.equal(shouldKeepPolling({ phase: "authenticated", active: false }), false);
+  assert.equal(shouldKeepPolling({ phase: "expired" }), false);
+  assert.equal(shouldKeepPolling({ phase: "locked" }), false);
+  assert.equal(shouldKeepPolling({ phase: "idle" }), false);
+  assert.equal(shouldKeepPolling(null), false);
+});
+
+test("paired label requires pairedPeer and saved metadata", () => {
+  const { isPairedView, phaseLabel } = require("../src/pairing-gate.js");
+  assert.equal(isPairedView({ phase: "authenticated" }), false);
+  assert.equal(isPairedView({ phase: "authenticated", pairedPeer: "" , saved: true }), false);
+  assert.equal(isPairedView({ phase: "authenticated", pairedPeer: "Pixel 9" }), false);
+  assert.equal(isPairedView({ phase: "authenticated", pairedPeer: "Pixel 9", saved: true }), true);
+  assert.equal(isPairedView({ phase: "authenticated", pairedPeer: "Pixel 9", saved: false }), true);
+  assert.equal(isPairedView({ phase: "confirming", pairedPeer: "Pixel 9", saved: true }), false);
+  assert.equal(phaseLabel({ phase: "confirming" }), "Confirming");
+  assert.equal(phaseLabel({ phase: "authenticated" }), "Confirming");
+  assert.equal(phaseLabel({ phase: "authenticated", pairedPeer: "Pixel 9", saved: true }), "Paired");
+  assert.equal(phaseLabel({ phase: "locked" }), "Locked");
+});
+
+test("countdown/label text is accurate for terminal and confirming views", () => {
+  const { countdownText } = require("../src/pairing-gate.js");
+  assert.equal(countdownText({ phase: "waiting", active: true }), "Waiting for a phone");
+  assert.equal(countdownText({ phase: "confirming" }), "Confirming secure link…");
+  assert.equal(countdownText({ phase: "authenticated" }), "Confirming secure link…");
+  assert.equal(
+    countdownText({ phase: "authenticated", pairedPeer: "Pixel 9", saved: true }),
+    "Paired"
+  );
+  assert.equal(countdownText({ phase: "expired" }), "Expired");
+  assert.equal(countdownText({ phase: "locked" }), "Locked");
+  assert.equal(countdownText({ phase: "idle" }), "Not pairing");
+  assert.equal(countdownText(null), "Waiting for a phone");
+});

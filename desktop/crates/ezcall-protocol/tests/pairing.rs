@@ -99,7 +99,7 @@ fn discovery_beacon_never_leaks_secret_or_code() {
     assert!(!json.contains("11111111111"));
     assert!(!json.contains(&encode_qr(&[0x11u8; 32])));
     assert!(!json.contains("123456"));
-    assert_eq!(Some(beacon.nonce.clone()), window.nonce_b64());
+    assert_eq!(beacon.nonce, window.nonce_b64().unwrap().as_str());
     assert_eq!(pair::LanBeacon::from_json(&json), Some(beacon));
 
     assert!(pair::LanBeacon::from_json(
@@ -231,36 +231,51 @@ fn run_short_code(
     code: &str,
     nonce: &[u8; 16],
     now: u64,
-) -> Result<([u8; 32], bool), PairingError> {
+) -> Result<([u8; 32], bool, u64), PairingError> {
     let (client, client_msg) = ShortCodeClient::start(code, nonce).unwrap();
     let server_msg = window.short_code_start(now)?;
     let done = client.finish(&server_msg).unwrap();
     let accepted = window.short_code_finish(&client_msg, &done.confirm, now)?;
     let verified = done.verify_desktop(&accepted.server_confirm);
-    Ok((accepted.psk, verified))
+    Ok((accepted.psk, verified, accepted.confirmation_id))
 }
 
 #[test]
 fn short_code_pake_authenticates_without_sending_the_code() {
     let mut window = fixed_window(1_000);
     let nonce = *window.nonce().unwrap();
-    let (psk, server_verified) = run_short_code(&mut window, "123456", &nonce, 1_001).unwrap();
+    let (psk, server_verified, confirmation_id) =
+        run_short_code(&mut window, "123456", &nonce, 1_001).unwrap();
     assert!(server_verified);
     // Not equal to the QR secret; the code path yields an independent,
     // per-handshake PSK (SPAKE2 is randomized).
     assert_ne!(psk, [0x11u8; 32]);
+    // PAKE success is only pending until the transport confirms the link and
+    // mutual ready exchange; credentials are hidden in the meantime.
+    assert_eq!(window.phase(), PairingPhase::Confirming);
+    assert_credentials_hidden(&window);
+    assert_eq!(
+        window
+            .complete_short_code_confirmation(confirmation_id + 1, 1_002)
+            .unwrap_err(),
+        PairingError::NotConfirming
+    );
+    assert_eq!(window.phase(), PairingPhase::Confirming);
+    window
+        .complete_short_code_confirmation(confirmation_id, 1_003)
+        .unwrap();
     assert_eq!(window.phase(), PairingPhase::Authenticated);
     assert_credentials_hidden(&window);
     // Single use.
     assert_eq!(
-        run_short_code(&mut window, "123456", &nonce, 1_002).unwrap_err(),
+        run_short_code(&mut window, "123456", &nonce, 1_004).unwrap_err(),
         PairingError::NotWaiting
     );
     // Two separate handshakes derive different keys.
     let mut a = fixed_window(0);
     let mut b = fixed_window(0);
-    let (psk_a, _) = run_short_code(&mut a, "123456", &nonce, 1).unwrap();
-    let (psk_b, _) = run_short_code(&mut b, "123456", &nonce, 1).unwrap();
+    let (psk_a, _, _) = run_short_code(&mut a, "123456", &nonce, 1).unwrap();
+    let (psk_b, _, _) = run_short_code(&mut b, "123456", &nonce, 1).unwrap();
     assert_ne!(psk_a, psk_b);
 }
 
@@ -317,6 +332,10 @@ fn short_code_handshake_edge_cases() {
         .short_code_finish(&client_msg, &done.confirm, 1_004)
         .unwrap();
     assert!(done.verify_desktop(&accepted.server_confirm));
+    assert_eq!(window.phase(), PairingPhase::Confirming);
+    window
+        .complete_short_code_confirmation(accepted.confirmation_id, 1_005)
+        .unwrap();
     assert_eq!(window.phase(), PairingPhase::Authenticated);
 
     // Malformed PAKE finish consumes one attempt and ends that handshake
@@ -370,8 +389,8 @@ fn short_code_handshake_edge_cases() {
 fn fresh_random_windows_are_unique_and_well_formed() {
     let a = PairingWindow::new(0);
     let b = PairingWindow::new(0);
-    assert_ne!(a.qr_payload(), b.qr_payload());
-    assert_ne!(a.nonce_b64(), b.nonce_b64());
+    assert_ne!(a.qr_payload().as_deref(), b.qr_payload().as_deref());
+    assert_ne!(a.nonce_b64().as_deref(), b.nonce_b64().as_deref());
     let qr = a.qr_payload().unwrap();
     let code = a.code_display().unwrap();
     let nonce = a.nonce_b64().unwrap();
@@ -379,12 +398,12 @@ fn fresh_random_windows_are_unique_and_well_formed() {
     assert_eq!(code.len(), 6);
     assert_eq!(a.attempts_remaining(), 5);
     assert_eq!(a.phase(), PairingPhase::Waiting);
-    assert!(parse_qr(&qr).is_some());
-    assert!(parse_code(&code).is_some());
-    assert!(parse_nonce(&nonce).is_some());
+    assert!(parse_qr(qr.as_str()).is_some());
+    assert!(parse_code(code.as_str()).is_some());
+    assert!(parse_nonce(nonce.as_str()).is_some());
     // Both generated 6-digit codes are valid and parseable (avoid asserting
     // they differ: a 1-in-a-million collision is not a bug).
-    assert!(parse_code(&b.code_display().unwrap()).is_some());
+    assert!(parse_code(b.code_display().unwrap().as_str()).is_some());
 }
 
 #[test]
@@ -448,4 +467,89 @@ fn short_code_slots_are_isolated_per_peer_and_bounded() {
         window.short_code_start_for("", 2_003, 4).unwrap_err(),
         PairingError::InvalidSlot
     );
+}
+
+#[test]
+fn failed_link_confirmation_returns_to_waiting_and_consumes_attempt() {
+    let mut window = fixed_window(1_000);
+    let nonce = *window.nonce().unwrap();
+    let (_, _, confirmation_id) = run_short_code(&mut window, "123456", &nonce, 1_001).unwrap();
+    assert_eq!(window.phase(), PairingPhase::Confirming);
+    // A failed P-256 link/ready consumes one attempt and lets the window retry.
+    assert_eq!(
+        window
+            .abort_short_code_confirmation(confirmation_id, 1_002)
+            .unwrap_err(),
+        PairingError::Rejected
+    );
+    assert_eq!(window.phase(), PairingPhase::Waiting);
+    assert_eq!(window.attempts_remaining(), 4);
+    assert!(window.code_display().is_some());
+    assert!(window.qr_payload().is_some());
+    // Stale confirmation tokens cannot complete or abort a new handshake.
+    assert_eq!(
+        window
+            .complete_short_code_confirmation(confirmation_id, 1_003)
+            .unwrap_err(),
+        PairingError::NotConfirming
+    );
+    assert_eq!(
+        window
+            .abort_short_code_confirmation(confirmation_id, 1_004)
+            .unwrap_err(),
+        PairingError::NotConfirming
+    );
+    // Retry succeeds and can be confirmed.
+    let (_, _, retry_id) = run_short_code(&mut window, "123456", &nonce, 1_005).unwrap();
+    window
+        .complete_short_code_confirmation(retry_id, 1_006)
+        .unwrap();
+    assert_eq!(window.phase(), PairingPhase::Authenticated);
+}
+
+#[test]
+fn aborting_confirmations_locks_and_expiry_clears_confirming_window() {
+    let mut window = fixed_window(2_000);
+    let nonce = *window.nonce().unwrap();
+    for attempt in 1..=4 {
+        let (_, _, id) = run_short_code(&mut window, "123456", &nonce, 2_000 + attempt).unwrap();
+        assert_eq!(
+            window
+                .abort_short_code_confirmation(id, 2_000 + attempt)
+                .unwrap_err(),
+            PairingError::Rejected
+        );
+        assert_eq!(window.phase(), PairingPhase::Waiting);
+        assert_eq!(window.attempts_remaining(), 5 - attempt as u8);
+    }
+    let (_, _, id) = run_short_code(&mut window, "123456", &nonce, 2_005).unwrap();
+    assert_eq!(
+        window.abort_short_code_confirmation(id, 2_005).unwrap_err(),
+        PairingError::Locked
+    );
+    assert_eq!(window.phase(), PairingPhase::Locked);
+    assert_credentials_hidden(&window);
+
+    let mut expiring = fixed_window(3_000);
+    let nonce = *expiring.nonce().unwrap();
+    let (_, _, id) = run_short_code(&mut expiring, "123456", &nonce, 3_001).unwrap();
+    assert_eq!(expiring.phase(), PairingPhase::Confirming);
+    expiring.refresh(3_000 + 180_000);
+    assert_eq!(expiring.phase(), PairingPhase::Expired);
+    assert_credentials_hidden(&expiring);
+    assert_eq!(
+        expiring
+            .complete_short_code_confirmation(id, 3_000 + 180_001)
+            .unwrap_err(),
+        PairingError::Expired
+    );
+}
+
+#[test]
+fn peer_validation_rejects_control_characters_and_oversize() {
+    assert!(pair::validate_peer_id("Pixel 9"));
+    assert!(!pair::validate_peer_id(""));
+    assert!(!pair::validate_peer_id(&"p".repeat(129)));
+    assert!(!pair::validate_peer_id("bad\npeer"));
+    assert!(!pair::validate_peer_id("bad\0peer"));
 }

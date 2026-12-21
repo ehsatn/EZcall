@@ -23,8 +23,8 @@ desktop/
 │   ├── src/lan.rs                 # Private-IPv4 listener, UDP beacon, framed transport
 │   └── tests/                     # Shared protocol vectors + pairing + LAN tests
 ├── src-tauri/
-│   ├── src/lib.rs                 # Tauri commands, state, pairing event bridge
-│   ├── src/keychain.rs            # OS keychain records + public peer index
+│   ├── src/lib.rs                 # Async Tauri commands, state, serialized persistence
+│   ├── src/keychain.rs            # OS keychain records, locked public peer index
 │   ├── src/store.rs               # PairStore trait, keychain store, in-memory test store
 │   ├── capabilities/default.json  # Minimal capability allowlist (unchanged)
 │   └── tauri.conf.json            # Restrictive CSP, local-only window (unchanged)
@@ -110,28 +110,45 @@ desktop/
   allowed only through the explicit test-only `allow_loopback` config flag.
 - **Discovery**: a UDP socket per interface sends the `LanBeacon` JSON to the
   interface subnet broadcast address on UDP port `8765` every second while the
-  window is `Waiting`. It stops as soon as the window leaves `Waiting`.
+  window is `Waiting`. While confirming a short-code link it pauses broadcasts
+  without exiting, and resumes if the link fails back to `Waiting`; it exits on
+  `Authenticated`, `Expired` or `Locked`. The beacon loop sleeps in slices
+  bounded by `BEACON_SLEEP_SLICE` (20 ms), so shutdown/stop latency is about one
+  slice rather than necessarily the full beacon interval, and stopping is
+  cooperative (not an instant interrupt of an in-progress `send_to`).
 - **Framing and limits**: every TCP message is one `Wire.frame` (4-byte
   big-endian length `1..=65,536`), with a 256-byte cap on handshake bodies.
   Connection caps: 16 total, 2 per source. Per-source connection rate: 10 per
   10 s. Handshake failure limit: 3 per source per 60 s, then the source is
   blocked for 60 s. Per-connection frame rate: 64 per 1 s. Handshake timeout:
-  5 s; idle paired-session timeout: 30 s. All defaults are in `LanConfig` and
-  are overridable in tests.
+  5 s, enforced as one absolute deadline anchored at accept time across every
+  handshake frame/stage read and write (not reset per frame); idle paired
+  session timeout: 30 s per frame. Per-source limit maps are pruned after a
+  retention window (max configured window/block duration + 60 s) and bounded to
+  1024 tracked sources. All defaults are in `LanConfig` and overridable in
+  tests. Source-failure/attempt accounting includes QR hello/ready send
+  failures, PAKE reply/accept write failures, invalid/malformed messages and
+  ready rejections.
 - **TCP handshake tags** (all inside frames):
   - `0x01 || c` (66/82/98-byte v1 central hello): desktop replies
     `0x02 || s || mac` with `make_hello` using the QR secret, then sends its
     sealed `{"type":"ready"}` session frame and expects the phone's sealed
     `ready`.
   - `0x10`: request the public session nonce for manual `IP:port` entry when
-    discovery is blocked. Reply `0x11 || nonce(16)` while waiting.
+    discovery is blocked. Reply `0x11 || nonce(16)` while waiting. At most one
+    request is allowed per connection; a repeat gets `0x7f` error
+    `repeated-info`, counts as a source failure, and closes the connection.
   - `0x20 || client_pake(33) || [peer ids utf8 1..=128]` → desktop joins/
     starts a per-peer PAKE slot and replies `0x21 || server_pake(33)`.
   - `0x22 || len(1 = 33) || client_pake(33) || client_confirm(32)` → desktop
     verifies the code confirmation and replies `0x23 || server_confirm(32)`.
-    The phone then runs the v1 P-256 link handshake on the same connection
-    using the PAKE-derived PSK (`0x01` → `0x02`, then sealed `ready` both ways).
-  - `0x7f || reason` (≤128 UTF-8 bytes): readable error before close.
+    The window enters the non-terminal confirming stage; the phone then runs
+    the v1 P-256 link handshake on the same connection using the PAKE-derived
+    PSK (`0x01` → `0x02`, then sealed `ready` both ways). Only after mutual
+    `ready` does the desktop mark the window authenticated and emit `Paired`.
+  - `0x7f || reason` (≤128 UTF-8 bytes): readable error before close; the
+    message is truncated only on a UTF-8 character boundary so multibyte text
+    cannot panic.
 - **Session channel**: after mutual `ready`, the connection stays open as an
   authenticated JSON channel over `Session` sealed frames. `{"type":"ping","id":"…"}`
   is answered with `{"type":"pong","id":"…"}`; unknown types are ignored and
@@ -144,21 +161,57 @@ desktop/
 ### Paired record persistence boundary
 
 The LAN module emits `LanEvent::Paired { peer_id, source, psk }` only after the
-peer's authenticated `ready` frame succeeds (which also proves the phone
-received the desktop's confirmation / link reply). `src-tauri` handles that
-event by building a `PairRecord` and saving it through the injected `PairStore`
-trait (`KeychainStore` in production, `MemoryPairStore` in tests). Failed
-handshakes never emit `Paired` and never touch the store. Store failures are
-reported in the UI/event (`saved: false` plus a readable message) instead of
-faking persistence. Pairing events are scoped to the runtime id so a stale
-connection from an old window cannot persist after a new code was generated.
+peer's authenticated `ready` frame succeeds and the pairing window transitions
+to `Authenticated` (which also proves the phone received the desktop's
+confirmation / link reply). `src-tauri` handles that event by building a
+`PairRecord` and saving it through the injected `PairStore` trait
+(`KeychainStore` in production, `MemoryPairStore` in tests). Failed PAKE/link/
+ready handshakes emit `PairingFailed` and never emit `Paired` or touch the
+store. Store failures are reported in the UI/event (`saved: false` plus a
+readable message) instead of faking persistence.
+
+Persistence is serialized: `AppState` has a dedicated `store_ops` mutex that
+covers every `PairStore` save/delete plus the runtime-id and tombstone checks.
+A `Paired` event verifies the runtime is still current and that the peer was
+not unpaired inside that serialized section before writing; a begin/cancel/
+unpair cannot mutate the runtime check in between. After a blocking save, the
+runtime is re-checked and a record written while the window expired/dropped is
+deleted. `unpair` marks a per-runtime tombstone and removes/closes the active
+session before/when the store delete runs, so an in-flight save cannot
+re-create the record and the TCP session is still closed even if the delete or
+index repair fails (the command still returns the error honestly). Pairing
+events are also scoped by runtime id so a connection from an old window cannot
+persist after a new code is generated. `LanServer::shutdown()` joins are always
+performed outside the lifecycle/inner/state mutexes to avoid deadlock with LAN
+event threads.
 
 The keychain stores one record per peer under service `app.ezcall.desktop`
 (account `pair:<peer>`) and a public peer-id index under `pairs:index` so
-`paired_devices` can list metadata without exposing secrets. `pairing_unpair`
-deletes the record and index entry and closes an active session for that peer.
-Keychain/index consistency is best-effort prototype code (rollback on index
-write failure).
+`paired_devices` can list metadata without exposing secrets in its return
+value. `pairing_unpair` deletes the record and index entry and closes an active
+session for that peer. Save/delete/index read-modify-write is protected by a
+process-local mutex in `keychain.rs` (not a cross-process lock). `save` reads
+any prior credential before overwriting: on index write failure it restores the
+prior record exactly, and for a new peer it only deletes the newly written
+credential. `delete` removes the credential then repairs the index; if index
+repair fails, `load`/`list` still reject/skip mismatched or missing records so
+stale index entries are filtered, and a later delete repairs the index.
+Record load verifies `record.peer == peer_id`, and list skips stale/mismatched/
+corrupt entries. Peer ids are consistently validated across LAN, keychain,
+store and commands as `1..=128` UTF-8 bytes with no control characters.
+Different secrets under the same display peer name are rejected with a readable
+`DuplicatePeer` error instead of silently overwriting the earlier device;
+re-saving the identical secret is idempotent. Because the protocol carries only
+a display name (no stable device id yet), re-pairing a phone under a name that
+already exists requires unpairing it first.
+
+`paired_devices` currently loads each indexed record to verify `record.peer`
+and read `created_at_ms`; at prototype scale (max 256 indexed peers) this is
+acceptable, and storing public metadata directly in the index to avoid loading
+secrets is a future optimization. Keychain I/O and LAN server shutdown in Tauri
+commands run on Tauri's blocking worker pool (`spawn_blocking`) instead of the
+UI/async thread; locks are never held across an `.await`, and capabilities are
+unchanged.
 
 ## Pairing UX
 
@@ -177,17 +230,24 @@ write failure).
    require generating a new window/credential. The current window is cancelled
    and its secret zeroized when replaced.
 5. QR, code, nonce and beacon data are exposed **only while `Waiting`**. On
+   `Confirming` credentials are hidden but the window is not terminal; on
    `Authenticated`, `Expired` or `Locked` the protocol window zeroizes secret,
-   code and nonce immediately; Tauri returns terminal fields `None` and the
-   frontend clears the QR SVG, code and nonce from the DOM. Poll responses are
-   generation/sequence-guarded so stale responses cannot restore credentials or
-   overwrite a newer window. Expired/locked windows stop and drop the LAN server;
-   an authenticated session stays available for its authenticated ping channel
-   until the next begin/cancel/unpair.
+   code and nonce immediately. Tauri returns terminal fields `None` (confirming
+   also returns no credential fields) and the frontend clears the QR SVG, code
+   and nonce from the DOM. Poll responses are generation/sequence-guarded so
+   stale responses cannot restore credentials or overwrite a newer window.
+   The frontend keeps polling while `confirming`, shows `Confirming secure
+   link…` rather than `Paired`, and only renders `Paired` when the view is
+   `authenticated` with non-empty `pairedPeer` and a `saved` boolean; countdown/
+   label text is explicit for `confirming`/`authenticated`/`locked`/`expired`/
+   `idle`. Expired/locked windows stop and drop the LAN server; an authenticated
+   session stays available for its authenticated ping channel until the next
+   begin/cancel/unpair.
 6. The **Paired devices** card lists keychain-backed peers and provides
    **Unpair**. Tauri emits `pairing-event` (`paired` with `saved` and message, or
    `pairing_failed`) and the UI also polls; notices show readable errors such as
-   a missing keychain or listener failure.
+   a missing keychain or listener failure. Pairing is shown as complete only
+   after mutual ready and the persistence attempt reports its outcome.
 
 ### Short-code / PAKE security notes
 
@@ -213,27 +273,40 @@ write failure).
 ## Security model
 
 - **No secrets committed.** Pairing secrets exist in memory only while a
-  window is open, are zeroized when the window leaves `Waiting`, and are
-  zeroized on drop/replacement. Discovery packets and the peer index contain no
-  secrets.
+  window is open, are hidden from callers outside `Waiting`, and are zeroized
+  on `Authenticated`/`Expired`/`Locked` and on drop/replacement. While
+  `Confirming` the secret/code/nonce are retained but hidden only so a failed
+  link attempt can return to `Waiting` (expiry still zeroizes them). Discovery
+  packets and the peer index contain no secrets.
 - **Keychain persistence**: `keychain.rs` stores versioned JSON records
   (Base64url secret, optional `next` rotation key) per peer via `keyring`:
   Linux Secret Service over D-Bus, macOS Keychain, Windows Credential Manager.
-  Peer ids must be `1..=128` UTF-8 bytes; `PairRecord::new`/`encode`/`decode`
-  reject invalid peers or malformed `next` keys; `save` requires
-  `record.peer == peer_id` before touching the OS. Secret-bearing keychain
-  strings and decoded buffers use `Zeroizing`. Unit tests inject
-  `MemoryPairStore` and never access the real OS keychain.
+  Peer ids must be `1..=128` UTF-8 bytes with no control characters;
+  `PairRecord::new`/`encode`/`decode` reject invalid peers or malformed `next`
+  keys; `save` requires `record.peer == peer_id` before touching the OS.
+  Secret-bearing keychain strings and decoded buffers use `Zeroizing`. Unit
+  tests inject `MemoryPairStore`/a fake keychain backend and never access the
+  real OS keychain.
 - **Zeroization coverage and gaps:** `DerivedKeys` derives
   `Zeroize`/`ZeroizeOnDrop`; `derive_keys` wipes temporary salt/PRK buffers;
   `Session::from_keys` wipes the `DerivedKeys` struct after copying; session
   and audio keys wipe on drop; pairing secret/code/nonce clear on terminal
-  states; `LanEvent::Paired` zeroizes its PSK on drop; `PairRecord`/decoded
-  buffers zeroize. Gaps: `spake2::Spake2` does not implement `Zeroize` (dropped
-  without guaranteed wipe; slot nonces are public), `hkdf` internal HMAC state
-  is not wipeable via its public API, and `keyring`/OS keychain internals and
-  serde's parsed string buffers are outside our control (we zeroize our
-  encoded/decoded copies).
+  states; `PairingWindow` accessors return `Zeroizing<String>` for QR payload,
+  code display and nonce text; `parse_qr` decodes into `Zeroizing<Vec<u8>>` and
+  `verify_qr` wraps its parsed candidate; `PairRecord::encode` zeroizes the
+  temporary Base64url strings in its wire document and `decode` zeroizes its
+  wire copies; keychain raw/encoded values use `Zeroizing`;
+  `LanEvent::Paired` zeroizes its PSK on drop; `PairRecord` zeroizes on drop;
+  Tauri's `PairingView` credential/QR fields (`code`, `nonce`, `qr_svg`) are
+  `Zeroizing<String>` and wipe on backend drop.
+  Remaining gaps we cannot fully control: Tauri IPC JSON serialization copies,
+  the webview's JavaScript strings and DOM nodes/SVG needed to display the QR
+  and code, the `ShortCodeAccepted` PSK copied into the LAN event before the
+  event drops, `spake2::Spake2` (does not implement `Zeroize`; dropped without
+  guaranteed wipe; slot nonces are public), `hkdf` internal HMAC state, serde/
+  JSON parse allocations, `keyring`/OS keychain/Secret Service internals, and
+  compiler copies/registers. Zeroization here is best-effort defense in depth,
+  not a guarantee against heap inspection or a compromised OS.
 - **Monotonic TTL:** `PairingWindow` requires monotonic milliseconds;
   `SharedPairing` anchors `Instant` at window creation and computes
   `created_at_ms + elapsed`, so wall-clock changes cannot extend or shorten a
@@ -250,9 +323,11 @@ write failure).
   `pairing_unpair`.
 - **Network hardening**: only private/link-local IPv4 bind/source addresses
   (loopback only in tests); framed size limits; connection caps and per-source
-  rate/failure blocks; handshake/idle timeouts; constant-time proof/MAC/tag
-  comparisons; session closes on any auth/counter failure; stream bytes are
-  bounded and malformed frames reject.
+  rate/failure blocks with pruned/bounded per-source state; one absolute
+  handshake deadline from accept across all stages and writes; one `0x10`
+  nonce request per connection; UTF-8-safe error truncation; consistent peer-id
+  validation; constant-time proof/MAC/tag comparisons; session closes on any
+  auth/counter failure; stream bytes are bounded and malformed frames reject.
 - **Production signing/packaging is separate.** Bundling is disabled
   (`bundle.active = false`); code signing, notarization, installer hardening
   and update signing are out of scope.
@@ -261,7 +336,7 @@ write failure).
 
 | Transport | Status | Notes |
 | --- | --- | --- |
-| LAN (same Wi-Fi / private network) | **Implemented prototype** | TCP listener on private/link-local IPv4 interfaces with ephemeral port, UDP discovery beacon (version/name/port/nonce), framed v1 P-256 handshake, SPAKE2 short-code handshake, `Session` sealed `ready`/`ping` channel, keychain persistence boundary. |
+| LAN (same Wi-Fi / private network) | **Implemented prototype** | TCP listener on private/link-local IPv4 interfaces with ephemeral port, UDP discovery beacon (version/name/port/nonce), framed v1 P-256 handshake, SPAKE2 short-code handshake with a pending confirmation stage until mutual `ready`, `Session` sealed `ready`/`ping` channel, serialized keychain persistence boundary. |
 | Android hotspot | Same LAN layer | Desktop binds its private interface; Android connects to the desktop endpoint over the hotspot subnet. Manual IP:port fallback uses `0x10`/`0x11` for the nonce. No BLE peripheral assumption. |
 | Internet WebRTC relay | Later | Reuse the same v1 handshake/session over an encrypted DataChannel; signaling room sees only opaque ids/ciphertext. Not implemented. |
 
@@ -275,13 +350,13 @@ Tested from `desktop/` with Rust 1.100.1:
 ```sh
 cd desktop
 
-# Protocol crate (no Tauri/webkit needed) — 32 tests
+# Protocol crate (no Tauri/webkit needed) — 47 tests
 cargo test -p ezcall-protocol --offline
 
-# Tauri app library tests — 13 tests (state, persistence boundary, views, store/keychain)
+# Tauri app library tests — 21 tests (state, persistence boundary, views, store/keychain)
 cargo test -p ezcall-desktop --lib --offline
 
-# Frontend stale-response gate tests — 5 tests (no npm install needed)
+# Frontend state/polling gate tests — 8 tests (no npm install needed)
 node --test tests/pairing-gate.test.mjs
 
 # Formatting check
@@ -293,20 +368,31 @@ cargo check -p ezcall-desktop --offline
 
 Current environment results:
 
-- `cargo test -p ezcall-protocol --offline`: **32 passed** (10 vector tests,
-  11 pairing tests, 11 LAN tests). Vectors read from `../tests/protocol-v1.json`
-  and `../tests/protocol-scenario.json`. LAN tests cover private-IP filtering
-  and non-LAN bind refusal, UUID beacon privacy/no secrets, QR handshake +
-  paired event + ping/pong, wrong-key rejection and attempt consumption,
-  manual-info + SPAKE2 short-code flow, wrong code rejection, busy slot
-  isolation, handshake timeout/source rate limiting, per-source connection cap,
-  idle expiry, and per-connection frame flooding.
-- `cargo test -p ezcall-desktop --lib --offline`: **13 passed** (protocol
+- `cargo test -p ezcall-protocol --offline`: **47 passed** (2 LAN unit tests
+  + 10 vector tests + 14 pairing tests + 21 LAN integration tests). Vectors read
+  from `../tests/protocol-v1.json` and `../tests/protocol-scenario.json`. LAN
+  tests cover private-IP filtering and non-LAN bind refusal, beacon privacy/no
+  secrets, QR handshake + paired event + ping/pong, wrong-key rejection and
+  attempt consumption, manual-info + SPAKE2 short-code flow, pending
+  confirmation stage, PAKE link/ready failures returning to Waiting with
+  `PairingFailed`, wrong code rejection, busy slot isolation, distinct
+  loopback-source slot isolation, handshake absolute deadline/single-info-request
+  loop prevention, source rate/blocking/recovery, total and per-source
+  connection caps, malformed/oversized frames/unknown tags, expiry and lockout,
+  idle expiry, wrong-QR drop accounting, UTF-8-safe error truncation, and
+  per-connection frame flooding.
+- `cargo test -p ezcall-desktop --lib --offline`: **21 passed** (protocol
   view gating, monotonic elapsed mapping, keychain record/index validation,
-  in-memory store round trip/list/delete, loopback listener start with real
-  endpoint, QR persistence only after authenticated ready, failed handshake no
-  persistence, keychain failure reporting, unpair, cancel/replace server).
-- `node --test tests/pairing-gate.test.mjs`: **5 passed**.
+  failure-injected keychain rollback/delete/mismatch/duplicate tests, concurrent
+  index save/delete, in-memory store round trip/list/delete/duplicate/mismatch,
+  loopback listener start with real endpoint, QR persistence only after
+  authenticated ready, failed handshake no persistence/no paired event, stale
+  runtime-id/tombstone save rejection, concurrent save/unpair serialization,
+  keychain failure reporting, unpair closing an active session even when delete
+  fails, unpair/cancel/replace server).
+- `node --test tests/pairing-gate.test.mjs`: **8 passed** (stale-response gate
+  plus confirming polling, paired-view metadata gating and terminal countdown
+  text mapping).
 - `cargo fmt --all -- --check`: clean.
 - `cargo check -p ezcall-desktop`: passed with Tauri 2.13.1 and
   webkit2gtk 2.52.6 / GTK 3.24.41 present.
@@ -357,7 +443,9 @@ persistence.
 - **Paired reconnect is not wired yet.** App-paired records are persisted and
   listed, but a future connection does not yet authenticate against the stored
   keychain secret (QR/tag selection, rotation/rekey, stored-device handshake).
-  Pairing a known phone again creates a fresh window and replaces its record.
+  Because the ready frame carries only a display name, saving a different
+  secret under an existing peer name is rejected; unpair the old record first
+  to re-pair under the same name (or use distinct display names).
 - **Short-code PAKE is not constant-time audited** (SPAKE2 0.4 + Ed25519) and
   the window has a global 5-attempt lockout; see the security notes above.
 - **Discovery is periodic UDP broadcast only.** There is no query responder or
@@ -365,9 +453,15 @@ persistence.
   JSON while a pairing window is open. Manual `IP:port` entry works without
   discovery but still needs the nonce request for code pairing.
 - **Keychain runtime not exercised headlessly.** `KeychainStore` is wired into
-  the production state path, while unit tests use `MemoryPairStore`; a session
-  without Secret Service/D-Bus reports a readable save error. Keychain index
-  updates are prototype-level best effort.
+  the production state path, while unit tests use `MemoryPairStore` and an
+  injectable keychain backend for failure injection; a session without Secret
+  Service/D-Bus reports a readable save error. The index mutex is process-local
+  (not a cross-process lock), `delete` repairs the index but can leave a stale
+  filtered entry on index write failure until a later delete, and
+  `paired_devices` still loads each indexed record to verify metadata rather
+  than storing all metadata in the index. Zeroization is best-effort (Tauri IPC/
+  webview copies and OS keyring internals are outside our control); see the
+  security model gaps above.
 - **Secure message channel is ping/pong only.** Calls, messages, recordings,
   sync, audio LAN/WebRTC, and their UI panels are still placeholders. The
   existing `Session`/`AudioSeal` primitives can seal/open frames and match all

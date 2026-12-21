@@ -55,13 +55,66 @@
     return phase === "authenticated" || phase === "expired" || phase === "locked" || phase === "idle";
   }
 
+  function isConfirmingPhase(phase) {
+    return phase === "confirming";
+  }
+
   function shouldShowCredentials(view) {
     return Boolean(view && view.active === true && view.phase === "waiting");
+  }
+
+  /** Continue polling while waiting or while the short-code link is confirming. */
+  function shouldKeepPolling(view) {
+    if (!view) return false;
+    return view.phase === "waiting" || view.phase === "confirming";
+  }
+
+  /**
+   * A view is truly paired only when the backend carries pairedPeer metadata
+   * from a completed mutual-ready exchange (and reports the save outcome).
+   * `confirming` or a bare `authenticated` view must never be shown as Paired.
+   */
+  function isPairedView(view) {
+    return Boolean(
+      view &&
+        view.phase === "authenticated" &&
+        typeof view.pairedPeer === "string" &&
+        view.pairedPeer.length > 0 &&
+        (view.saved === true || view.saved === false)
+    );
+  }
+
+  function phaseLabel(view) {
+    var phase = view && view.phase ? view.phase : "idle";
+    if (phase === "authenticated") return isPairedView(view) ? "Paired" : "Confirming";
+    if (phase === "confirming") return "Confirming";
+    if (phase === "waiting") return "Waiting";
+    if (phase === "expired") return "Expired";
+    if (phase === "locked") return "Locked";
+    if (phase === "idle") return "Starting";
+    return phase;
+  }
+
+  function countdownText(view) {
+    if (!view) return "Waiting for a phone";
+    if (shouldShowCredentials(view)) return "Waiting for a phone";
+    if (view.phase === "confirming") return "Confirming secure link…";
+    if (view.phase === "authenticated") {
+      return isPairedView(view) ? "Paired" : "Confirming secure link…";
+    }
+    if (view.phase === "expired") return "Expired";
+    if (view.phase === "locked") return "Locked";
+    return "Not pairing";
   }
 
   return {
     createGate: createGate,
     isTerminalPhase: isTerminalPhase,
+    isConfirmingPhase: isConfirmingPhase,
     shouldShowCredentials: shouldShowCredentials,
+    shouldKeepPolling: shouldKeepPolling,
+    isPairedView: isPairedView,
+    phaseLabel: phaseLabel,
+    countdownText: countdownText,
   };
 });
