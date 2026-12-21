@@ -325,14 +325,52 @@ class SmsGuardTest {
                 } },
             )
             pool.invokeAll(mixedTasks, 30, TimeUnit.SECONDS).forEach { it.get() }
+            val normalizedStableBlack = SmsGuardText.normalizeSender(stableBlack)
+            val normalizedStableWhite = SmsGuardText.normalizeSender(stableWhite)
+            val normalizedTransientBlack = SmsGuardText.normalizeSender(transientBlack)
+            val normalizedTransientWhite = SmsGuardText.normalizeSender(transientWhite)
+            val normalizedHelpWhite = SmsGuardText.normalizeSender("09351234567")
+            assertFalse("Transient blacklist leaked after mixed phase",
+                store.isBlacklisted(normalizedTransientBlack))
+            assertFalse("Transient whitelist leaked after mixed phase",
+                store.isWhitelisted(normalizedTransientWhite))
+            for (keys in blackKeys) for ((index, key) in keys.withIndex()) {
+                if (index % 2 != 0) {
+                    assertFalse("Old blacklist entry survived replace",
+                        store.isBlacklisted(SmsGuardText.normalizeSender(key)))
+                }
+            }
+            for (keys in whiteKeys) for ((index, key) in keys.withIndex()) {
+                if (index % 2 == 0) {
+                    assertFalse("Old whitelist entry survived replace",
+                        store.isWhitelisted(SmsGuardText.normalizeSender(key)))
+                }
+            }
+            val replaySnapshot = store.isBlacklisted(normalizedStableBlack) &&
+                store.isWhitelisted(normalizedStableWhite) &&
+                !store.isWhitelisted(normalizedHelpWhite) &&
+                !store.isWhitelisted(normalizedStableBlack) &&
+                !store.isBlacklisted(normalizedStableWhite) &&
+                !store.isBlacklisted(normalizedHelpWhite)
+            val helpSnapshot = !store.isBlacklisted(normalizedStableBlack) &&
+                !store.isWhitelisted(normalizedStableWhite) &&
+                store.isWhitelisted(normalizedHelpWhite) &&
+                !store.isWhitelisted(normalizedStableBlack) &&
+                !store.isBlacklisted(normalizedStableWhite) &&
+                !store.isBlacklisted(normalizedHelpWhite)
+            assertTrue("Mixed-phase policy must equal one atomic replace snapshot",
+                replaySnapshot || helpSnapshot)
+            assertFalse("Mixed-phase policy mixed replace snapshots",
+                replaySnapshot && helpSnapshot)
+
             store.replace(listOf(stableBlack), listOf(stableWhite))
-            store.blacklist(stableBlack)
-            assertTrue(store.isBlacklisted(SmsGuardText.normalizeSender(stableBlack)))
-            assertTrue(store.isWhitelisted(SmsGuardText.normalizeSender(stableWhite)))
-            assertFalse(store.isBlacklisted(SmsGuardText.normalizeSender(transientBlack)))
+            assertTrue(store.isBlacklisted(normalizedStableBlack))
+            assertTrue(store.isWhitelisted(normalizedStableWhite))
+            assertFalse(store.isWhitelisted(normalizedHelpWhite))
             store.replace(emptyList(), listOf("09351234567"))
-            assertTrue(store.isWhitelisted("+989351234567"))
-            assertFalse(store.isBlacklisted(stableBlack))
+            assertTrue(store.isWhitelisted(normalizedHelpWhite))
+            assertFalse(store.isBlacklisted(normalizedStableBlack))
+            assertFalse(store.isWhitelisted(normalizedStableWhite))
         } finally {
             pool.shutdownNow()
         }
@@ -514,16 +552,69 @@ class SmsGuardTest {
             "Code: 12345, reply STOP",
             "Your code is 12345. Reply STOP to opt out.",
             "کد را از پیامک بخوانید",
+            "کد را از پیامک‌تان بخوانید",
+            "کد را از پیامک شما بخوانید",
+            "کد را از پیامک خود بخوانید",
+            "کد را از پیامک‌های خود بخوانید",
+            "کد را از این پیامک بخوانید",
             "کد تایید شما 12345 است. کد را از پیامک بخوانید",
+            "کد تایید شما: 12345 است. کد را از پیامک خود بخوانید",
+            "کد تایید شما: 12345 است. کد را از پیامک‌تان بخوانید",
         )
         for (body in negatives) {
             val result = guard.classify("09350000000", body)
             assertFalse("Unexpected solicitation for $body", SmsReason.OTP_SOLICITATION in result.reasons)
             assertFalse("Unexpected SPAM for $body", result.decision == SmsDecision.SPAM)
         }
+        val optOut = guard.classify("09350000000", "OTP 12345 reply STOP to opt out")
+        assertEquals(SmsDecision.HAM, optOut.decision)
+        assertEquals(SmsCategory.OTP, optOut.category)
+        assertFalse(SmsReason.OTP_SOLICITATION in optOut.reasons)
+        val readFromMessage = guard.classify("09350000000",
+            "کد تایید شما: 12345 است. کد را از پیامک خود بخوانید")
+        assertEquals(SmsDecision.HAM, readFromMessage.decision)
+        assertEquals(SmsCategory.OTP, readFromMessage.category)
+        assertFalse(SmsReason.OTP_SOLICITATION in readFromMessage.reasons)
         val readAloud = guard.classify("09350000000", "کد را برای من بخوانید")
         assertTrue("Expected solicitation for read-aloud request",
             SmsReason.OTP_SOLICITATION in readAloud.reasons)
+    }
+
+    @Test fun codeFirstEnglishOtpSolicitationsArePhishingSpam() {
+        val positives = listOf(
+            "Code: 12345 send it to me",
+            "OTP 12345 please send to me",
+            "The code is 12345, send it to me",
+            "OTP send",
+        )
+        for (body in positives) {
+            val result = guard.classify("09350000000", body)
+            assertTrue("Expected solicitation for $body", SmsReason.OTP_SOLICITATION in result.reasons)
+            assertEquals("Expected SPAM for $body", SmsDecision.SPAM, result.decision)
+            assertEquals("Expected PHISHING for $body", SmsCategory.PHISHING, result.category)
+        }
+        val warning = guard.classify("09350000000", "Code: 12345, do not share it")
+        assertFalse(SmsReason.OTP_SOLICITATION in warning.reasons)
+        val future = guard.classify("09350000000", "Your code is 12345, we will send it later")
+        assertFalse(SmsReason.OTP_SOLICITATION in future.reasons)
+    }
+
+    @Test fun optOutStrippingDoesNotHideFollowingSolicitation() {
+        val positives = listOf(
+            "Reply STOP, کد را ارسال کنید",
+            "Reply STOP کد را ارسال کنید",
+            "Reply STOP to opt out, کد را ارسال کنید",
+            "Reply STOP. کد را ارسال کنید",
+            "کد را ارسال کنید، Reply STOP to opt out",
+            "کد را ارسال کنید. Reply STOP",
+            "Reply STOP, OTP 12345 send it to me",
+        )
+        for (body in positives) {
+            val result = guard.classify("09350000000", body)
+            assertTrue("Expected solicitation for $body", SmsReason.OTP_SOLICITATION in result.reasons)
+            assertEquals("Expected SPAM for $body", SmsDecision.SPAM, result.decision)
+            assertEquals("Expected PHISHING for $body", SmsCategory.PHISHING, result.category)
+        }
     }
 
     @Test fun urgencyDoesNotInvalidateDeliveredOtpProtection() {

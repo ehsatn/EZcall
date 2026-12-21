@@ -89,7 +89,8 @@ class SmsGuard(
         val warningStrippedText = stripOtpWarnings(normalized)
         val hasOtpWarning = warningStrippedText != normalized
         val solicitationText = stripOtpOptOut(warningStrippedText)
-        val otpSendAway = SmsGuardLexicon.matches(SmsGuardLexicon.otpSendAway, solicitationText)
+        val otpSendAway = SmsGuardLexicon.matches(SmsGuardLexicon.otpSendAway, solicitationText) ||
+            hasOtpReadAloudSolicitation(solicitationText)
         val enterCode = SmsGuardLexicon.matches(SmsGuardLexicon.enterCodeAction, normalized)
         val suspiciousLink = linkAnalysis.hasSuspicious
         val otpContext = !(nonLogin.count > 0 && otpStrong.count == 0)
@@ -394,11 +395,28 @@ class SmsGuard(
         return text
     }
 
-    /** Removes standard opt-out instructions such as "reply STOP to opt out". */
+    /**
+     * Removes standard opt-out instructions such as "reply STOP to opt out" without consuming
+     * a following comma/semicolon clause that may contain a separate solicitation.
+     */
     private fun stripOtpOptOut(normalized: String): String {
         var text = normalized
         for (regex in otpOptOutRegexes) text = regex.replace(text, " ")
         return text
+    }
+
+    /**
+     * Returns true when a code/OTP is followed by a read-aloud request such as
+     * "کد را برای من بخوانید", excluding requests to read it from the received message
+     * (including possessive forms such as "از پیامک تان بخوانید").
+     */
+    private fun hasOtpReadAloudSolicitation(text: String): Boolean {
+        for (match in otpReadAloudRegex.findAll(text)) {
+            val verb = match.groups[1] ?: continue
+            val before = text.substring(maxOf(0, verb.range.first - READ_SOURCE_WINDOW), verb.range.first)
+            if (!messageSourceBeforeReadRegex.containsMatchIn(before)) return true
+        }
+        return false
     }
 
     private fun otpStrongFind(regex: Regex, text: String, target: MutableList<IntRange>) {
@@ -459,6 +477,7 @@ class SmsGuard(
         private const val MAX_CODE_TOKEN_CANDIDATES = 256
         private const val SPACE_SCAN_LIMIT = 32
         private const val CURRENCY_WINDOW = 16
+        private const val READ_SOURCE_WINDOW = 80
         private val otpStrongRegex = SmsGuardLexicon.otpStrong
         private val otpGenericRegex = SmsGuardLexicon.otpGeneric
         private val loneCodeLabelRegex = Regex("(?:^|\\s)(?:کد|رمز|otp|code|pin)\\s*:")
@@ -477,10 +496,24 @@ class SmsGuard(
                 "(?:ask|request|contact|message)[^.!?\\n]{0,80}(?:code|otp|password|pin)"),
         )
         private val otpOptOutRegexes = listOf(
-            Regex("(?i)\\b(?:reply|text|send|call)\\s+(?:stop|unsubscribe|cancel|end|quit)\\b[^.!?\\n]*"),
-            Regex("(?i)\\b(?:to\\s+)?opt\\s*out\\b[^.!?\\n]*"),
-            Regex("(?i)\\bunsubscribe\\b[^.!?\\n]*"),
-            Regex("(?i)\\bstop\\s+to\\s+(?:opt\\s*out|unsubscribe|cancel|end)\\b[^.!?\\n]*"),
+            Regex(
+                "(?i)\\b(?:reply|text|send|call)\\s+(?:stop|unsubscribe|cancel|end|quit)\\b" +
+                    "(?:\\s+(?:to\\s+(?:opt[\\s-]*out|unsubscribe|cancel|end|stop)|for\\s+help))?"
+            ),
+            Regex("(?i)\\b(?:to\\s+)?opt[\\s-]*out\\b"),
+            Regex("(?i)\\bunsubscribe\\b"),
+            Regex("(?i)\\bstop\\s+to\\s+(?:opt[\\s-]*out|unsubscribe|cancel|end)\\b"),
+        )
+        private val otpReadAloudRegex = Regex(
+            "(?<![\\p{L}\\p{M}])(?:کد|رمز)(?![\\p{L}\\p{M}])[^.!?\\n]{0,90}?" +
+                "(بخوانید|بخوان|بخون)(?![\\p{L}\\p{M}])"
+        )
+        private val readMessagePossessive =
+            "(?:تان|تون|شما|خود|خودتان|خودتون|خودم|خودمان|من|ما|وی|ایشان|دریافتی|اخیر|جدید|قبلی)"
+        private val messageSourceBeforeReadRegex = Regex(
+            "(?:^|\\s)(?:از|در|داخل)\\s+(?:این\\s+|آن\\s+|همین\\s+)?" +
+                "(?:پیامک|پیام|اس\\s*ام\\s*اس|sms)" +
+                "(?:\\s+(?:های|ها)(?:$readMessagePossessive)?)?(?:\\s+$readMessagePossessive)?\\s*$"
         )
         private val codeTokenRegex = Regex(
             "(?<![\\p{L}\\p{M}\\p{N}+])([0-9]{4,8}|(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{4,10})(?![\\p{L}\\p{M}\\p{N}])"

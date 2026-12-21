@@ -92,16 +92,24 @@ internal object SmsGuardLexicon {
     val otpSendAway: Regex = Regex(
         "(?:" +
             // Persian/Arabic: require imperative/request verb at a word boundary so first-person or
-            // future forms such as "ارسال کنم" and "بفرستم" do not match. "بخوانید" is not
-            // solicitation when it asks the user to read the code from the received message.
+            // future forms such as "ارسال کنم" and "بفرستم" do not match. Read-aloud verbs are
+            // checked separately in SmsGuard so reading from the received message can be excluded.
             "(?<![\\p{L}\\p{M}])(?:کد|رمز)(?![\\p{L}\\p{M}])[^.!?\\n]{0,90}?" +
             "(?:ارسال کنید|ارسال نمایید|بفرستید|اعلام کنید|به اشتراک بگذارید|" +
             "در اختیار (?:ما|دیگران|کسی)?\\s*(?:قرار دهید|قرار بدهید|بگذارید)|بازگو کنید|" +
-            "(?<!از پیامک )(?<!از این پیامک )(?<!پیامک )(?<!پیام )(?<!اس ام اس )(?<!sms )بخوانید|" +
             "ارسال کن|بفرست|اعلام کن)(?![\\p{L}\\p{M}])|" +
-            // English: require a request/imperative verb that takes the code as its object, at the
-            // start of a sentence or after a polite/modal marker, so "I will send you the code" or
-            // "OTP 12345 reply STOP" are not treated as requests.
+            // English code-first: code/OTP followed by an imperative request verb, e.g.
+            // "Code: 12345 send it to me", "OTP 12345 please send to me", or "OTP send".
+            // Negative/passive first-person forms such as "do not share" or "we will send" and
+            // opt-out instructions stripped beforehand are not requests.
+            "(?:code|otp|password|pin)\\b[^.!?\\n]{0,70}?" +
+            "(?<!\\bwill\\s)(?<!\\bwe\\s)(?<!\\bi\\s)(?<!\\byou\\s)" +
+            "(?:(?:please|pls|kindly)\\s+|(?:can|could|would)\\s+you\\s+)?" +
+            "(?<!\\bnot\\s)(?<!\\bnever\\s)(?<!\\bdon't\\s)(?<!\\bwon't\\s)(?<!\\bto\\s)" +
+            "(?:send|share|reply|provide|give|tell|forward|text)\\b|" +
+            // English verb-first: require a request/imperative verb that takes the code as its
+            // object, at the start of a sentence or after a polite/modal marker, so "I will send
+            // you the code" or "OTP 12345 reply STOP" are not treated as requests.
             "(?:please\\s+|pls\\s+|kindly\\s+|can\\s+you\\s+|could\\s+you\\s+|would\\s+you\\s+|will\\s+you\\s+|" +
             "you\\s+(?:must|should|need\\s+to|have\\s+to)\\s+|(?:^|[.!?;:,\\n]\\s*))" +
             "(?:send|share|reply|provide|give|tell|forward|text)\\b[^.!?\\n]{0,45}?" +
