@@ -305,6 +305,8 @@ private fun publishOffline(data: ReceiverData) {
 internal fun Context.saveSmsLocal(transform: (SmsLocal) -> SmsLocal): ReceiverData? {
     val vault = ReceiverVault(this)
     return vault.locked {
+        // Re-check under the vault lock: a queued offline write must not recreate files after unpair.
+        if (!app.ezcall.android.PairKey(this).exists()) return@locked null
         val data = vault.load(removeScratch = false)
         if (!vault.writable) return@locked null
         val updated = transform(data.smsLocal)

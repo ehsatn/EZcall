@@ -91,15 +91,22 @@ internal fun otpFieldPosition(hints: Array<out String>, attributes: Map<String, 
     return 0.takeIf { labels.filterNotNull().any { it.filter(Char::isLetterOrDigit).lowercase() in otpFieldLabels } }
 }
 
+internal fun otpDomainBinding(otp: RelayOtp, targetWebHost: String?, verified: Boolean): Boolean {
+    val domain = otp.domain ?: return false
+    return (targetWebHost == null || targetWebHost == domain) && verified
+}
+
 private fun Context.canFill(otp: RelayOtp, target: OtpTarget): Boolean {
     if (target.ids.size > 1 && otp.code.length != target.ids.size) return false
-    val domain = otp.domain ?: return true
-    if (Build.VERSION.SDK_INT < 31 || (target.webHost != null && target.webHost != domain)) return false
+    // Unbound SMS codes must never be offered to arbitrary apps: a phishing app can show an OTP field.
+    val domain = otp.domain ?: return false
+    if (Build.VERSION.SDK_INT < 31) return false
     val state = runCatching {
         getSystemService(DomainVerificationManager::class.java).getDomainVerificationUserState(target.packageName)
     }.getOrNull()
     // A view's claimed web domain alone does not establish who owns it.
-    return state?.hostToStateMap?.get(domain) == DomainVerificationUserState.DOMAIN_STATE_VERIFIED
+    val verified = state?.hostToStateMap?.get(domain) == DomainVerificationUserState.DOMAIN_STATE_VERIFIED
+    return otpDomainBinding(otp, target.webHost, verified)
 }
 
 /** The live inbox while the service runs; otherwise null and the caller reads the vault in the background. */
@@ -133,11 +140,12 @@ internal fun ReceiverData.recentOtpSuggestions(now: Long): Sequence<OtpSuggestio
     messages.asSequence().takeWhile { it.date > now - 180_000 }
         .sortedWith(compareByDescending<ReceivedSms> { it.date }.thenByDescending { it.row ?: 0L })
         .mapNotNull { message ->
-            val otp = relayOtp(message, now) ?: return@mapNotNull null
+            // AutoFill suggestions require an explicit SMS domain binding. Domainless codes stay
+            // available through the conversation/copy UI but are never exposed through AutoFill.
+            val otp = relayOtp(message, now)?.takeIf { it.domain != null } ?: return@mapNotNull null
             val sender = conversationKey(message.address, country)
             if (smsLocal.isDeleted(message) || sender in smsLocal.blocked) return@mapNotNull null
-            val source = otp.domain?.let { "domain:$it" } ?: "sender:$sender"
-            OtpSuggestion(message, otp, source)
+            OtpSuggestion(message, otp, "domain:${otp.domain}")
         }.distinctBy { it.source }
 
 private const val OTP_SOURCE = "app.ezcall.receiver.OTP_SOURCE"
@@ -188,6 +196,7 @@ class ReceiverAutofillService : AutofillService() {
         val matches = suggestions()
         if (sender == null) {
             callback.onSuccess(response(request, target, focusedId, matches, delayFill = false))
+            offlineInbox = null
             return
         }
 
@@ -207,6 +216,7 @@ class ReceiverAutofillService : AutofillService() {
         handler.postDelayed(endWait, 90_000)
         signal.setOnCancelListener { handler.post { if (waiting === listener) clearWait() } }
         callback.onSuccess(response(request, target, focusedId, matches, delayFill = true))
+        if (waiting == null) offlineInbox = null
     }
 
     private fun response(request: FillRequest, target: OtpTarget, focusedId: AutofillId?,
@@ -254,6 +264,7 @@ class ReceiverAutofillService : AutofillService() {
     private fun clearWait() {
         waiting?.let(ReceiverState.listeners::remove)
         waiting = null
+        offlineInbox = null
         handler.removeCallbacks(endWait)
     }
 
@@ -261,6 +272,7 @@ class ReceiverAutofillService : AutofillService() {
 
     override fun onDestroy() {
         clearWait()
+        RecentOtpIndex.clear()
         super.onDestroy()
     }
 }
@@ -268,6 +280,12 @@ class ReceiverAutofillService : AutofillService() {
 class ReceiverOtpFillActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // A previously issued authentication PendingIntent must not resolve a cached code after
+        // the pairing was forgotten or the sender removed this link.
+        if (!PairKey(this).exists()) {
+            finish()
+            return
+        }
         val structure = intent.getParcelableExtra<AssistStructure>(AutofillManager.EXTRA_ASSIST_STRUCTURE)
         val target = structure?.otpTarget(intent.getParcelableExtra<AutofillId>(OTP_FOCUSED_ID))
         val source = intent.getStringExtra(OTP_SOURCE)

@@ -27,8 +27,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             // A replacement SMS can arrive or expire while this picker is visible.
             TimelineView(.periodic(from: .now, by: 2)) { _ in
                 let entries = RelayPasscodeStore.current().filter { entry in
-                    guard let domain = entry.domain else { return true }
-                    return domains.contains(domain)
+                    entry.isVisibleForAutoFill(domains: domains)
                 }
                 List {
                     ForEach(entries) { entry in

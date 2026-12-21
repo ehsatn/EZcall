@@ -14,17 +14,31 @@ internal const val DEVICE_CONTACT_LIMIT = 5_000
 
 internal class DeviceContactsStore(context: Context) {
     private val file = AtomicFile(context.noBackupFilesDir.resolve("device-contacts.json"))
+    private val atRest = ReceiverAtRest(context)
 
     private fun load(): List<ReceivedContact> = try {
-        JSONArray(file.readFully().toString(Charsets.UTF_8)).read(DEVICE_CONTACT_LIMIT) { row ->
+        val stored = file.readAtRest(atRest)
+        val contacts = JSONArray(stored.bytes.toString(Charsets.UTF_8)).read(DEVICE_CONTACT_LIMIT) { row ->
             row.contact()?.copy(deviceFavorite = row.opt("favorite") as? Boolean)
         }
+        if (!stored.sealed) runCatching {
+            write(stored.bytes)
+            file.removeLegacyBackups()
+        }
+        contacts
     } catch (error: FileNotFoundException) {
         if (file.baseFile.exists()) throw error
         emptyList()
     }
 
     fun loadOrEmpty() = runCatching { load() }.getOrDefault(emptyList())
+
+    fun clear() {
+        file.delete()
+        val base = file.baseFile
+        listOf(base, base.resolveSibling("${base.name}.new"), base.resolveSibling("${base.name}.bak"))
+            .forEach { it.delete() }
+    }
 
     fun migrateFavorites(legacy: Set<String>): List<ReceivedContact> {
         val contacts = load()
@@ -71,9 +85,13 @@ internal class DeviceContactsStore(context: Context) {
             JSONObject().put("id", it.id).put("name", it.name).put("numbers", JSONArray(it.numbers))
                 .put("favorite", it.deviceFavorite)
         }).toString().toByteArray()
+        write(bytes)
+    }
+
+    private fun write(bytes: ByteArray) {
         val stream = file.startWrite()
         try {
-            stream.write(bytes)
+            stream.write(atRest.encrypt(bytes))
             file.finishWrite(stream)
         } catch (error: Exception) {
             file.failWrite(stream)

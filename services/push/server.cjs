@@ -132,6 +132,7 @@ function pushServer(database, deliver, clock = Date.now, reportReadKeyHash, opti
     function prune() {
         const now = clock();
         registrations.prune(now);
+        expireRoutes.run(now);
         expireCalls.run(now - day);
         const excess = countCalls.get().total - config.maxCalls;
         if (excess > 0) trimCalls.run(excess);
@@ -139,7 +140,7 @@ function pushServer(database, deliver, clock = Date.now, reportReadKeyHash, opti
     }
     const maintenance = setInterval(() => {
         try { prune(); } catch (error) { log('maintenance-failed', {error: errorClass(error)}); }
-    }, minute).unref();
+    }, options.maintenanceMs ?? minute).unref();
 
     async function register(req, res, id, value, client, now) {
         if (typeof value?.token !== 'string' || !tokenPattern.test(value.token)) return res.writeHead(400).end();

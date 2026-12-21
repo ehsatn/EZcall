@@ -19,6 +19,11 @@ struct RelayPasscode: Codable, Identifiable {
         id == selected.id && source == selected.source && code == selected.code
     }
 
+    func isVisibleForAutoFill(domains: Set<String>) -> Bool {
+        guard let domain else { return false }
+        return domains.contains(domain)
+    }
+
     static func latestBySource(_ entries: [Self]) -> [Self] {
         var seen = Set<String>()
         return entries.sorted { $0.expiresAt > $1.expiresAt }.filter { seen.insert($0.source).inserted }
@@ -97,7 +102,19 @@ enum RelayPasscodeStore {
         let now = Date()
         guard let file, let bytes = try? Data(contentsOf: file),
               let entries = try? JSONDecoder().decode([RelayPasscode].self, from: bytes) else { return [] }
+        excludeFromBackup(file)
         return RelayPasscode.latestBySource(entries.filter { now < $0.expiresAt })
+    }
+
+    private static func excludeFromBackup(_ url: URL) {
+        var target = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        do {
+            try target.setResourceValues(values)
+        } catch {
+            NSLog("Could not exclude %@ from backup: %@", url.lastPathComponent, String(describing: error))
+        }
     }
 
     static func write(_ entries: [RelayPasscode]) throws {
@@ -110,6 +127,7 @@ enum RelayPasscodeStore {
             // Atomic replacement creates a new file even while locked. Once closed, the cache
             // cannot be reopened until unlock. The protected-data callback also retries failed writes.
             try JSONEncoder().encode(entries).write(to: file, options: [.atomic, .completeFileProtectionUnlessOpen])
+            excludeFromBackup(file)
         }
     }
 

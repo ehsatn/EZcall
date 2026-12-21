@@ -2699,9 +2699,10 @@ internal class RelayService : Service() {
         val selected = if (plan.usingBackup) {
             if (fixed != null && peer != null && !testing) UplinkHealth.backup(this, peer.id, fixed) else null
         } else fixed
-        val method = selected?.methodFor(plan.normal, media, channel.internetAudio()) ?: HandsetMethod.DEFAULT
+        val selectedMethod = selected?.methodFor(plan.normal, media, channel.internetAudio()) ?: HandsetMethod.DEFAULT
+        val method = relayHandsetMethod(selectedMethod, isolationSupported)
         activeSimPath = if (plan.useSystem) SimPath.SYSTEM else selected?.simFor(plan.normal, media) ?: SimPath.SYSTEM
-        val isolate = isolationSupported || fixed != null && fixed.method != HandsetMethod.DEFAULT
+        val isolate = isolationSupported || relayRequiresHandsetIsolation(receiverHasAudio(id), CallAudio.Setup.enabled(this))
         if (isolate) silentRecoveryCall = id
         audio.begin(id, audioAttempt, payloadLimit, media, supportsPairs = pairedDownlink,
             normal = plan.normal, lanPcm = media == CallMedia.WIFI && !tryPreparedWifi && channel.supportsLanPcm(),

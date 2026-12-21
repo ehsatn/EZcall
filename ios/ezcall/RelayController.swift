@@ -1028,10 +1028,10 @@ final class RelayController: NSObject, ObservableObject {
         if !pushRevocations.isEmpty { syncPushRoutes() }
     }
 
-    /// VoIP pushes need a configured push server. Without one, the app never registers for VoIP pushes.
+    /// VoIP pushes need a configured push server and a paired Android. Without both the app stays unregistered.
     private func registerForVoIPPushes() {
         #if !DEBUG
-        guard voipRegistry == nil else { return }
+        guard voipRegistry == nil, !LocalVault.pairingSecrets().isEmpty else { return }
         let registry = PKPushRegistry(queue: .main)
         registry.delegate = self
         registry.desiredPushTypes = [.voIP]
@@ -1429,7 +1429,9 @@ final class RelayController: NSObject, ObservableObject {
                           let code = RelayPasscode(id: message.id, sender: self.name(for: message.address),
                                senderAddress: self.data.threadKey(message.address),
                               body: message.body, plainCode: SMSCode.extract(message.body),
-                              receivedAt: message.timestamp, now: now)
+                              receivedAt: message.timestamp, now: now),
+                          // Never cache unbound codes: AutoFill only offers verified domain-bound codes.
+                          code.domain != nil
                     else { continue }
                     codes.append(code)
                 }
@@ -1491,6 +1493,8 @@ final class RelayController: NSObject, ObservableObject {
             pairing = nil
             compactReadyPeer = nil
             syncPushRoutes()
+            voipRegistry?.desiredPushTypes = []
+            voipRegistry = nil
             isPaired = false
             // The full notification reset below also removes both health alerts.
             batteryTier = 0
@@ -3155,6 +3159,7 @@ final class RelayController: NSObject, ObservableObject {
             }
             inboxKey = storedInboxKey
             pairing = record
+            if record != nil { registerForVoIPPushes() }
             data = restored
             if record != nil {
                 lastSyncedAt = UserDefaults.standard.object(forKey: lastSyncPreference) as? Date
@@ -4188,6 +4193,7 @@ final class RelayController: NSObject, ObservableObject {
             return
         }
         pairing = record
+        registerForVoIPPushes()
         if isPairing {
             vaultRead = true
             isPaired = true

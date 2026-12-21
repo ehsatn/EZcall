@@ -218,6 +218,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
 
         @Volatile private var running = true
         private val isolateHandset = supportsHandsetAudioIsolation()
+        private val forceFullMute = requireIsolation && !isolateHandset
         private val holdHandsetSilence = fastCapture && isolateHandset && !requireIsolation
         private val firmware = SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL)
         private val extraUplinkFrames = if (allowRedirect) 0 else firmware.normalUplinkExtraFrames
@@ -294,7 +295,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         if (requireIsolation && (!handset.holdingSilence ||
                                 (sim != SimPath.SYSTEM && !handset.isSilent(muteMic = true)))) {
                             muteRequested = true
-                            handset.keepSilentUntilIdle(allowMinimum = method.reduced)
+                            handset.keepSilentUntilIdle(allowMinimum = method.reduced && !forceFullMute)
                         }
                         stage = Stage.DOWNLINK_OPEN
                         openTelephonyDownlink()
@@ -389,12 +390,12 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 checkTelephonyOutput(sink)
                 streamFailure(activating = true)?.let { error(it) }
                 check(probeMode() == mode) { "Call audio mode changed during activation" }
-                val muteMic = method != HandsetMethod.GAIN && !micTrial && (requireIsolation || (isolateHandset && (fastCapture ||
-                    !firmware.keepsHandsetMicState(allowRedirect))))
+                val muteMic = !micTrial && (forceFullMute || (method != HandsetMethod.GAIN && (
+                    requireIsolation || (isolateHandset && (fastCapture || !firmware.keepsHandsetMicState(allowRedirect))))))
                 activeRoute = if (mode == AudioBridge.MODE_REDIRECT) "redirect" else "normal"
                 stage = Stage.ISOLATION
                 muteRequested = muteMic || holdHandsetSilence
-                if (method.reduced) {
+                if (method.reduced && !forceFullMute) {
                     handset.reduce(method)
                 } else if (micTrial) {
                     check(trialDeadline == null) { "Microphone trial already used" }
@@ -423,7 +424,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                                 mediaFailed(Stage.ENDED, "Microphone test ended.", IOException("Trial timeout"), routeFailed = false)
                                 return@synchronized
                             }
-                            if (method.reduced) {
+                            if (method.reduced && !forceFullMute) {
                                 if (!handset.reduced(method)) {
                                     mediaFailed(Stage.ISOLATION, AudioBridge.HANDSET_ISOLATION_FAILED,
                                         IllegalStateException("Handset attenuation lost"))

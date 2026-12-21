@@ -28,7 +28,9 @@ class ReceiverVaultTest {
                 """[{"id":"device:local","name":"Local name","numbers":["1234567"]}]"""
             )
             vault.save(ReceiverData(contacts = listOf(sender), favoriteContacts = setOf(local.id, sender.id)))
+            assertTrue(directory.resolve("device-contacts.json").readText().startsWith("["))
             assertTrue(vault.load().let { it.isFavorite(it.deviceContacts.single()) })
+            assertTrue(VaultCrypto.isSealed(directory.resolve("device-contacts.json").readBytes()))
 
             store.setFavorite(local.id, false)
             assertFalse(ReceiverVault(context).load().let { it.isFavorite(it.deviceContacts.single()) })
@@ -52,6 +54,62 @@ class ReceiverVaultTest {
         }
     }
 
+    @Test fun legacyPlaintextVaultAndJournalMigrateToEncryptedFiles() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val suffix = UUID.randomUUID().toString()
+        val directory = target.noBackupFilesDir.resolve(suffix).apply { mkdir() }
+        val context = object : ContextWrapper(target) {
+            override fun getNoBackupFilesDir(): File = directory
+            override fun getSharedPreferences(name: String, mode: Int) = super.getSharedPreferences("$name-$suffix", mode)
+        }
+        val vault = ReceiverVault(context)
+        try {
+            val plainRelay = """{"generation":"g1","country":"IR","smsWorkflow":true,"messages":[{"id":"m1","address":"123","body":"legacy secret","date":100,"direction":"in"}],"contacts":[],"calls":[],"importedCalls":[]}"""
+            directory.resolve("relay.json").writeText(plainRelay)
+            directory.resolve("relay-live-calls.json").writeText("""{"generation":"g1","calls":[]}""")
+            val migrated = vault.load()
+            assertEquals("legacy secret", migrated.messages.single().body)
+            assertTrue(VaultCrypto.isSealed(directory.resolve("relay.json").readBytes()))
+            assertTrue(VaultCrypto.isSealed(directory.resolve("relay-live-calls.json").readBytes()))
+            assertFalse(directory.resolve("relay.json").readText().contains("legacy secret"))
+        } finally {
+            vault.clear()
+            ReceiverAtRest.forget(context)
+            directory.deleteRecursively()
+            target.deleteSharedPreferences("receiver-requests-$suffix")
+            target.deleteSharedPreferences("receiver_at_rest-$suffix")
+        }
+    }
+
+    @Test fun corruptedCiphertextDoesNotOverwriteVaultAndClearStillWorks() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val suffix = UUID.randomUUID().toString()
+        val directory = target.noBackupFilesDir.resolve(suffix).apply { mkdir() }
+        val context = object : ContextWrapper(target) {
+            override fun getNoBackupFilesDir(): File = directory
+            override fun getSharedPreferences(name: String, mode: Int) = super.getSharedPreferences("$name-$suffix", mode)
+        }
+        val vault = ReceiverVault(context)
+        try {
+            vault.save(ReceiverData(messages = listOf(ReceivedSms("m1", "123", "secret", 1, "in"))))
+            val file = directory.resolve("relay.json")
+            val tampered = file.readBytes().also { it[it.lastIndex] = (it[it.lastIndex].toInt() xor 1).toByte() }
+            file.writeBytes(tampered)
+            val unreadable = ReceiverVault(context)
+            assertTrue(unreadable.load().messages.isEmpty())
+            assertTrue(runCatching { unreadable.save(ReceiverData()) }.isFailure)
+            assertTrue(tampered.contentEquals(file.readBytes()))
+            unreadable.clear()
+            assertFalse(file.exists())
+        } finally {
+            vault.clear()
+            ReceiverAtRest.forget(context)
+            directory.deleteRecursively()
+            target.deleteSharedPreferences("receiver-requests-$suffix")
+            target.deleteSharedPreferences("receiver_at_rest-$suffix")
+        }
+    }
+
     @Test fun pendingStatusAndLiveCallsSurviveReopeningAndAreClearedOnUnpair() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val suffix = UUID.randomUUID().toString()
@@ -65,6 +123,8 @@ class ReceiverVaultTest {
             val request = UUID.randomUUID().toString()
             val data = ReceiverData(messages = listOf(ReceivedSms("sms", "123", "fixture", 42, "in")))
             vault.save(data)
+            assertTrue("relay vault must be encrypted", VaultCrypto.isSealed(directory.resolve("relay.json").readBytes()))
+            assertFalse(directory.resolve("relay.json").readText().contains("fixture"))
             vault.savePendingSms(request)
             val reopened = ReceiverVault(context)
             assertEquals(request, reopened.pendingSms())

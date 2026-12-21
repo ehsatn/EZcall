@@ -172,7 +172,11 @@ struct WireCheck {
         let plain = RelayPasscode(id: "plain", sender: "Sender", body: "Code 123456",
                                   plainCode: "123456", receivedAt: now, now: now)
         try check(plain?.code == "123456" && plain?.domain == nil,
-                  "An unbound code is available only in the picker")
+                  "Unbound codes are parsed for copy actions only and are never offered through AutoFill")
+        try check(boundCode?.isVisibleForAutoFill(domains: ["example.com"]) == true &&
+                  boundCode?.isVisibleForAutoFill(domains: ["bank.example"]) == false &&
+                  plain?.isVisibleForAutoFill(domains: ["example.com", ""]) == false,
+                  "AutoFill only lists codes bound to one of the requesting service domains")
         try check(RelayPasscode(id: "old", sender: "Sender", body: "Code 123456", plainCode: "123456",
                                 receivedAt: now.addingTimeInterval(-RelayPasscode.lifetime), now: now) == nil,
                   "Old synced codes cannot be offered to AutoFill")

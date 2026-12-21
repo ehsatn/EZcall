@@ -1,6 +1,7 @@
 package app.ezcall.receiver
 
 import app.ezcall.android.CALL_HISTORY_LIMIT
+import app.ezcall.android.PairKey
 import app.ezcall.android.SmsCursor
 import android.content.Context
 import android.system.Os
@@ -419,6 +420,7 @@ internal class ReceiverVault(private val context: Context) {
     private val file = AtomicFile(context.noBackupFilesDir.resolve("relay.json"))
     private val callJournal = AtomicFile(context.noBackupFilesDir.resolve("relay-live-calls.json"))
     private val requests = context.getSharedPreferences("receiver-requests", Context.MODE_PRIVATE)
+    private val atRest by lazy { ReceiverAtRest(context) }
 
     @Volatile private var unreadable = false
     @Volatile private var generation: String? = null
@@ -444,16 +446,24 @@ internal class ReceiverVault(private val context: Context) {
     private fun loadLocked(removeScratch: Boolean): ReceiverData = try {
         generation = null
         if (removeScratch) runCatching { removePreparedSyncs() }
-        val value = JSONObject(file.readFully().toString(Charsets.UTF_8))
+        val stored = file.readAtRest(atRest)
+        val value = JSONObject(stored.bytes.toString(Charsets.UTF_8))
         generation = value.opt("generation") as? String
+        val journalStored = runCatching { callJournal.readAtRest(atRest) }.getOrNull()
+        if (journalStored != null && !journalStored.sealed) {
+            runCatching {
+                callJournal.writeAtRest(atRest, journalStored.bytes)
+                callJournal.removeLegacyBackups()
+            }
+        }
         val journal = generation?.let { current ->
-            runCatching { JSONObject(callJournal.readFully().toString(Charsets.UTF_8)) }.getOrNull()
+            journalStored?.let { JSONObject(it.bytes.toString(Charsets.UTF_8)) }
                 ?.takeIf { it.optString("generation") == current }
         }
         val favorites = value.storedFavoriteContacts()
         val deviceStore = DeviceContactsStore(context)
         val deviceContacts = runCatching { deviceStore.migrateFavorites(favorites) }.getOrElse { deviceStore.loadOrEmpty() }
-        ReceiverData(
+        val data = ReceiverData(
             (journal?.optJSONArray("calls") ?: value.getJSONArray("calls")).read(100) { it.call(saved = true) },
             value.getJSONArray("messages").let { it.read(it.length()) { row ->
                 row.sms()?.copy(confirmedRequest = row.opt("confirmedRequest") as? String)
@@ -464,6 +474,11 @@ internal class ReceiverVault(private val context: Context) {
             favorites, value.optJSONArray("importedCalls")?.read(CALL_HISTORY_LIMIT) { it.call(saved = true) }.orEmpty(),
             value.optBoolean("smsImportComplete"), value.opt("callHistoryVersion") as? String
         ).withDeviceContacts(deviceContacts).withoutRevokedData(revokedData())
+        if (!stored.sealed) runCatching {
+            file.writeAtRest(atRest, stored.bytes)
+            file.removeLegacyBackups()
+        }
+        data
     } catch (_: java.io.FileNotFoundException) {
         // A missing file is a new installation. A present but inaccessible file must survive.
         unreadable = file.baseFile.exists()
@@ -506,7 +521,7 @@ internal class ReceiverVault(private val context: Context) {
 
     fun prepareSyncSave(data: ReceiverData, prepared: PreparedSync) {
         prepared.stream.use { stream ->
-            stream.write(encode(data, prepared.generation).toString().toByteArray(Charsets.UTF_8))
+            stream.write(atRest.encrypt(encode(data, prepared.generation).toString().toByteArray(Charsets.UTF_8)))
             stream.fd.sync()
         }
     }
@@ -571,14 +586,7 @@ internal class ReceiverVault(private val context: Context) {
     }
 
     private fun write(destination: AtomicFile, value: JSONObject) {
-        val stream = destination.startWrite()
-        try {
-            stream.write(value.toString().toByteArray())
-            destination.finishWrite(stream)
-        } catch (error: Exception) {
-            destination.failWrite(stream)
-            throw error
-        }
+        destination.writeAtRest(atRest, value.toString().toByteArray(Charsets.UTF_8))
     }
 
     fun pendingSms(): String? = requests.getString("pendingSms", null)?.takeIf {
@@ -596,10 +604,11 @@ internal class ReceiverVault(private val context: Context) {
     }
 
     fun clear(): Unit = synchronized(LOCK) {
-        val legacyFavorites = runCatching { JSONObject(file.readFully().toString(Charsets.UTF_8)).storedFavoriteContacts() }
-            .getOrDefault(emptySet())
+        val legacyFavorites = runCatching {
+            JSONObject(file.readAtRest(atRest).bytes.toString(Charsets.UTF_8)).storedFavoriteContacts()
+        }.getOrDefault(emptySet())
         if (legacyFavorites.any { it.startsWith(DEVICE_CONTACT_PREFIX) }) {
-            DeviceContactsStore(context).migrateFavorites(legacyFavorites)
+            runCatching { DeviceContactsStore(context).migrateFavorites(legacyFavorites) }
         }
         removePreparedSyncs()
         for (destination in listOf(callJournal, file)) {
@@ -622,6 +631,23 @@ internal class ReceiverVault(private val context: Context) {
 internal const val REVOKE_SMS = 1
 internal const val REVOKE_CONTACTS = 2
 internal const val REVOKE_CALL_HISTORY = 4
+
+/** Removes relayed data, imported device contacts and the at-rest key, continuing after a partial failure. */
+internal fun Context.clearStoredReceiverData(vault: ReceiverVault, key: PairKey) {
+    val failures = mutableListOf<Throwable>()
+    fun attempt(task: () -> Unit) {
+        try {
+            task()
+        } catch (error: Throwable) {
+            failures += error
+        }
+    }
+    attempt { vault.clear() }
+    attempt { key.forget() }
+    attempt { DeviceContactsStore(this).clear() }
+    attempt { ReceiverAtRest.forget(this) }
+    failures.firstOrNull()?.let { throw it }
+}
 
 internal fun senderBatteryTier(level: Int) = when {
     level <= 10 -> 2

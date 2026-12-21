@@ -333,6 +333,16 @@ test('concurrent rings are deduplicated and a late APNs rejection preserves fres
     assert.equal(await client.ring(), 404);
 });
 
+test('expired routes and APNs tokens are pruned without another registration', async t => {
+    const db = new DatabaseSync(':memory:');
+    const client = await fixture(t, async () => ({status: 200}), db, undefined, undefined, {maintenanceMs: 5});
+    assert.equal(await client.register(client.token), 204);
+    assert.equal(db.prepare('SELECT count(*) AS total FROM routes').get().total, 1);
+    client.advance(30 * 24 * 60 * 60_000 + 1);
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(db.prepare('SELECT count(*) AS total FROM routes').get().total, 0);
+});
+
 test('pre-migration call rows never imply delivery and are attempted again', async t => {
     const db = new DatabaseSync(':memory:');
     db.exec(`CREATE TABLE routes (id TEXT PRIMARY KEY, token TEXT NOT NULL, expires INTEGER NOT NULL);
