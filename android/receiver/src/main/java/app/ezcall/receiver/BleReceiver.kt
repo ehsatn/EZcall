@@ -773,11 +773,12 @@ internal class BleReceiver(
                 .put(SmsLanSync.CAPABILITY, "1")
                 .apply {
                     if (NativeCallOpus.available) put(NativeCallOpus.CAPABILITY, "1")
+                    if (NativeCallOpus.available) put("audio_opus_hq", "1")
                     if (rotated) put("rekey", "1")
                 }
             if (remoteOpened) {
                 for (flag in listOf(BleAudioChannel.CAPABILITY, "lan_audio", SmsLanSync.CAPABILITY,
-                    "audio_calibration", "audio_pairs")) ready.remove(flag)
+                    "audio_calibration", "audio_pairs", "audio_opus_hq")) ready.remove(flag)
             }
             enqueue(keys.seal(ready.toString().toByteArray()))
             return

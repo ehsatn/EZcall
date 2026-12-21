@@ -2757,6 +2757,7 @@ internal class RelayService : Service() {
         if (isolate) silentRecoveryCall = id
         audio.begin(id, audioAttempt, payloadLimit, media, supportsPairs = pairedDownlink,
             normal = plan.normal, lanPcm = media == CallMedia.WIFI && !tryPreparedWifi && channel.supportsLanPcm(),
+            hqDownlink = channel.supportsOpusHq(),
             calibration = testing, acoustic = testing && calibration.acoustic, digital = testing && calibration.digital,
             guidedCall = if (testing) calibration.guidedCall else null,
             micTrial = testing && calibration.micTrial && peer != null && calibration.waitingFor == peer.id,

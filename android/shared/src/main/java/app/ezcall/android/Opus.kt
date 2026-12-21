@@ -75,6 +75,8 @@ internal object Opus {
 
     interface CallDecoder {
         fun decode(packet: ByteArray, outputWaitUs: Long = OUTPUT_WAIT_US): ByteArray?
+        /** Opus packet-loss concealment from the decoder's own history when the codec supports it. */
+        fun conceal(): ByteArray? = null
         fun release()
     }
 

@@ -27,6 +27,17 @@ private final class LibOpusDecoder {
         }
         return count == capacity ? samples : nil
     }
+
+    // Opus packet-loss concealment continues the decoder's pitch/LPC history instead of inserting digital silence.
+    func conceal() -> [Float]? {
+        var samples = [Float](repeating: 0, count: CallAudio.frameLength)
+        let capacity = Int32(samples.count)
+        let count = samples.withUnsafeMutableBufferPointer { output -> Int32 in
+            guard let base = output.baseAddress else { return -1 }
+            return opus_decode_float(state, nil, 0, base, capacity, 0)
+        }
+        return count == capacity ? samples : nil
+    }
 }
 #endif
 
@@ -101,6 +112,7 @@ final class CallAudio: @unchecked Sendable {
     private var sender: AudioSeal
     private var resampler: AVAudioConverter?
     private var lastMicrophoneTap: ContinuousClock.Instant?
+    private var lastDownlinkSequence: UInt32?
     private var pending = [Float]()
     private var attached = false
     private var running = false
@@ -139,7 +151,7 @@ final class CallAudio: @unchecked Sendable {
             mBitsPerChannel: 0, mReserved: 0)
         guard let opus = AVAudioFormat(streamDescription: &description) else { throw CallAudioError.codec }
         #if EZCALL_LIBOPUS
-        let nativeDecoder = directOpus && coc && !pairFrames ? try? LibOpusDecoder() : nil
+        let nativeDecoder = try? LibOpusDecoder()
         libOpusDecoder = nativeDecoder
         let usesLibOpus = nativeDecoder != nil
         #else
@@ -262,6 +274,7 @@ final class CallAudio: @unchecked Sendable {
 
     func stop() {
         tones.withLockUnchecked { $0 = [] }
+        lastDownlinkSequence = nil
         guard running else { return }
         running = false
         if let observer { NotificationCenter.default.removeObserver(observer) }
@@ -288,20 +301,42 @@ final class CallAudio: @unchecked Sendable {
         let raw = lanPCM && wifi
         if raw && packet.count != LANPCM.frameBytes + AudioSeal.overhead { return nil }
         guard let payload = receiver.open(packet) else { return nil }
+        let sequence = packet.dropFirst().prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
         if raw {
             guard let samples = LANPCM.decode(payload) else { return nil }
+            lastDownlinkSequence = nil
             playback.withLockUnchecked { buffer in
                 buffer.setLowLatency(true)
                 samples.withUnsafeBufferPointer { buffer.push($0) }
             }
-        } else if pairFrames {
-            guard let (first, second) = AudioSeal.splitPair(payload) else { return nil }
-            let firstDecoded = decode(first)
-            guard decode(second) || firstDecoded else { return nil }
         } else {
-            guard decode(payload) else { return nil }
+            if let last = lastDownlinkSequence, sequence > last {
+                let packets = Int(min(sequence - last - 1, 2))
+                conceal(packets * (pairFrames ? 2 : 1))
+            }
+            lastDownlinkSequence = sequence
+            if pairFrames {
+                guard let (first, second) = AudioSeal.splitPair(payload) else { return nil }
+                let firstDecoded = decode(first)
+                guard decode(second) || firstDecoded else { return nil }
+            } else {
+                guard decode(payload) else { return nil }
+            }
         }
-        return packet.dropFirst().prefix(4).reduce(UInt32(0)) { ($0 << 8) | UInt32($1) }
+        return sequence
+    }
+
+    private func conceal(_ frames: Int) {
+        #if EZCALL_LIBOPUS
+        guard frames > 0, let libOpusDecoder else { return }
+        for _ in 0..<frames {
+            guard let samples = libOpusDecoder.conceal() else { break }
+            playback.withLockUnchecked { buffer in
+                buffer.setLowLatency(false)
+                samples.withUnsafeBufferPointer { buffer.push($0) }
+            }
+        }
+        #endif
     }
 
     var playbackCounters: (underruns: Int, trims: Int) {

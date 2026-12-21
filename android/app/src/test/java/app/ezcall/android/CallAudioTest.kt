@@ -190,6 +190,25 @@ class CallAudioTest {
         assertFalse(relayRequiresHandsetIsolation(receiverOwnsAudio = true, setupEnabled = false))
     }
 
+    @Test fun highQualityDownlinkUsesTheFullBluetoothPayload() {
+        val gatt = CallAudio.DownlinkPackets(223, supportsPairs = true, media = CallMedia.GATT, highQuality = true)
+        assertFalse(gatt.paired)
+        assertEquals(210, gatt.frameLimit)
+        assertEquals(56_000, Opus.bitRate(gatt.frameLimit))
+        val coc = CallAudio.DownlinkPackets(BleAudioChannel.PAYLOAD_LIMIT, supportsPairs = true,
+            media = CallMedia.COC, highQuality = true)
+        assertTrue(coc.paired)
+        assertEquals(210, coc.frameLimit)
+        assertTrue(coc.maximumPayload <= BleAudioChannel.PAYLOAD_LIMIT)
+        val narrow = CallAudio.DownlinkPackets(146, supportsPairs = true, media = CallMedia.GATT, highQuality = true)
+        assertFalse(narrow.paired)
+        assertEquals(146, narrow.frameLimit)
+        // An older receiver keeps the small legacy frame limit.
+        val legacy = CallAudio.DownlinkPackets(223, supportsPairs = true, media = CallMedia.GATT)
+        assertTrue(legacy.paired)
+        assertEquals(96, legacy.frameLimit)
+    }
+
     @Test fun ordinaryRelayedCallsNeverUseReducedHandsetMethods() {
         assertEquals(HandsetMethod.MUTE, relayHandsetMethod(HandsetMethod.LOW, isolationSupported = false))
         assertEquals(HandsetMethod.MUTE, relayHandsetMethod(HandsetMethod.GAIN, isolationSupported = false))

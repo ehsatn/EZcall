@@ -26,6 +26,8 @@ enum RelayWire {
         #if EZCALL_LIBOPUS
         var ready = ready
         ready["libopus_downlink"] = "1"
+        // Newer Android Senders may use wider 56 kbps Opus frames and FEC on this receiver.
+        ready["audio_opus_hq"] = "1"
         #endif
         return ready
     }

@@ -215,6 +215,7 @@ internal class Peripheral(
         val audioAvailable get() = bleAudioAvailable(audioSubscribed, mtu)
         var supportsCoC = false
         var libOpusDownlink = false
+        var opusHq = false
         var supportsPinnedMedia = false
         var cocListener: BluetoothServerSocket? = null
         var coc: BleAudioChannel? = null
@@ -767,6 +768,7 @@ internal class Peripheral(
     }
     fun supportsAudioPairs() = audioPeer?.audioPairs == true
     fun supportsLibOpusDownlink() = audioPeer?.libOpusDownlink == true
+    fun supportsOpusHq() = audioPeer?.opusHq == true
     fun supportsAudioRouteV2() = remoteAudio() != null || audioPeer?.audioRouteV2 == true
     fun supportsLanAudio() = audioPeer?.lanAudio == true
     fun supportsLanAudioPrepare(id: String, outgoing: Boolean = false) = readyPeer(id)?.let {
@@ -982,6 +984,8 @@ internal class Peripheral(
             connection.callOwnership = readyFlag("call_ownership")
             connection.supportsCoC = readyFlag(BleAudioChannel.CAPABILITY)
             connection.libOpusDownlink = message.optString(NativeCallOpus.CAPABILITY) == "1"
+            // The compact baseline did not agree to wider Opus frames, so read this flag directly.
+            connection.opusHq = message.optString("audio_opus_hq") == "1"
             connection.supportsPinnedMedia = connection.supportsCoC || message.optString("audio_coc_v1") == "1"
             val next = session.next.takeIf { message.optString("rekey") == "1" }
             val receiverName = if (compact) null else bluetoothPeerLabel(message.opt("device_name") as? String)

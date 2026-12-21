@@ -6,8 +6,12 @@ static int configure_encoder(OpusEncoder *encoder, int bitrate) {
     if (opus_encoder_ctl(encoder, OPUS_SET_BITRATE(bitrate)) != OPUS_OK ||
         opus_encoder_ctl(encoder, OPUS_SET_VBR(1)) != OPUS_OK ||
         opus_encoder_ctl(encoder, OPUS_SET_VBR_CONSTRAINT(1)) != OPUS_OK ||
-        opus_encoder_ctl(encoder, OPUS_SET_COMPLEXITY(5)) != OPUS_OK ||
-        opus_encoder_ctl(encoder, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE)) != OPUS_OK) return 0;
+        opus_encoder_ctl(encoder, OPUS_SET_COMPLEXITY(8)) != OPUS_OK ||
+        opus_encoder_ctl(encoder, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE)) != OPUS_OK ||
+        opus_encoder_ctl(encoder, OPUS_SET_BANDWIDTH(OPUS_BANDWIDTH_FULLBAND)) != OPUS_OK ||
+        opus_encoder_ctl(encoder, OPUS_SET_INBAND_FEC(1)) != OPUS_OK ||
+        opus_encoder_ctl(encoder, OPUS_SET_PACKET_LOSS_PERC(10)) != OPUS_OK ||
+        opus_encoder_ctl(encoder, OPUS_SET_DTX(0)) != OPUS_OK) return 0;
     return 1;
 }
 
@@ -55,6 +59,16 @@ JNIEXPORT jboolean JNICALL Java_app_ezcall_android_NativeCallOpus_00024Decoder_d
     if ((*env)->ExceptionCheck(env) ||
         opus_packet_get_nb_samples(input, size, 48000) != 960) return JNI_FALSE;
     const int decoded = opus_decode((OpusDecoder *)(intptr_t)state, input, size, samples, 960, 0);
+    if (decoded != 960) return JNI_FALSE;
+    (*env)->SetByteArrayRegion(env, pcm, 0, sizeof(samples), (const jbyte *)samples);
+    return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL Java_app_ezcall_android_NativeCallOpus_00024Decoder_concealFrame(
+        JNIEnv *env, jobject self, jlong state, jbyteArray pcm) {
+    opus_int16 samples[960];
+    if (!state || (*env)->GetArrayLength(env, pcm) != sizeof(samples)) return JNI_FALSE;
+    const int decoded = opus_decode((OpusDecoder *)(intptr_t)state, NULL, 0, samples, 960, 0);
     if (decoded != 960) return JNI_FALSE;
     (*env)->SetByteArrayRegion(env, pcm, 0, sizeof(samples), (const jbyte *)samples);
     return JNI_TRUE;

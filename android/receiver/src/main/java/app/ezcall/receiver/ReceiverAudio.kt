@@ -243,7 +243,14 @@ internal class ReceiverAudio(
                             concealment.audio(real)
                         }
                     }
-                    SpeechTick.Missing -> concealment.gap()?.also { patched++ }
+                    SpeechTick.Missing -> {
+                        val concealed = if (!previousRaw) decoder.conceal() else null
+                        if (concealed != null) {
+                            decoded++
+                            decodedAudio = true
+                            concealment.audio(concealed)
+                        } else concealment.gap()?.also { patched++ }
+                    }
                     SpeechTick.Waiting -> {
                         Thread.sleep(3)
                         continue
