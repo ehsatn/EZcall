@@ -1,0 +1,3346 @@
+{
+  "generated_at": "2026-12-21T16:28:28.830360+00:00",
+  "environment": {
+    "python": "3.12.3",
+    "platform": "Linux-7.2.15-76070215-generic-x86_64-with-glibc2.39",
+    "generated_at": "2026-12-21T16:28:28.830360+00:00",
+    "torch": "2.11.0+cu128",
+    "cuda_available": true,
+    "cuda_version": "12.8",
+    "gpu": "NVIDIA GeForce RTX 3080 Laptop GPU",
+    "transformers": "5.18.0",
+    "unsloth": "2026.12.14",
+    "peft": "0.22.0",
+    "trl": "1.20.0",
+    "bitsandbytes": "0.51.0",
+    "datasets": "4.8.5",
+    "scikit_learn": "1.10.0",
+    "sentence_transformers": "6.3.0",
+    "onnxruntime": "1.32.0",
+    "safetensors": "0.8.0"
+  },
+  "dataset": {
+    "train": {
+      "rows": 3245,
+      "label_counts": {
+        "ham": 2242,
+        "spam": 1003
+      },
+      "category_counts": {
+        "bank": 454,
+        "delivery": 291,
+        "government": 253,
+        "operator": 295,
+        "otp": 348,
+        "personal": 254,
+        "promo": 516,
+        "phishing": 487,
+        "service": 347
+      },
+      "hard_negative_total": 1108,
+      "hard_negative_ham": 1108,
+      "hard_negative_spam": 0,
+      "template_families": 560,
+      "sender_families": 560,
+      "sha256": "866b96ef6fffba0dfd43cb42900d4d5e5e3ecd5488866355526aabc219db4815"
+    },
+    "val": {
+      "rows": 411,
+      "label_counts": {
+        "ham": 272,
+        "spam": 139
+      },
+      "category_counts": {
+        "bank": 60,
+        "delivery": 34,
+        "government": 28,
+        "operator": 36,
+        "otp": 42,
+        "personal": 30,
+        "phishing": 70,
+        "promo": 69,
+        "service": 42
+      },
+      "hard_negative_total": 112,
+      "hard_negative_ham": 112,
+      "hard_negative_spam": 0,
+      "template_families": 70,
+      "sender_families": 70,
+      "sha256": "bf33a40f669fc85f4c29d3f57a2d937ba7e72f4340522ecfbb141dedf5be32fb"
+    },
+    "test": {
+      "rows": 405,
+      "label_counts": {
+        "ham": 263,
+        "spam": 142
+      },
+      "category_counts": {
+        "bank": 58,
+        "delivery": 35,
+        "government": 28,
+        "operator": 32,
+        "otp": 41,
+        "personal": 27,
+        "phishing": 73,
+        "promo": 69,
+        "service": 42
+      },
+      "hard_negative_total": 105,
+      "hard_negative_ham": 105,
+      "hard_negative_spam": 0,
+      "template_families": 70,
+      "sender_families": 70,
+      "sha256": "8b900a40f6f6b6451269f1fe245b71577e575188b2e5afbf3ece3e4a72361db3"
+    },
+    "adversarial": {
+      "rows": 80,
+      "label_counts": {
+        "ham": 48,
+        "spam": 32
+      },
+      "category_counts": {
+        "otp": 10,
+        "bank": 14,
+        "service": 4,
+        "operator": 4,
+        "delivery": 6,
+        "government": 5,
+        "personal": 5,
+        "phishing": 24,
+        "promo": 8
+      },
+      "hard_negative_total": 48,
+      "hard_negative_ham": 48,
+      "hard_negative_spam": 0,
+      "template_families": 80,
+      "sender_families": 80,
+      "sha256": "ab5a5baaf303366cc015966e783932badb2ac48cc8cdac7ede1d28a42f20d254"
+    }
+  },
+  "models": {
+    "rules_baseline": {
+      "val": {
+        "n": 411,
+        "label_counts": {
+          "ham": 272,
+          "spam": 139
+        },
+        "category_counts": {
+          "bank": 60,
+          "delivery": 34,
+          "government": 28,
+          "operator": 36,
+          "otp": 42,
+          "personal": 30,
+          "phishing": 70,
+          "promo": 69,
+          "service": 42
+        },
+        "spam": {
+          "precision": 0.9068,
+          "recall": 0.7698,
+          "f1": 0.8327,
+          "accuracy": 0.8954,
+          "tp": 107,
+          "fp": 11,
+          "tn": 261,
+          "fn": 32
+        },
+        "critical_fp": {
+          "otp_bank_fp": 0,
+          "otp_fp": 0,
+          "bank_fp": 0,
+          "hard_negative_fp": 11,
+          "hard_negative_total": 112,
+          "fp_by_true_category": {
+            "personal": 3,
+            "service": 8
+          }
+        },
+        "category": {
+          "accuracy": 0.8029,
+          "macro_f1": 0.8036,
+          "per_category": {
+            "otp": {
+              "precision": 0.9231,
+              "recall": 0.5714,
+              "f1": 0.7059,
+              "support": 42,
+              "tp": 24,
+              "fp": 2,
+              "fn": 18
+            },
+            "bank": {
+              "precision": 0.6413,
+              "recall": 0.9833,
+              "f1": 0.7763,
+              "support": 60,
+              "tp": 59,
+              "fp": 33,
+              "fn": 1
+            },
+            "delivery": {
+              "precision": 0.7556,
+              "recall": 1.0,
+              "f1": 0.8608,
+              "support": 34,
+              "tp": 34,
+              "fp": 11,
+              "fn": 0
+            },
+            "service": {
+              "precision": 0.7647,
+              "recall": 0.619,
+              "f1": 0.6842,
+              "support": 42,
+              "tp": 26,
+              "fp": 8,
+              "fn": 16
+            },
+            "operator": {
+              "precision": 0.8974,
+              "recall": 0.9722,
+              "f1": 0.9333,
+              "support": 36,
+              "tp": 35,
+              "fp": 4,
+              "fn": 1
+            },
+            "government": {
+              "precision": 0.7059,
+              "recall": 0.8571,
+              "f1": 0.7742,
+              "support": 28,
+              "tp": 24,
+              "fp": 10,
+              "fn": 4
+            },
+            "personal": {
+              "precision": 1.0,
+              "recall": 0.7667,
+              "f1": 0.8679,
+              "support": 30,
+              "tp": 23,
+              "fp": 0,
+              "fn": 7
+            },
+            "promo": {
+              "precision": 0.8657,
+              "recall": 0.8406,
+              "f1": 0.8529,
+              "support": 69,
+              "tp": 58,
+              "fp": 9,
+              "fn": 11
+            },
+            "phishing": {
+              "precision": 0.9216,
+              "recall": 0.6714,
+              "f1": 0.7769,
+              "support": 70,
+              "tp": 47,
+              "fp": 4,
+              "fn": 23
+            }
+          }
+        },
+        "spam_recall_by_category": {
+          "phishing": 0.6714,
+          "promo": 0.8696
+        },
+        "invalid_label_predictions": 0,
+        "latency_ms": {
+          "mean": 3.197,
+          "p50": 3.235,
+          "p95": 4.984,
+          "p99": 5.706,
+          "total_s": 1.314,
+          "n": 411
+        }
+      },
+      "test": {
+        "n": 405,
+        "label_counts": {
+          "ham": 263,
+          "spam": 142
+        },
+        "category_counts": {
+          "bank": 58,
+          "delivery": 35,
+          "government": 28,
+          "operator": 32,
+          "otp": 41,
+          "personal": 27,
+          "phishing": 73,
+          "promo": 69,
+          "service": 42
+        },
+        "spam": {
+          "precision": 0.9709,
+          "recall": 0.7042,
+          "f1": 0.8163,
+          "accuracy": 0.8889,
+          "tp": 100,
+          "fp": 3,
+          "tn": 260,
+          "fn": 42
+        },
+        "critical_fp": {
+          "otp_bank_fp": 0,
+          "otp_fp": 0,
+          "bank_fp": 0,
+          "hard_negative_fp": 2,
+          "hard_negative_total": 105,
+          "fp_by_true_category": {
+            "delivery": 1,
+            "government": 1,
+            "service": 1
+          }
+        },
+        "category": {
+          "accuracy": 0.8049,
+          "macro_f1": 0.8183,
+          "per_category": {
+            "otp": {
+              "precision": 0.9688,
+              "recall": 0.7561,
+              "f1": 0.8493,
+              "support": 41,
+              "tp": 31,
+              "fp": 1,
+              "fn": 10
+            },
+            "bank": {
+              "precision": 0.6552,
+              "recall": 0.9828,
+              "f1": 0.7862,
+              "support": 58,
+              "tp": 57,
+              "fp": 30,
+              "fn": 1
+            },
+            "delivery": {
+              "precision": 0.8049,
+              "recall": 0.9429,
+              "f1": 0.8684,
+              "support": 35,
+              "tp": 33,
+              "fp": 8,
+              "fn": 2
+            },
+            "service": {
+              "precision": 0.6591,
+              "recall": 0.6905,
+              "f1": 0.6744,
+              "support": 42,
+              "tp": 29,
+              "fp": 15,
+              "fn": 13
+            },
+            "operator": {
+              "precision": 0.7561,
+              "recall": 0.9688,
+              "f1": 0.8493,
+              "support": 32,
+              "tp": 31,
+              "fp": 10,
+              "fn": 1
+            },
+            "government": {
+              "precision": 0.8571,
+              "recall": 0.8571,
+              "f1": 0.8571,
+              "support": 28,
+              "tp": 24,
+              "fp": 4,
+              "fn": 4
+            },
+            "personal": {
+              "precision": 0.8966,
+              "recall": 0.963,
+              "f1": 0.9286,
+              "support": 27,
+              "tp": 26,
+              "fp": 3,
+              "fn": 1
+            },
+            "promo": {
+              "precision": 0.9038,
+              "recall": 0.6812,
+              "f1": 0.7769,
+              "support": 69,
+              "tp": 47,
+              "fp": 5,
+              "fn": 22
+            },
+            "phishing": {
+              "precision": 0.9412,
+              "recall": 0.6575,
+              "f1": 0.7742,
+              "support": 73,
+              "tp": 48,
+              "fp": 3,
+              "fn": 25
+            }
+          }
+        },
+        "spam_recall_by_category": {
+          "phishing": 0.7123,
+          "promo": 0.6957
+        },
+        "invalid_label_predictions": 0,
+        "latency_ms": {
+          "mean": 3.082,
+          "p50": 3.223,
+          "p95": 4.47,
+          "p99": 5.206,
+          "total_s": 1.248,
+          "n": 405
+        }
+      },
+      "adversarial": {
+        "n": 80,
+        "label_counts": {
+          "ham": 48,
+          "spam": 32
+        },
+        "category_counts": {
+          "otp": 10,
+          "bank": 14,
+          "service": 4,
+          "operator": 4,
+          "delivery": 6,
+          "government": 5,
+          "personal": 5,
+          "phishing": 24,
+          "promo": 8
+        },
+        "spam": {
+          "precision": 0.9677,
+          "recall": 0.9375,
+          "f1": 0.9524,
+          "accuracy": 0.9625,
+          "tp": 30,
+          "fp": 1,
+          "tn": 47,
+          "fn": 2
+        },
+        "critical_fp": {
+          "otp_bank_fp": 0,
+          "otp_fp": 0,
+          "bank_fp": 0,
+          "hard_negative_fp": 1,
+          "hard_negative_total": 48,
+          "fp_by_true_category": {
+            "personal": 1
+          }
+        },
+        "category": {
+          "accuracy": 0.925,
+          "macro_f1": 0.9151,
+          "per_category": {
+            "otp": {
+              "precision": 1.0,
+              "recall": 0.8,
+              "f1": 0.8889,
+              "support": 10,
+              "tp": 8,
+              "fp": 0,
+              "fn": 2
+            },
+            "bank": {
+              "precision": 0.875,
+              "recall": 1.0,
+              "f1": 0.9333,
+              "support": 14,
+              "tp": 14,
+              "fp": 2,
+              "fn": 0
+            },
+            "delivery": {
+              "precision": 0.75,
+              "recall": 1.0,
+              "f1": 0.8571,
+              "support": 6,
+              "tp": 6,
+              "fp": 2,
+              "fn": 0
+            },
+            "service": {
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1": 1.0,
+              "support": 4,
+              "tp": 4,
+              "fp": 0,
+              "fn": 0
+            },
+            "operator": {
+              "precision": 1.0,
+              "recall": 1.0,
+              "f1": 1.0,
+              "support": 4,
+              "tp": 4,
+              "fp": 0,
+              "fn": 0
+            },
+            "government": {
+              "precision": 0.8333,
+              "recall": 1.0,
+              "f1": 0.9091,
+              "support": 5,
+              "tp": 5,
+              "fp": 1,
+              "fn": 0
+            },
+            "personal": {
+              "precision": 1.0,
+              "recall": 0.6,
+              "f1": 0.75,
+              "support": 5,
+              "tp": 3,
+              "fp": 0,
+              "fn": 2
+            },
+            "promo": {
+              "precision": 0.8889,
+              "recall": 1.0,
+              "f1": 0.9412,
+              "support": 8,
+              "tp": 8,
+              "fp": 1,
+              "fn": 0
+            },
+            "phishing": {
+              "precision": 1.0,
+              "recall": 0.9167,
+              "f1": 0.9565,
+              "support": 24,
+              "tp": 22,
+              "fp": 0,
+              "fn": 2
+            }
+          }
+        },
+        "spam_recall_by_category": {
+          "phishing": 0.9167,
+          "promo": 1.0
+        },
+        "invalid_label_predictions": 0,
+        "latency_ms": {
+          "mean": 2.428,
+          "p50": 2.911,
+          "p95": 3.379,
+          "p99": 3.618,
+          "total_s": 0.194,
+          "n": 80
+        }
+      }
+    },
+    "tfidf_linear": {
+      "model": {
+        "type": "tfidf_word_char+L2_linear",
+        "label_model": "svc",
+        "C_label": 1.0,
+        "label_threshold": 0.5216941497263541,
+        "C_category": 5.0,
+        "artifact_bytes": 3649630,
+        "artifact_mb": 3.65,
+        "n_features": 13346,
+        "n_char_features": 37895,
+        "selection": "best val spam F1 then lowest critical FP then macro F1"
+      },
+      "splits": {
+        "val": {
+          "n": 411,
+          "label_counts": {
+            "ham": 272,
+            "spam": 139
+          },
+          "category_counts": {
+            "bank": 60,
+            "delivery": 34,
+            "government": 28,
+            "operator": 36,
+            "otp": 42,
+            "personal": 30,
+            "phishing": 70,
+            "promo": 69,
+            "service": 42
+          },
+          "spam": {
+            "precision": 0.9917,
+            "recall": 0.8561,
+            "f1": 0.9189,
+            "accuracy": 0.9489,
+            "tp": 119,
+            "fp": 1,
+            "tn": 271,
+            "fn": 20
+          },
+          "critical_fp": {
+            "otp_bank_fp": 0,
+            "otp_fp": 0,
+            "bank_fp": 0,
+            "hard_negative_fp": 1,
+            "hard_negative_total": 112,
+            "fp_by_true_category": {
+              "service": 1
+            }
+          },
+          "category": {
+            "accuracy": 0.9659,
+            "macro_f1": 0.9678,
+            "per_category": {
+              "otp": {
+                "precision": 0.9333,
+                "recall": 1.0,
+                "f1": 0.9655,
+                "support": 42,
+                "tp": 42,
+                "fp": 3,
+                "fn": 0
+              },
+              "bank": {
+                "precision": 0.9667,
+                "recall": 0.9667,
+                "f1": 0.9667,
+                "support": 60,
+                "tp": 58,
+                "fp": 2,
+                "fn": 2
+              },
+              "delivery": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 34,
+                "tp": 34,
+                "fp": 0,
+                "fn": 0
+              },
+              "service": {
+                "precision": 0.9744,
+                "recall": 0.9048,
+                "f1": 0.9383,
+                "support": 42,
+                "tp": 38,
+                "fp": 1,
+                "fn": 4
+              },
+              "operator": {
+                "precision": 1.0,
+                "recall": 0.9722,
+                "f1": 0.9859,
+                "support": 36,
+                "tp": 35,
+                "fp": 0,
+                "fn": 1
+              },
+              "government": {
+                "precision": 1.0,
+                "recall": 0.9643,
+                "f1": 0.9818,
+                "support": 28,
+                "tp": 27,
+                "fp": 0,
+                "fn": 1
+              },
+              "personal": {
+                "precision": 0.9355,
+                "recall": 0.9667,
+                "f1": 0.9508,
+                "support": 30,
+                "tp": 29,
+                "fp": 2,
+                "fn": 1
+              },
+              "promo": {
+                "precision": 0.92,
+                "recall": 1.0,
+                "f1": 0.9583,
+                "support": 69,
+                "tp": 69,
+                "fp": 6,
+                "fn": 0
+              },
+              "phishing": {
+                "precision": 1.0,
+                "recall": 0.9286,
+                "f1": 0.963,
+                "support": 70,
+                "tp": 65,
+                "fp": 0,
+                "fn": 5
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 0.7714,
+            "promo": 0.942
+          },
+          "invalid_label_predictions": 0
+        },
+        "test": {
+          "n": 405,
+          "label_counts": {
+            "ham": 263,
+            "spam": 142
+          },
+          "category_counts": {
+            "bank": 58,
+            "delivery": 35,
+            "government": 28,
+            "operator": 32,
+            "otp": 41,
+            "personal": 27,
+            "phishing": 73,
+            "promo": 69,
+            "service": 42
+          },
+          "spam": {
+            "precision": 1.0,
+            "recall": 0.8169,
+            "f1": 0.8992,
+            "accuracy": 0.9358,
+            "tp": 116,
+            "fp": 0,
+            "tn": 263,
+            "fn": 26
+          },
+          "critical_fp": {
+            "otp_bank_fp": 0,
+            "otp_fp": 0,
+            "bank_fp": 0,
+            "hard_negative_fp": 0,
+            "hard_negative_total": 105,
+            "fp_by_true_category": {}
+          },
+          "category": {
+            "accuracy": 0.9531,
+            "macro_f1": 0.9556,
+            "per_category": {
+              "otp": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 41,
+                "tp": 41,
+                "fp": 0,
+                "fn": 0
+              },
+              "bank": {
+                "precision": 0.9474,
+                "recall": 0.931,
+                "f1": 0.9391,
+                "support": 58,
+                "tp": 54,
+                "fp": 3,
+                "fn": 4
+              },
+              "delivery": {
+                "precision": 0.8947,
+                "recall": 0.9714,
+                "f1": 0.9315,
+                "support": 35,
+                "tp": 34,
+                "fp": 4,
+                "fn": 1
+              },
+              "service": {
+                "precision": 0.9512,
+                "recall": 0.9286,
+                "f1": 0.9398,
+                "support": 42,
+                "tp": 39,
+                "fp": 2,
+                "fn": 3
+              },
+              "operator": {
+                "precision": 1.0,
+                "recall": 0.9375,
+                "f1": 0.9677,
+                "support": 32,
+                "tp": 30,
+                "fp": 0,
+                "fn": 2
+              },
+              "government": {
+                "precision": 0.9643,
+                "recall": 0.9643,
+                "f1": 0.9643,
+                "support": 28,
+                "tp": 27,
+                "fp": 1,
+                "fn": 1
+              },
+              "personal": {
+                "precision": 0.931,
+                "recall": 1.0,
+                "f1": 0.9643,
+                "support": 27,
+                "tp": 27,
+                "fp": 2,
+                "fn": 0
+              },
+              "promo": {
+                "precision": 0.9306,
+                "recall": 0.971,
+                "f1": 0.9504,
+                "support": 69,
+                "tp": 67,
+                "fp": 5,
+                "fn": 2
+              },
+              "phishing": {
+                "precision": 0.971,
+                "recall": 0.9178,
+                "f1": 0.9437,
+                "support": 73,
+                "tp": 67,
+                "fp": 2,
+                "fn": 6
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 0.8082,
+            "promo": 0.8261
+          },
+          "invalid_label_predictions": 0,
+          "latency_ms": {
+            "mean": 1.074,
+            "p50": 1.064,
+            "p95": 1.221,
+            "p99": 1.37,
+            "total_s": 0.435,
+            "n": 405
+          }
+        },
+        "adversarial": {
+          "n": 80,
+          "label_counts": {
+            "ham": 48,
+            "spam": 32
+          },
+          "category_counts": {
+            "otp": 10,
+            "bank": 14,
+            "service": 4,
+            "operator": 4,
+            "delivery": 6,
+            "government": 5,
+            "personal": 5,
+            "phishing": 24,
+            "promo": 8
+          },
+          "spam": {
+            "precision": 1.0,
+            "recall": 0.875,
+            "f1": 0.9333,
+            "accuracy": 0.95,
+            "tp": 28,
+            "fp": 0,
+            "tn": 48,
+            "fn": 4
+          },
+          "critical_fp": {
+            "otp_bank_fp": 0,
+            "otp_fp": 0,
+            "bank_fp": 0,
+            "hard_negative_fp": 0,
+            "hard_negative_total": 48,
+            "fp_by_true_category": {}
+          },
+          "category": {
+            "accuracy": 0.975,
+            "macro_f1": 0.9704,
+            "per_category": {
+              "otp": {
+                "precision": 0.9091,
+                "recall": 1.0,
+                "f1": 0.9524,
+                "support": 10,
+                "tp": 10,
+                "fp": 1,
+                "fn": 0
+              },
+              "bank": {
+                "precision": 1.0,
+                "recall": 0.9286,
+                "f1": 0.963,
+                "support": 14,
+                "tp": 13,
+                "fp": 0,
+                "fn": 1
+              },
+              "delivery": {
+                "precision": 1.0,
+                "recall": 0.8333,
+                "f1": 0.9091,
+                "support": 6,
+                "tp": 5,
+                "fp": 0,
+                "fn": 1
+              },
+              "service": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 4,
+                "tp": 4,
+                "fp": 0,
+                "fn": 0
+              },
+              "operator": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 4,
+                "tp": 4,
+                "fp": 0,
+                "fn": 0
+              },
+              "government": {
+                "precision": 0.8333,
+                "recall": 1.0,
+                "f1": 0.9091,
+                "support": 5,
+                "tp": 5,
+                "fp": 1,
+                "fn": 0
+              },
+              "personal": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 5,
+                "tp": 5,
+                "fp": 0,
+                "fn": 0
+              },
+              "promo": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 8,
+                "tp": 8,
+                "fp": 0,
+                "fn": 0
+              },
+              "phishing": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 24,
+                "tp": 24,
+                "fp": 0,
+                "fn": 0
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 1.0,
+            "promo": 0.5
+          },
+          "invalid_label_predictions": 0,
+          "latency_ms": {
+            "mean": 1.081,
+            "p50": 1.069,
+            "p95": 1.209,
+            "p99": 1.29,
+            "total_s": 0.086,
+            "n": 80
+          }
+        }
+      }
+    },
+    "tiny_hashed_mlp": {
+      "type": "tiny_hashed_ngram_mlp",
+      "params": 2622219,
+      "features_dim": 40960,
+      "hidden": 64,
+      "epochs": 25,
+      "label_threshold": 0.9690315789473684,
+      "state_dict_bytes": 10492277,
+      "onnx_exported": true,
+      "onnx_fp32_bytes": 10489699,
+      "onnx_int8_exported": true,
+      "onnx_int8_bytes": 2626247,
+      "splits": {
+        "val": {
+          "n": 411,
+          "label_counts": {
+            "ham": 272,
+            "spam": 139
+          },
+          "category_counts": {
+            "bank": 60,
+            "delivery": 34,
+            "government": 28,
+            "operator": 36,
+            "otp": 42,
+            "personal": 30,
+            "phishing": 70,
+            "promo": 69,
+            "service": 42
+          },
+          "spam": {
+            "precision": 0.9836,
+            "recall": 0.8633,
+            "f1": 0.9195,
+            "accuracy": 0.9489,
+            "tp": 120,
+            "fp": 2,
+            "tn": 270,
+            "fn": 19
+          },
+          "critical_fp": {
+            "otp_bank_fp": 0,
+            "otp_fp": 0,
+            "bank_fp": 0,
+            "hard_negative_fp": 2,
+            "hard_negative_total": 112,
+            "fp_by_true_category": {
+              "service": 2
+            }
+          },
+          "category": {
+            "accuracy": 0.9586,
+            "macro_f1": 0.9635,
+            "per_category": {
+              "otp": {
+                "precision": 0.9524,
+                "recall": 0.9524,
+                "f1": 0.9524,
+                "support": 42,
+                "tp": 40,
+                "fp": 2,
+                "fn": 2
+              },
+              "bank": {
+                "precision": 0.9667,
+                "recall": 0.9667,
+                "f1": 0.9667,
+                "support": 60,
+                "tp": 58,
+                "fp": 2,
+                "fn": 2
+              },
+              "delivery": {
+                "precision": 1.0,
+                "recall": 0.9706,
+                "f1": 0.9851,
+                "support": 34,
+                "tp": 33,
+                "fp": 0,
+                "fn": 1
+              },
+              "service": {
+                "precision": 0.973,
+                "recall": 0.8571,
+                "f1": 0.9114,
+                "support": 42,
+                "tp": 36,
+                "fp": 1,
+                "fn": 6
+              },
+              "operator": {
+                "precision": 1.0,
+                "recall": 0.9722,
+                "f1": 0.9859,
+                "support": 36,
+                "tp": 35,
+                "fp": 0,
+                "fn": 1
+              },
+              "government": {
+                "precision": 1.0,
+                "recall": 0.9643,
+                "f1": 0.9818,
+                "support": 28,
+                "tp": 27,
+                "fp": 0,
+                "fn": 1
+              },
+              "personal": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 30,
+                "tp": 30,
+                "fp": 0,
+                "fn": 0
+              },
+              "promo": {
+                "precision": 0.8961,
+                "recall": 1.0,
+                "f1": 0.9452,
+                "support": 69,
+                "tp": 69,
+                "fp": 8,
+                "fn": 0
+              },
+              "phishing": {
+                "precision": 0.9429,
+                "recall": 0.9429,
+                "f1": 0.9429,
+                "support": 70,
+                "tp": 66,
+                "fp": 4,
+                "fn": 4
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 0.8,
+            "promo": 0.9275
+          },
+          "invalid_label_predictions": 0
+        },
+        "test": {
+          "n": 405,
+          "label_counts": {
+            "ham": 263,
+            "spam": 142
+          },
+          "category_counts": {
+            "bank": 58,
+            "delivery": 35,
+            "government": 28,
+            "operator": 32,
+            "otp": 41,
+            "personal": 27,
+            "phishing": 73,
+            "promo": 69,
+            "service": 42
+          },
+          "spam": {
+            "precision": 1.0,
+            "recall": 0.831,
+            "f1": 0.9077,
+            "accuracy": 0.9407,
+            "tp": 118,
+            "fp": 0,
+            "tn": 263,
+            "fn": 24
+          },
+          "critical_fp": {
+            "otp_bank_fp": 0,
+            "otp_fp": 0,
+            "bank_fp": 0,
+            "hard_negative_fp": 0,
+            "hard_negative_total": 105,
+            "fp_by_true_category": {}
+          },
+          "category": {
+            "accuracy": 0.9506,
+            "macro_f1": 0.952,
+            "per_category": {
+              "otp": {
+                "precision": 1.0,
+                "recall": 0.9756,
+                "f1": 0.9877,
+                "support": 41,
+                "tp": 40,
+                "fp": 0,
+                "fn": 1
+              },
+              "bank": {
+                "precision": 0.9492,
+                "recall": 0.9655,
+                "f1": 0.9573,
+                "support": 58,
+                "tp": 56,
+                "fp": 3,
+                "fn": 2
+              },
+              "delivery": {
+                "precision": 0.8947,
+                "recall": 0.9714,
+                "f1": 0.9315,
+                "support": 35,
+                "tp": 34,
+                "fp": 4,
+                "fn": 1
+              },
+              "service": {
+                "precision": 0.95,
+                "recall": 0.9048,
+                "f1": 0.9268,
+                "support": 42,
+                "tp": 38,
+                "fp": 2,
+                "fn": 4
+              },
+              "operator": {
+                "precision": 1.0,
+                "recall": 0.9375,
+                "f1": 0.9677,
+                "support": 32,
+                "tp": 30,
+                "fp": 0,
+                "fn": 2
+              },
+              "government": {
+                "precision": 0.963,
+                "recall": 0.9286,
+                "f1": 0.9455,
+                "support": 28,
+                "tp": 26,
+                "fp": 1,
+                "fn": 2
+              },
+              "personal": {
+                "precision": 0.931,
+                "recall": 1.0,
+                "f1": 0.9643,
+                "support": 27,
+                "tp": 27,
+                "fp": 2,
+                "fn": 0
+              },
+              "promo": {
+                "precision": 0.9306,
+                "recall": 0.971,
+                "f1": 0.9504,
+                "support": 69,
+                "tp": 67,
+                "fp": 5,
+                "fn": 2
+              },
+              "phishing": {
+                "precision": 0.9571,
+                "recall": 0.9178,
+                "f1": 0.9371,
+                "support": 73,
+                "tp": 67,
+                "fp": 3,
+                "fn": 6
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 0.8356,
+            "promo": 0.8261
+          },
+          "invalid_label_predictions": 0,
+          "latency_ms": {
+            "mean": 0.926,
+            "p50": 0.799,
+            "p95": 1.458,
+            "p99": 2.038,
+            "total_s": 0.375,
+            "n": 405
+          }
+        },
+        "test_onnx": {
+          "onnx_fp32": {
+            "spam": {
+              "precision": 1.0,
+              "recall": 0.831,
+              "f1": 0.9077,
+              "accuracy": 0.9407,
+              "tp": 118,
+              "fp": 0,
+              "tn": 263,
+              "fn": 24
+            },
+            "critical_fp": {
+              "otp_bank_fp": 0,
+              "otp_fp": 0,
+              "bank_fp": 0,
+              "hard_negative_fp": 0,
+              "hard_negative_total": 105,
+              "fp_by_true_category": {}
+            },
+            "category": {
+              "accuracy": 0.9506,
+              "macro_f1": 0.952
+            },
+            "latency_ms": {
+              "mean": 0.651,
+              "p50": 0.63,
+              "p95": 0.794
+            }
+          },
+          "onnx_int8": {
+            "spam": {
+              "precision": 1.0,
+              "recall": 0.831,
+              "f1": 0.9077,
+              "accuracy": 0.9407,
+              "tp": 118,
+              "fp": 0,
+              "tn": 263,
+              "fn": 24
+            },
+            "critical_fp": {
+              "otp_bank_fp": 0,
+              "otp_fp": 0,
+              "bank_fp": 0,
+              "hard_negative_fp": 0,
+              "hard_negative_total": 105,
+              "fp_by_true_category": {}
+            },
+            "category": {
+              "accuracy": 0.9506,
+              "macro_f1": 0.952
+            },
+            "latency_ms": {
+              "mean": 0.599,
+              "p50": 0.594,
+              "p95": 0.719
+            }
+          }
+        },
+        "adversarial": {
+          "n": 80,
+          "label_counts": {
+            "ham": 48,
+            "spam": 32
+          },
+          "category_counts": {
+            "otp": 10,
+            "bank": 14,
+            "service": 4,
+            "operator": 4,
+            "delivery": 6,
+            "government": 5,
+            "personal": 5,
+            "phishing": 24,
+            "promo": 8
+          },
+          "spam": {
+            "precision": 1.0,
+            "recall": 0.9062,
+            "f1": 0.9508,
+            "accuracy": 0.9625,
+            "tp": 29,
+            "fp": 0,
+            "tn": 48,
+            "fn": 3
+          },
+          "critical_fp": {
+            "otp_bank_fp": 0,
+            "otp_fp": 0,
+            "bank_fp": 0,
+            "hard_negative_fp": 0,
+            "hard_negative_total": 48,
+            "fp_by_true_category": {}
+          },
+          "category": {
+            "accuracy": 1.0,
+            "macro_f1": 1.0,
+            "per_category": {
+              "otp": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 10,
+                "tp": 10,
+                "fp": 0,
+                "fn": 0
+              },
+              "bank": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 14,
+                "tp": 14,
+                "fp": 0,
+                "fn": 0
+              },
+              "delivery": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 6,
+                "tp": 6,
+                "fp": 0,
+                "fn": 0
+              },
+              "service": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 4,
+                "tp": 4,
+                "fp": 0,
+                "fn": 0
+              },
+              "operator": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 4,
+                "tp": 4,
+                "fp": 0,
+                "fn": 0
+              },
+              "government": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 5,
+                "tp": 5,
+                "fp": 0,
+                "fn": 0
+              },
+              "personal": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 5,
+                "tp": 5,
+                "fp": 0,
+                "fn": 0
+              },
+              "promo": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 8,
+                "tp": 8,
+                "fp": 0,
+                "fn": 0
+              },
+              "phishing": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 24,
+                "tp": 24,
+                "fp": 0,
+                "fn": 0
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 1.0,
+            "promo": 0.625
+          },
+          "invalid_label_predictions": 0,
+          "latency_ms": {
+            "mean": 0.845,
+            "p50": 0.794,
+            "p95": 1.107,
+            "p99": 1.418,
+            "total_s": 0.068,
+            "n": 80
+          }
+        },
+        "adversarial_onnx": {
+          "onnx_fp32": {
+            "spam": {
+              "precision": 1.0,
+              "recall": 0.9062,
+              "f1": 0.9508,
+              "accuracy": 0.9625,
+              "tp": 29,
+              "fp": 0,
+              "tn": 48,
+              "fn": 3
+            },
+            "critical_fp": {
+              "otp_bank_fp": 0,
+              "otp_fp": 0,
+              "bank_fp": 0,
+              "hard_negative_fp": 0,
+              "hard_negative_total": 48,
+              "fp_by_true_category": {}
+            },
+            "category": {
+              "accuracy": 1.0,
+              "macro_f1": 1.0
+            },
+            "latency_ms": {
+              "mean": 0.63,
+              "p50": 0.606,
+              "p95": 0.757
+            }
+          },
+          "onnx_int8": {
+            "spam": {
+              "precision": 1.0,
+              "recall": 0.9062,
+              "f1": 0.9508,
+              "accuracy": 0.9625,
+              "tp": 29,
+              "fp": 0,
+              "tn": 48,
+              "fn": 3
+            },
+            "critical_fp": {
+              "otp_bank_fp": 0,
+              "otp_fp": 0,
+              "bank_fp": 0,
+              "hard_negative_fp": 0,
+              "hard_negative_total": 48,
+              "fp_by_true_category": {}
+            },
+            "category": {
+              "accuracy": 1.0,
+              "macro_f1": 1.0
+            },
+            "latency_ms": {
+              "mean": 0.598,
+              "p50": 0.588,
+              "p95": 0.685
+            }
+          }
+        }
+      }
+    },
+    "e5_linear": {
+      "type": "multilingual_e5_small_frozen_embeddings+logreg",
+      "embedding_model": "intfloat/multilingual-e5-small",
+      "dim": 384,
+      "C": 10.0,
+      "label_threshold": 0.527010582010582,
+      "zero_critical_fp_threshold": 0.9688730158730159,
+      "classifier_artifact_bytes": 15464,
+      "classifier_artifact_mb": 0.02,
+      "splits": {
+        "val": {
+          "n": 411,
+          "label_counts": {
+            "ham": 272,
+            "spam": 139
+          },
+          "category_counts": {
+            "bank": 60,
+            "delivery": 34,
+            "government": 28,
+            "operator": 36,
+            "otp": 42,
+            "personal": 30,
+            "phishing": 70,
+            "promo": 69,
+            "service": 42
+          },
+          "spam": {
+            "precision": 0.8562,
+            "recall": 0.9424,
+            "f1": 0.8973,
+            "accuracy": 0.927,
+            "tp": 131,
+            "fp": 22,
+            "tn": 250,
+            "fn": 8
+          },
+          "critical_fp": {
+            "otp_bank_fp": 15,
+            "otp_fp": 5,
+            "bank_fp": 10,
+            "hard_negative_fp": 20,
+            "hard_negative_total": 112,
+            "fp_by_true_category": {
+              "bank": 10,
+              "delivery": 1,
+              "operator": 1,
+              "otp": 5,
+              "service": 5
+            }
+          },
+          "category": {
+            "accuracy": 0.9294,
+            "macro_f1": 0.9305,
+            "per_category": {
+              "otp": {
+                "precision": 0.8889,
+                "recall": 0.9524,
+                "f1": 0.9195,
+                "support": 42,
+                "tp": 40,
+                "fp": 5,
+                "fn": 2
+              },
+              "bank": {
+                "precision": 0.9649,
+                "recall": 0.9167,
+                "f1": 0.9402,
+                "support": 60,
+                "tp": 55,
+                "fp": 2,
+                "fn": 5
+              },
+              "delivery": {
+                "precision": 0.9714,
+                "recall": 1.0,
+                "f1": 0.9855,
+                "support": 34,
+                "tp": 34,
+                "fp": 1,
+                "fn": 0
+              },
+              "service": {
+                "precision": 0.9474,
+                "recall": 0.8571,
+                "f1": 0.9,
+                "support": 42,
+                "tp": 36,
+                "fp": 2,
+                "fn": 6
+              },
+              "operator": {
+                "precision": 0.9429,
+                "recall": 0.9167,
+                "f1": 0.9296,
+                "support": 36,
+                "tp": 33,
+                "fp": 2,
+                "fn": 3
+              },
+              "government": {
+                "precision": 0.8182,
+                "recall": 0.9643,
+                "f1": 0.8852,
+                "support": 28,
+                "tp": 27,
+                "fp": 6,
+                "fn": 1
+              },
+              "personal": {
+                "precision": 0.9667,
+                "recall": 0.9667,
+                "f1": 0.9667,
+                "support": 30,
+                "tp": 29,
+                "fp": 1,
+                "fn": 1
+              },
+              "promo": {
+                "precision": 0.9306,
+                "recall": 0.971,
+                "f1": 0.9504,
+                "support": 69,
+                "tp": 67,
+                "fp": 5,
+                "fn": 2
+              },
+              "phishing": {
+                "precision": 0.9242,
+                "recall": 0.8714,
+                "f1": 0.8971,
+                "support": 70,
+                "tp": 61,
+                "fp": 5,
+                "fn": 9
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 0.9143,
+            "promo": 0.971
+          },
+          "invalid_label_predictions": 0
+        },
+        "test": {
+          "n": 405,
+          "label_counts": {
+            "ham": 263,
+            "spam": 142
+          },
+          "category_counts": {
+            "bank": 58,
+            "delivery": 35,
+            "government": 28,
+            "operator": 32,
+            "otp": 41,
+            "personal": 27,
+            "phishing": 73,
+            "promo": 69,
+            "service": 42
+          },
+          "spam": {
+            "precision": 0.9489,
+            "recall": 0.9155,
+            "f1": 0.9319,
+            "accuracy": 0.9531,
+            "tp": 130,
+            "fp": 7,
+            "tn": 256,
+            "fn": 12
+          },
+          "critical_fp": {
+            "otp_bank_fp": 3,
+            "otp_fp": 0,
+            "bank_fp": 3,
+            "hard_negative_fp": 6,
+            "hard_negative_total": 105,
+            "fp_by_true_category": {
+              "bank": 3,
+              "delivery": 1,
+              "operator": 1,
+              "service": 2
+            }
+          },
+          "category": {
+            "accuracy": 0.9309,
+            "macro_f1": 0.9344,
+            "per_category": {
+              "otp": {
+                "precision": 0.9756,
+                "recall": 0.9756,
+                "f1": 0.9756,
+                "support": 41,
+                "tp": 40,
+                "fp": 1,
+                "fn": 1
+              },
+              "bank": {
+                "precision": 0.931,
+                "recall": 0.931,
+                "f1": 0.931,
+                "support": 58,
+                "tp": 54,
+                "fp": 4,
+                "fn": 4
+              },
+              "delivery": {
+                "precision": 0.9444,
+                "recall": 0.9714,
+                "f1": 0.9577,
+                "support": 35,
+                "tp": 34,
+                "fp": 2,
+                "fn": 1
+              },
+              "service": {
+                "precision": 0.8864,
+                "recall": 0.9286,
+                "f1": 0.907,
+                "support": 42,
+                "tp": 39,
+                "fp": 5,
+                "fn": 3
+              },
+              "operator": {
+                "precision": 0.9118,
+                "recall": 0.9688,
+                "f1": 0.9394,
+                "support": 32,
+                "tp": 31,
+                "fp": 3,
+                "fn": 1
+              },
+              "government": {
+                "precision": 0.9231,
+                "recall": 0.8571,
+                "f1": 0.8889,
+                "support": 28,
+                "tp": 24,
+                "fp": 2,
+                "fn": 4
+              },
+              "personal": {
+                "precision": 1.0,
+                "recall": 0.963,
+                "f1": 0.9811,
+                "support": 27,
+                "tp": 26,
+                "fp": 0,
+                "fn": 1
+              },
+              "promo": {
+                "precision": 0.9067,
+                "recall": 0.9855,
+                "f1": 0.9444,
+                "support": 69,
+                "tp": 68,
+                "fp": 7,
+                "fn": 1
+              },
+              "phishing": {
+                "precision": 0.9385,
+                "recall": 0.8356,
+                "f1": 0.8841,
+                "support": 73,
+                "tp": 61,
+                "fp": 4,
+                "fn": 12
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 0.8493,
+            "promo": 0.9855
+          },
+          "invalid_label_predictions": 0,
+          "latency_ms": {
+            "mean": 6.051,
+            "p50": 5.86,
+            "p95": 8.106,
+            "p99": 8.847,
+            "total_s": 1.21,
+            "n": 200
+          }
+        },
+        "adversarial": {
+          "n": 80,
+          "label_counts": {
+            "ham": 48,
+            "spam": 32
+          },
+          "category_counts": {
+            "otp": 10,
+            "bank": 14,
+            "service": 4,
+            "operator": 4,
+            "delivery": 6,
+            "government": 5,
+            "personal": 5,
+            "phishing": 24,
+            "promo": 8
+          },
+          "spam": {
+            "precision": 0.9062,
+            "recall": 0.9062,
+            "f1": 0.9062,
+            "accuracy": 0.925,
+            "tp": 29,
+            "fp": 3,
+            "tn": 45,
+            "fn": 3
+          },
+          "critical_fp": {
+            "otp_bank_fp": 2,
+            "otp_fp": 0,
+            "bank_fp": 2,
+            "hard_negative_fp": 3,
+            "hard_negative_total": 48,
+            "fp_by_true_category": {
+              "bank": 2,
+              "government": 1
+            }
+          },
+          "category": {
+            "accuracy": 0.9125,
+            "macro_f1": 0.9054,
+            "per_category": {
+              "otp": {
+                "precision": 1.0,
+                "recall": 0.9,
+                "f1": 0.9474,
+                "support": 10,
+                "tp": 9,
+                "fp": 0,
+                "fn": 1
+              },
+              "bank": {
+                "precision": 0.8235,
+                "recall": 1.0,
+                "f1": 0.9032,
+                "support": 14,
+                "tp": 14,
+                "fp": 3,
+                "fn": 0
+              },
+              "delivery": {
+                "precision": 1.0,
+                "recall": 0.8333,
+                "f1": 0.9091,
+                "support": 6,
+                "tp": 5,
+                "fp": 0,
+                "fn": 1
+              },
+              "service": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 4,
+                "tp": 4,
+                "fp": 0,
+                "fn": 0
+              },
+              "operator": {
+                "precision": 0.6667,
+                "recall": 1.0,
+                "f1": 0.8,
+                "support": 4,
+                "tp": 4,
+                "fp": 2,
+                "fn": 0
+              },
+              "government": {
+                "precision": 1.0,
+                "recall": 0.8,
+                "f1": 0.8889,
+                "support": 5,
+                "tp": 4,
+                "fp": 0,
+                "fn": 1
+              },
+              "personal": {
+                "precision": 1.0,
+                "recall": 0.8,
+                "f1": 0.8889,
+                "support": 5,
+                "tp": 4,
+                "fp": 0,
+                "fn": 1
+              },
+              "promo": {
+                "precision": 0.875,
+                "recall": 0.875,
+                "f1": 0.875,
+                "support": 8,
+                "tp": 7,
+                "fp": 1,
+                "fn": 1
+              },
+              "phishing": {
+                "precision": 0.9565,
+                "recall": 0.9167,
+                "f1": 0.9362,
+                "support": 24,
+                "tp": 22,
+                "fp": 1,
+                "fn": 2
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 0.9167,
+            "promo": 0.875
+          },
+          "invalid_label_predictions": 0,
+          "latency_ms": {
+            "mean": 5.906,
+            "p50": 5.644,
+            "p95": 7.568,
+            "p99": 9.001,
+            "total_s": 0.473,
+            "n": 80
+          }
+        }
+      },
+      "cpu_latency_ms": {
+        "mean": 13.46,
+        "p50": 13.26,
+        "n": 20
+      },
+      "splits_zero_crit": {
+        "test": {
+          "n": 405,
+          "label_counts": {
+            "ham": 263,
+            "spam": 142
+          },
+          "category_counts": {
+            "bank": 58,
+            "delivery": 35,
+            "government": 28,
+            "operator": 32,
+            "otp": 41,
+            "personal": 27,
+            "phishing": 73,
+            "promo": 69,
+            "service": 42
+          },
+          "spam": {
+            "precision": 1.0,
+            "recall": 0.2254,
+            "f1": 0.3678,
+            "accuracy": 0.7284,
+            "tp": 32,
+            "fp": 0,
+            "tn": 263,
+            "fn": 110
+          },
+          "critical_fp": {
+            "otp_bank_fp": 0,
+            "otp_fp": 0,
+            "bank_fp": 0,
+            "hard_negative_fp": 0,
+            "hard_negative_total": 105,
+            "fp_by_true_category": {}
+          },
+          "category": {
+            "accuracy": 0.9309,
+            "macro_f1": 0.9344,
+            "per_category": {
+              "otp": {
+                "precision": 0.9756,
+                "recall": 0.9756,
+                "f1": 0.9756,
+                "support": 41,
+                "tp": 40,
+                "fp": 1,
+                "fn": 1
+              },
+              "bank": {
+                "precision": 0.931,
+                "recall": 0.931,
+                "f1": 0.931,
+                "support": 58,
+                "tp": 54,
+                "fp": 4,
+                "fn": 4
+              },
+              "delivery": {
+                "precision": 0.9444,
+                "recall": 0.9714,
+                "f1": 0.9577,
+                "support": 35,
+                "tp": 34,
+                "fp": 2,
+                "fn": 1
+              },
+              "service": {
+                "precision": 0.8864,
+                "recall": 0.9286,
+                "f1": 0.907,
+                "support": 42,
+                "tp": 39,
+                "fp": 5,
+                "fn": 3
+              },
+              "operator": {
+                "precision": 0.9118,
+                "recall": 0.9688,
+                "f1": 0.9394,
+                "support": 32,
+                "tp": 31,
+                "fp": 3,
+                "fn": 1
+              },
+              "government": {
+                "precision": 0.9231,
+                "recall": 0.8571,
+                "f1": 0.8889,
+                "support": 28,
+                "tp": 24,
+                "fp": 2,
+                "fn": 4
+              },
+              "personal": {
+                "precision": 1.0,
+                "recall": 0.963,
+                "f1": 0.9811,
+                "support": 27,
+                "tp": 26,
+                "fp": 0,
+                "fn": 1
+              },
+              "promo": {
+                "precision": 0.9067,
+                "recall": 0.9855,
+                "f1": 0.9444,
+                "support": 69,
+                "tp": 68,
+                "fp": 7,
+                "fn": 1
+              },
+              "phishing": {
+                "precision": 0.9385,
+                "recall": 0.8356,
+                "f1": 0.8841,
+                "support": 73,
+                "tp": 61,
+                "fp": 4,
+                "fn": 12
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 0.1507,
+            "promo": 0.3043
+          },
+          "invalid_label_predictions": 0
+        },
+        "adversarial": {
+          "n": 80,
+          "label_counts": {
+            "ham": 48,
+            "spam": 32
+          },
+          "category_counts": {
+            "otp": 10,
+            "bank": 14,
+            "service": 4,
+            "operator": 4,
+            "delivery": 6,
+            "government": 5,
+            "personal": 5,
+            "phishing": 24,
+            "promo": 8
+          },
+          "spam": {
+            "precision": 1.0,
+            "recall": 0.1875,
+            "f1": 0.3158,
+            "accuracy": 0.675,
+            "tp": 6,
+            "fp": 0,
+            "tn": 48,
+            "fn": 26
+          },
+          "critical_fp": {
+            "otp_bank_fp": 0,
+            "otp_fp": 0,
+            "bank_fp": 0,
+            "hard_negative_fp": 0,
+            "hard_negative_total": 48,
+            "fp_by_true_category": {}
+          },
+          "category": {
+            "accuracy": 0.9125,
+            "macro_f1": 0.9054,
+            "per_category": {
+              "otp": {
+                "precision": 1.0,
+                "recall": 0.9,
+                "f1": 0.9474,
+                "support": 10,
+                "tp": 9,
+                "fp": 0,
+                "fn": 1
+              },
+              "bank": {
+                "precision": 0.8235,
+                "recall": 1.0,
+                "f1": 0.9032,
+                "support": 14,
+                "tp": 14,
+                "fp": 3,
+                "fn": 0
+              },
+              "delivery": {
+                "precision": 1.0,
+                "recall": 0.8333,
+                "f1": 0.9091,
+                "support": 6,
+                "tp": 5,
+                "fp": 0,
+                "fn": 1
+              },
+              "service": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 4,
+                "tp": 4,
+                "fp": 0,
+                "fn": 0
+              },
+              "operator": {
+                "precision": 0.6667,
+                "recall": 1.0,
+                "f1": 0.8,
+                "support": 4,
+                "tp": 4,
+                "fp": 2,
+                "fn": 0
+              },
+              "government": {
+                "precision": 1.0,
+                "recall": 0.8,
+                "f1": 0.8889,
+                "support": 5,
+                "tp": 4,
+                "fp": 0,
+                "fn": 1
+              },
+              "personal": {
+                "precision": 1.0,
+                "recall": 0.8,
+                "f1": 0.8889,
+                "support": 5,
+                "tp": 4,
+                "fp": 0,
+                "fn": 1
+              },
+              "promo": {
+                "precision": 0.875,
+                "recall": 0.875,
+                "f1": 0.875,
+                "support": 8,
+                "tp": 7,
+                "fp": 1,
+                "fn": 1
+              },
+              "phishing": {
+                "precision": 0.9565,
+                "recall": 0.9167,
+                "f1": 0.9362,
+                "support": 24,
+                "tp": 22,
+                "fp": 1,
+                "fn": 2
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 0.25,
+            "promo": 0.0
+          },
+          "invalid_label_predictions": 0
+        }
+      }
+    },
+    "qwen35_0_8b_base_zero_shot": {
+      "variant": "base",
+      "model": "Qwen/Qwen3.5-0.8B",
+      "adapter_dir": null,
+      "max_new_tokens": 64,
+      "decoding": "greedy",
+      "dtype": "4-bit QLoRA / bnb NF4",
+      "splits": {
+        "test": {
+          "n": 405,
+          "label_counts": {
+            "ham": 263,
+            "spam": 142
+          },
+          "category_counts": {
+            "bank": 58,
+            "delivery": 35,
+            "government": 28,
+            "operator": 32,
+            "otp": 41,
+            "personal": 27,
+            "phishing": 73,
+            "promo": 69,
+            "service": 42
+          },
+          "spam": {
+            "precision": 0.3917,
+            "recall": 0.993,
+            "f1": 0.5618,
+            "accuracy": 0.4568,
+            "tp": 141,
+            "fp": 219,
+            "tn": 44,
+            "fn": 1
+          },
+          "critical_fp": {
+            "otp_bank_fp": 80,
+            "otp_fp": 41,
+            "bank_fp": 39,
+            "hard_negative_fp": 90,
+            "hard_negative_total": 105,
+            "fp_by_true_category": {
+              "bank": 39,
+              "delivery": 35,
+              "government": 20,
+              "operator": 31,
+              "otp": 41,
+              "personal": 27,
+              "service": 26
+            }
+          },
+          "category": {
+            "accuracy": 0.2765,
+            "macro_f1": 0.1629,
+            "per_category": {
+              "otp": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 41,
+                "tp": 0,
+                "fp": 0,
+                "fn": 41
+              },
+              "bank": {
+                "precision": 1.0,
+                "recall": 0.2414,
+                "f1": 0.3889,
+                "support": 58,
+                "tp": 14,
+                "fp": 0,
+                "fn": 44
+              },
+              "delivery": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 35,
+                "tp": 0,
+                "fp": 8,
+                "fn": 35
+              },
+              "service": {
+                "precision": 1.0,
+                "recall": 0.119,
+                "f1": 0.2128,
+                "support": 42,
+                "tp": 5,
+                "fp": 0,
+                "fn": 37
+              },
+              "operator": {
+                "precision": 0.087,
+                "recall": 0.0625,
+                "f1": 0.0727,
+                "support": 32,
+                "tp": 2,
+                "fp": 21,
+                "fn": 30
+              },
+              "government": {
+                "precision": 1.0,
+                "recall": 0.0357,
+                "f1": 0.069,
+                "support": 28,
+                "tp": 1,
+                "fp": 0,
+                "fn": 27
+              },
+              "personal": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 27,
+                "tp": 0,
+                "fp": 1,
+                "fn": 27
+              },
+              "promo": {
+                "precision": 0.3333,
+                "recall": 0.8841,
+                "f1": 0.4841,
+                "support": 69,
+                "tp": 61,
+                "fp": 122,
+                "fn": 8
+              },
+              "phishing": {
+                "precision": 0.1706,
+                "recall": 0.3973,
+                "f1": 0.2387,
+                "support": 73,
+                "tp": 29,
+                "fp": 141,
+                "fn": 44
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 0.9863,
+            "promo": 1.0
+          },
+          "invalid_label_predictions": 0,
+          "latency_ms": {
+            "mean": 294.84,
+            "p50": 279.953,
+            "p95": 338.467,
+            "p99": 356.149,
+            "total_s": 119.41,
+            "n": 405
+          },
+          "extras": {
+            "strict_json_valid": 303,
+            "strict_json_valid_rate": 0.7481,
+            "parsed_json_rate": 1.0,
+            "schema_valid_rate": 0.7481,
+            "truncated": 0,
+            "mean_output_tokens": 34.96,
+            "mean_prompt_tokens": 296.77,
+            "wall_time_s": 120.05,
+            "output_tokens_per_s": 117.95,
+            "total_tokens_per_s": 1119.16,
+            "bank_accuracy_on_known": 0.4865,
+            "bank_known_n": 74,
+            "amount_exact_accuracy_on_known": 0.4775,
+            "amount_known_n": 178
+          }
+        },
+        "adversarial": {
+          "n": 80,
+          "label_counts": {
+            "ham": 48,
+            "spam": 32
+          },
+          "category_counts": {
+            "otp": 10,
+            "bank": 14,
+            "service": 4,
+            "operator": 4,
+            "delivery": 6,
+            "government": 5,
+            "personal": 5,
+            "phishing": 24,
+            "promo": 8
+          },
+          "spam": {
+            "precision": 0.4384,
+            "recall": 1.0,
+            "f1": 0.6095,
+            "accuracy": 0.4875,
+            "tp": 32,
+            "fp": 41,
+            "tn": 7,
+            "fn": 0
+          },
+          "critical_fp": {
+            "otp_bank_fp": 19,
+            "otp_fp": 9,
+            "bank_fp": 10,
+            "hard_negative_fp": 41,
+            "hard_negative_total": 48,
+            "fp_by_true_category": {
+              "bank": 10,
+              "delivery": 6,
+              "government": 4,
+              "operator": 3,
+              "otp": 9,
+              "personal": 5,
+              "service": 4
+            }
+          },
+          "category": {
+            "accuracy": 0.2375,
+            "macro_f1": 0.1254,
+            "per_category": {
+              "otp": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 10,
+                "tp": 0,
+                "fp": 0,
+                "fn": 10
+              },
+              "bank": {
+                "precision": 1.0,
+                "recall": 0.1429,
+                "f1": 0.25,
+                "support": 14,
+                "tp": 2,
+                "fp": 0,
+                "fn": 12
+              },
+              "delivery": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 6,
+                "tp": 0,
+                "fp": 0,
+                "fn": 6
+              },
+              "service": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 4,
+                "tp": 0,
+                "fp": 1,
+                "fn": 4
+              },
+              "operator": {
+                "precision": 0.25,
+                "recall": 0.25,
+                "f1": 0.25,
+                "support": 4,
+                "tp": 1,
+                "fp": 3,
+                "fn": 3
+              },
+              "government": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 5,
+                "tp": 0,
+                "fp": 0,
+                "fn": 5
+              },
+              "personal": {
+                "precision": 0.0,
+                "recall": 0.0,
+                "f1": 0.0,
+                "support": 5,
+                "tp": 0,
+                "fp": 0,
+                "fn": 5
+              },
+              "promo": {
+                "precision": 0.1778,
+                "recall": 1.0,
+                "f1": 0.3019,
+                "support": 8,
+                "tp": 8,
+                "fp": 37,
+                "fn": 0
+              },
+              "phishing": {
+                "precision": 0.32,
+                "recall": 0.3333,
+                "f1": 0.3265,
+                "support": 24,
+                "tp": 8,
+                "fp": 17,
+                "fn": 16
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 1.0,
+            "promo": 1.0
+          },
+          "invalid_label_predictions": 0,
+          "latency_ms": {
+            "mean": 295.615,
+            "p50": 292.833,
+            "p95": 342.967,
+            "p99": 347.567,
+            "total_s": 23.649,
+            "n": 80
+          },
+          "extras": {
+            "strict_json_valid": 56,
+            "strict_json_valid_rate": 0.7,
+            "parsed_json_rate": 1.0,
+            "schema_valid_rate": 0.7,
+            "truncated": 0,
+            "mean_output_tokens": 35.44,
+            "mean_prompt_tokens": 291.15,
+            "wall_time_s": 23.78,
+            "output_tokens_per_s": 119.21,
+            "total_tokens_per_s": 1098.59,
+            "bank_accuracy_on_known": 0.5385,
+            "bank_known_n": 26,
+            "amount_exact_accuracy_on_known": 0.3778,
+            "amount_known_n": 45
+          }
+        }
+      },
+      "peak_gpu_alloc_gb": 1.064,
+      "peak_gpu_reserved_gb": 1.153,
+      "gpu_name": "NVIDIA GeForce RTX 3080 Laptop GPU"
+    },
+    "qwen35_0_8b_qlora_finetuned": {
+      "variant": "adapter",
+      "model": "Qwen/Qwen3.5-0.8B",
+      "adapter_dir": "models/qwen35-0.8b-lora",
+      "max_new_tokens": 64,
+      "decoding": "greedy",
+      "dtype": "4-bit QLoRA / bnb NF4",
+      "splits": {
+        "test": {
+          "n": 405,
+          "label_counts": {
+            "ham": 263,
+            "spam": 142
+          },
+          "category_counts": {
+            "bank": 58,
+            "delivery": 35,
+            "government": 28,
+            "operator": 32,
+            "otp": 41,
+            "personal": 27,
+            "phishing": 73,
+            "promo": 69,
+            "service": 42
+          },
+          "spam": {
+            "precision": 0.9855,
+            "recall": 0.9577,
+            "f1": 0.9714,
+            "accuracy": 0.9802,
+            "tp": 136,
+            "fp": 2,
+            "tn": 261,
+            "fn": 6
+          },
+          "critical_fp": {
+            "otp_bank_fp": 0,
+            "otp_fp": 0,
+            "bank_fp": 0,
+            "hard_negative_fp": 2,
+            "hard_negative_total": 105,
+            "fp_by_true_category": {
+              "government": 1,
+              "service": 1
+            }
+          },
+          "category": {
+            "accuracy": 0.9654,
+            "macro_f1": 0.9671,
+            "per_category": {
+              "otp": {
+                "precision": 0.9535,
+                "recall": 1.0,
+                "f1": 0.9762,
+                "support": 41,
+                "tp": 41,
+                "fp": 2,
+                "fn": 0
+              },
+              "bank": {
+                "precision": 0.9661,
+                "recall": 0.9828,
+                "f1": 0.9744,
+                "support": 58,
+                "tp": 57,
+                "fp": 2,
+                "fn": 1
+              },
+              "delivery": {
+                "precision": 1.0,
+                "recall": 0.9714,
+                "f1": 0.9855,
+                "support": 35,
+                "tp": 34,
+                "fp": 0,
+                "fn": 1
+              },
+              "service": {
+                "precision": 0.8864,
+                "recall": 0.9286,
+                "f1": 0.907,
+                "support": 42,
+                "tp": 39,
+                "fp": 5,
+                "fn": 3
+              },
+              "operator": {
+                "precision": 0.9412,
+                "recall": 1.0,
+                "f1": 0.9697,
+                "support": 32,
+                "tp": 32,
+                "fp": 2,
+                "fn": 0
+              },
+              "government": {
+                "precision": 1.0,
+                "recall": 0.9643,
+                "f1": 0.9818,
+                "support": 28,
+                "tp": 27,
+                "fp": 0,
+                "fn": 1
+              },
+              "personal": {
+                "precision": 1.0,
+                "recall": 0.963,
+                "f1": 0.9811,
+                "support": 27,
+                "tp": 26,
+                "fp": 0,
+                "fn": 1
+              },
+              "promo": {
+                "precision": 0.9706,
+                "recall": 0.9565,
+                "f1": 0.9635,
+                "support": 69,
+                "tp": 66,
+                "fp": 2,
+                "fn": 3
+              },
+              "phishing": {
+                "precision": 0.9857,
+                "recall": 0.9452,
+                "f1": 0.965,
+                "support": 73,
+                "tp": 69,
+                "fp": 1,
+                "fn": 4
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 0.9589,
+            "promo": 0.9565
+          },
+          "invalid_label_predictions": 0,
+          "latency_ms": {
+            "mean": 340.854,
+            "p50": 310.473,
+            "p95": 545.375,
+            "p99": 652.793,
+            "total_s": 138.046,
+            "n": 405
+          },
+          "extras": {
+            "strict_json_valid": 405,
+            "strict_json_valid_rate": 1.0,
+            "parsed_json_rate": 1.0,
+            "schema_valid_rate": 1.0,
+            "truncated": 0,
+            "mean_output_tokens": 20.83,
+            "mean_prompt_tokens": 296.77,
+            "wall_time_s": 138.85,
+            "output_tokens_per_s": 60.77,
+            "total_tokens_per_s": 926.42,
+            "bank_accuracy_on_known": 0.9595,
+            "bank_known_n": 74,
+            "amount_exact_accuracy_on_known": 0.9775,
+            "amount_known_n": 178
+          }
+        },
+        "adversarial": {
+          "n": 80,
+          "label_counts": {
+            "ham": 48,
+            "spam": 32
+          },
+          "category_counts": {
+            "otp": 10,
+            "bank": 14,
+            "service": 4,
+            "operator": 4,
+            "delivery": 6,
+            "government": 5,
+            "personal": 5,
+            "phishing": 24,
+            "promo": 8
+          },
+          "spam": {
+            "precision": 1.0,
+            "recall": 0.9688,
+            "f1": 0.9841,
+            "accuracy": 0.9875,
+            "tp": 31,
+            "fp": 0,
+            "tn": 48,
+            "fn": 1
+          },
+          "critical_fp": {
+            "otp_bank_fp": 0,
+            "otp_fp": 0,
+            "bank_fp": 0,
+            "hard_negative_fp": 0,
+            "hard_negative_total": 48,
+            "fp_by_true_category": {}
+          },
+          "category": {
+            "accuracy": 0.9875,
+            "macro_f1": 0.9802,
+            "per_category": {
+              "otp": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 10,
+                "tp": 10,
+                "fp": 0,
+                "fn": 0
+              },
+              "bank": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 14,
+                "tp": 14,
+                "fp": 0,
+                "fn": 0
+              },
+              "delivery": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 6,
+                "tp": 6,
+                "fp": 0,
+                "fn": 0
+              },
+              "service": {
+                "precision": 0.8,
+                "recall": 1.0,
+                "f1": 0.8889,
+                "support": 4,
+                "tp": 4,
+                "fp": 1,
+                "fn": 0
+              },
+              "operator": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 4,
+                "tp": 4,
+                "fp": 0,
+                "fn": 0
+              },
+              "government": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 5,
+                "tp": 5,
+                "fp": 0,
+                "fn": 0
+              },
+              "personal": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 5,
+                "tp": 5,
+                "fp": 0,
+                "fn": 0
+              },
+              "promo": {
+                "precision": 1.0,
+                "recall": 0.875,
+                "f1": 0.9333,
+                "support": 8,
+                "tp": 7,
+                "fp": 0,
+                "fn": 1
+              },
+              "phishing": {
+                "precision": 1.0,
+                "recall": 1.0,
+                "f1": 1.0,
+                "support": 24,
+                "tp": 24,
+                "fp": 0,
+                "fn": 0
+              }
+            }
+          },
+          "spam_recall_by_category": {
+            "phishing": 1.0,
+            "promo": 0.875
+          },
+          "invalid_label_predictions": 0,
+          "latency_ms": {
+            "mean": 442.686,
+            "p50": 430.262,
+            "p95": 582.195,
+            "p99": 633.277,
+            "total_s": 35.415,
+            "n": 80
+          },
+          "extras": {
+            "strict_json_valid": 80,
+            "strict_json_valid_rate": 1.0,
+            "parsed_json_rate": 1.0,
+            "schema_valid_rate": 1.0,
+            "truncated": 0,
+            "mean_output_tokens": 22.0,
+            "mean_prompt_tokens": 291.15,
+            "wall_time_s": 35.63,
+            "output_tokens_per_s": 49.39,
+            "total_tokens_per_s": 703.02,
+            "bank_accuracy_on_known": 1.0,
+            "bank_known_n": 26,
+            "amount_exact_accuracy_on_known": 1.0,
+            "amount_known_n": 45
+          }
+        }
+      },
+      "peak_gpu_alloc_gb": 1.145,
+      "peak_gpu_reserved_gb": 1.25,
+      "gpu_name": "NVIDIA GeForce RTX 3080 Laptop GPU"
+    }
+  },
+  "qwen_training": {
+    "base_model": "Qwen/Qwen3.5-0.8B",
+    "system_prompt": "You are EZcall's Persian SMS classifier. Classify the SMS into ham (legitimate) or spam (unsolicited promo or phishing), and into one category: otp, bank, delivery, service, operator, government, personal, promo, phishing. Return ONLY one valid JSON object with exactly these keys: \"label\" (\"ham\" or \"spam\"), \"category\" (one of the 9 categories), \"bank\" (canonical English bank code from the list [melli, mellat, tejarat, saman, refah, maskan, parsian, eghtesad_novin, ayandeh, saderat, sepah, post_bank, resalat, shahr, mehr_iran, iran_zamin, khavar_mianeh, sarmayeh, sina, tosee, karafarin, gardeshgari, hekmat, pasargad] or null), \"amount\" (positive integer amount if explicitly stated, else null). No markdown, no explanation, no extra keys.",
+    "train_file": "/home/sixpath/Codes/ezcall-ml-work/data/train.jsonl",
+    "val_file": "/home/sixpath/Codes/ezcall-ml-work/data/val.jsonl",
+    "train_rows": 3245,
+    "val_rows": 411,
+    "hyperparameters": {
+      "epochs": 3.0,
+      "learning_rate": 0.0002,
+      "per_device_train_batch_size": 8,
+      "gradient_accumulation_steps": 2,
+      "effective_batch_size": 16,
+      "max_seq_length": 512,
+      "lora_r": 32,
+      "lora_alpha": 64,
+      "lora_dropout": 0.0,
+      "target_modules": [
+        "q_proj",
+        "k_proj",
+        "v_proj",
+        "o_proj",
+        "gate_proj",
+        "up_proj",
+        "down_proj",
+        "in_proj_qkv",
+        "in_proj_z",
+        "in_proj_b",
+        "in_proj_a",
+        "out_proj"
+      ],
+      "optim": "adamw_8bit",
+      "quantization": "4-bit QLoRA (Unsloth)",
+      "lr_scheduler": "cosine",
+      "warmup_ratio": 0.05,
+      "weight_decay": 0.01,
+      "seed": 42,
+      "response_only_loss": true
+    },
+    "trainable_params": 21645312,
+    "total_params": 625823808,
+    "trainable_pct": 3.4587,
+    "load_time_s": 5.24,
+    "train_time_s": 547.31,
+    "total_time_s": 576.04,
+    "train_loss": 0.019274920992834618,
+    "global_steps": 609,
+    "peak_gpu_alloc_gb": 4.395,
+    "peak_gpu_reserved_gb": 4.528,
+    "gpu_name": "NVIDIA GeForce RTX 3080 Laptop GPU",
+    "adapter_dir": "models/qwen35-0.8b-lora",
+    "adapter_bytes": 106648655,
+    "adapter_files": {
+      "tokenizer.json": 19989339,
+      "adapter_config.json": 1704,
+      "adapter_model.safetensors": 86637160,
+      "chat_template.jinja": 7755,
+      "README.md": 5210,
+      "tokenizer_config.json": 7487
+    },
+    "merged_saved": true,
+    "merged_bytes": 1767011045,
+    "log_history": [
+      {
+        "loss": 0.28396968841552733,
+        "grad_norm": 3.652188539505005,
+        "learning_rate": 5.8064516129032266e-05,
+        "epoch": 0.04926108374384237,
+        "step": 10
+      },
+      {
+        "loss": 0.09299240112304688,
+        "grad_norm": 2.5190589427948,
+        "learning_rate": 0.00012258064516129034,
+        "epoch": 0.09852216748768473,
+        "step": 20
+      },
+      {
+        "loss": 0.06779947280883789,
+        "grad_norm": 1.3818484544754028,
+        "learning_rate": 0.0001870967741935484,
+        "epoch": 0.1477832512315271,
+        "step": 30
+      },
+      {
+        "loss": 0.05432162880897522,
+        "grad_norm": 1.4411311149597168,
+        "learning_rate": 0.00019990547958520044,
+        "epoch": 0.19704433497536947,
+        "step": 40
+      },
+      {
+        "loss": 0.06728509664535523,
+        "grad_norm": 1.0391514301300049,
+        "learning_rate": 0.00019952179661709028,
+        "epoch": 0.24630541871921183,
+        "step": 50
+      },
+      {
+        "loss": 0.05136351585388184,
+        "grad_norm": 1.651623249053955,
+        "learning_rate": 0.00019884417590515573,
+        "epoch": 0.2955665024630542,
+        "step": 60
+      },
+      {
+        "loss": 0.04507202804088593,
+        "grad_norm": 0.7613229751586914,
+        "learning_rate": 0.00019787461880296965,
+        "epoch": 0.3448275862068966,
+        "step": 70
+      },
+      {
+        "loss": 0.05134458541870117,
+        "grad_norm": 0.972082793712616,
+        "learning_rate": 0.0001966159888985782,
+        "epoch": 0.39408866995073893,
+        "step": 80
+      },
+      {
+        "loss": 0.016394661366939546,
+        "grad_norm": 0.7373102903366089,
+        "learning_rate": 0.00019507200355689026,
+        "epoch": 0.4433497536945813,
+        "step": 90
+      },
+      {
+        "loss": 0.02907610833644867,
+        "grad_norm": 0.6269352436065674,
+        "learning_rate": 0.00019324722294043558,
+        "epoch": 0.49261083743842365,
+        "step": 100
+      },
+      {
+        "loss": 0.03300255239009857,
+        "grad_norm": 0.431845098733902,
+        "learning_rate": 0.00019114703654091961,
+        "epoch": 0.541871921182266,
+        "step": 110
+      },
+      {
+        "loss": 0.022818627953529357,
+        "grad_norm": 2.3219494819641113,
+        "learning_rate": 0.0001887776472613532,
+        "epoch": 0.5911330049261084,
+        "step": 120
+      },
+      {
+        "loss": 0.027502626180648804,
+        "grad_norm": 0.7279637455940247,
+        "learning_rate": 0.00018614605309577137,
+        "epoch": 0.6403940886699507,
+        "step": 130
+      },
+      {
+        "loss": 0.031028401851654053,
+        "grad_norm": 0.5589326024055481,
+        "learning_rate": 0.00018326002646064948,
+        "epoch": 0.6896551724137931,
+        "step": 140
+      },
+      {
+        "loss": 0.023408785462379456,
+        "grad_norm": 0.7236294150352478,
+        "learning_rate": 0.00018012809123906228,
+        "epoch": 0.7389162561576355,
+        "step": 150
+      },
+      {
+        "loss": 0.01953129917383194,
+        "grad_norm": 0.3543113172054291,
+        "learning_rate": 0.00017675949760538492,
+        "epoch": 0.7881773399014779,
+        "step": 160
+      },
+      {
+        "loss": 0.017533911764621733,
+        "grad_norm": 0.3577311336994171,
+        "learning_rate": 0.00017316419470489209,
+        "epoch": 0.8374384236453202,
+        "step": 170
+      },
+      {
+        "loss": 0.01694418489933014,
+        "grad_norm": 1.546377182006836,
+        "learning_rate": 0.00016935280126894578,
+        "epoch": 0.8866995073891626,
+        "step": 180
+      },
+      {
+        "loss": 0.01806158870458603,
+        "grad_norm": 0.39503005146980286,
+        "learning_rate": 0.00016533657425255952,
+        "epoch": 0.9359605911330049,
+        "step": 190
+      },
+      {
+        "loss": 0.014813676476478577,
+        "grad_norm": 0.7004196047782898,
+        "learning_rate": 0.00016112737558696862,
+        "epoch": 0.9852216748768473,
+        "step": 200
+      },
+      {
+        "loss": 0.014239849150180816,
+        "grad_norm": 0.27791327238082886,
+        "learning_rate": 0.00015673763714540214,
+        "epoch": 1.0344827586206897,
+        "step": 210
+      },
+      {
+        "loss": 0.01291767656803131,
+        "grad_norm": 0.3752303123474121,
+        "learning_rate": 0.00015218032402553066,
+        "epoch": 1.083743842364532,
+        "step": 220
+      },
+      {
+        "loss": 0.015012004971504211,
+        "grad_norm": 0.8578357696533203,
+        "learning_rate": 0.00014746889625703502,
+        "epoch": 1.1330049261083743,
+        "step": 230
+      },
+      {
+        "loss": 0.011797528713941574,
+        "grad_norm": 0.27300360798835754,
+        "learning_rate": 0.00014261726904739273,
+        "epoch": 1.1822660098522166,
+        "step": 240
+      },
+      {
+        "loss": 0.011382319033145905,
+        "grad_norm": 0.6550719738006592,
+        "learning_rate": 0.0001376397716832963,
+        "epoch": 1.2315270935960592,
+        "step": 250
+      },
+      {
+        "loss": 0.0043168261647224425,
+        "grad_norm": 1.1372102499008179,
+        "learning_rate": 0.00013255110520908806,
+        "epoch": 1.2807881773399015,
+        "step": 260
+      },
+      {
+        "loss": 0.004618578031659127,
+        "grad_norm": 0.019484858959913254,
+        "learning_rate": 0.0001273662990072083,
+        "epoch": 1.3300492610837438,
+        "step": 270
+      },
+      {
+        "loss": 0.005182988196611405,
+        "grad_norm": 0.1640736609697342,
+        "learning_rate": 0.00012210066640889648,
+        "epoch": 1.3793103448275863,
+        "step": 280
+      },
+      {
+        "loss": 0.009046617895364761,
+        "grad_norm": 0.049960002303123474,
+        "learning_rate": 0.00011676975946624944,
+        "epoch": 1.4285714285714286,
+        "step": 290
+      },
+      {
+        "loss": 0.009497758001089096,
+        "grad_norm": 0.2880934476852417,
+        "learning_rate": 0.00011138932301921703,
+        "epoch": 1.477832512315271,
+        "step": 300
+      },
+      {
+        "loss": 0.008000298589468002,
+        "grad_norm": 0.1565598100423813,
+        "learning_rate": 0.0001059752481931988,
+        "epoch": 1.5270935960591134,
+        "step": 310
+      },
+      {
+        "loss": 0.010624678432941436,
+        "grad_norm": 0.5511467456817627,
+        "learning_rate": 0.00010054352546458634,
+        "epoch": 1.5763546798029555,
+        "step": 320
+      },
+      {
+        "loss": 0.007170707732439041,
+        "grad_norm": 0.15709440410137177,
+        "learning_rate": 9.511019743287242e-05,
+        "epoch": 1.625615763546798,
+        "step": 330
+      },
+      {
+        "loss": 0.006075054034590721,
+        "grad_norm": 0.10250326991081238,
+        "learning_rate": 8.969131143881444e-05,
+        "epoch": 1.6748768472906403,
+        "step": 340
+      },
+      {
+        "loss": 0.00417720228433609,
+        "grad_norm": 0.8571019172668457,
+        "learning_rate": 8.430287216859443e-05,
+        "epoch": 1.7241379310344827,
+        "step": 350
+      },
+      {
+        "loss": 0.007068210840225219,
+        "grad_norm": 0.5595662593841553,
+        "learning_rate": 7.896079438395975e-05,
+        "epoch": 1.7733990147783252,
+        "step": 360
+      },
+      {
+        "loss": 0.00566132515668869,
+        "grad_norm": 0.5109100341796875,
+        "learning_rate": 7.368085591795522e-05,
+        "epoch": 1.8226600985221675,
+        "step": 370
+      },
+      {
+        "loss": 0.0029656367376446726,
+        "grad_norm": 0.25222960114479065,
+        "learning_rate": 6.847865107507477e-05,
+        "epoch": 1.8719211822660098,
+        "step": 380
+      },
+      {
+        "loss": 0.00433727465569973,
+        "grad_norm": 0.024184109643101692,
+        "learning_rate": 6.336954457346462e-05,
+        "epoch": 1.9211822660098523,
+        "step": 390
+      },
+      {
+        "loss": 0.0038884688168764115,
+        "grad_norm": 0.04947356879711151,
+        "learning_rate": 5.836862616521016e-05,
+        "epoch": 1.9704433497536946,
+        "step": 400
+      },
+      {
+        "loss": 0.004221935570240021,
+        "grad_norm": 0.042841020971536636,
+        "learning_rate": 5.349066606873525e-05,
+        "epoch": 2.019704433497537,
+        "step": 410
+      },
+      {
+        "loss": 0.0031130414456129072,
+        "grad_norm": 0.06332876533269882,
+        "learning_rate": 4.875007134494479e-05,
+        "epoch": 2.0689655172413794,
+        "step": 420
+      },
+      {
+        "loss": 0.0011702962219715118,
+        "grad_norm": 0.5161274075508118,
+        "learning_rate": 4.416084334595314e-05,
+        "epoch": 2.1182266009852215,
+        "step": 430
+      },
+      {
+        "loss": 0.0006198323331773281,
+        "grad_norm": 0.013978078961372375,
+        "learning_rate": 3.973653636207437e-05,
+        "epoch": 2.167487684729064,
+        "step": 440
+      },
+      {
+        "loss": 0.0024449339136481283,
+        "grad_norm": 0.13413521647453308,
+        "learning_rate": 3.549021758920955e-05,
+        "epoch": 2.2167487684729066,
+        "step": 450
+      },
+      {
+        "loss": 0.0008041041903197766,
+        "grad_norm": 0.009078116156160831,
+        "learning_rate": 3.143442853486846e-05,
+        "epoch": 2.2660098522167487,
+        "step": 460
+      },
+      {
+        "loss": 0.0007415462285280227,
+        "grad_norm": 0.019989943131804466,
+        "learning_rate": 2.758114797681215e-05,
+        "epoch": 2.315270935960591,
+        "step": 470
+      },
+      {
+        "loss": 0.0007053187116980552,
+        "grad_norm": 0.12313547730445862,
+        "learning_rate": 2.3941756583718845e-05,
+        "epoch": 2.3645320197044333,
+        "step": 480
+      },
+      {
+        "loss": 0.0021657127887010573,
+        "grad_norm": 0.010294714011251926,
+        "learning_rate": 2.0527003302365412e-05,
+        "epoch": 2.413793103448276,
+        "step": 490
+      },
+      {
+        "loss": 0.0010644445195794106,
+        "grad_norm": 0.020323561504483223,
+        "learning_rate": 1.7346973610600527e-05,
+        "epoch": 2.4630541871921183,
+        "step": 500
+      },
+      {
+        "loss": 0.0007184604182839394,
+        "grad_norm": 0.034985750913619995,
+        "learning_rate": 1.4411059729873765e-05,
+        "epoch": 2.512315270935961,
+        "step": 510
+      },
+      {
+        "loss": 0.001564977690577507,
+        "grad_norm": 0.2995452284812927,
+        "learning_rate": 1.1727932885298654e-05,
+        "epoch": 2.561576354679803,
+        "step": 520
+      },
+      {
+        "loss": 0.0013224136084318161,
+        "grad_norm": 0.023280534893274307,
+        "learning_rate": 9.305517695178833e-06,
+        "epoch": 2.6108374384236455,
+        "step": 530
+      },
+      {
+        "loss": 0.0010135800577700139,
+        "grad_norm": 0.02880583330988884,
+        "learning_rate": 7.150968765638743e-06,
+        "epoch": 2.6600985221674875,
+        "step": 540
+      },
+      {
+        "loss": 0.0010816926136612893,
+        "grad_norm": 0.008751665242016315,
+        "learning_rate": 5.270649559485907e-06,
+        "epoch": 2.70935960591133,
+        "step": 550
+      },
+      {
+        "loss": 0.0007186652161180973,
+        "grad_norm": 0.023698115721344948,
+        "learning_rate": 3.670113601715941e-06,
+        "epoch": 2.7586206896551726,
+        "step": 560
+      },
+      {
+        "loss": 0.000889187678694725,
+        "grad_norm": 0.37055379152297974,
+        "learning_rate": 2.3540880771700803e-06,
+        "epoch": 2.8078817733990147,
+        "step": 570
+      },
+      {
+        "loss": 0.0012407103553414346,
+        "grad_norm": 0.003383626928552985,
+        "learning_rate": 1.3264598687890205e-06,
+        "epoch": 2.857142857142857,
+        "step": 580
+      },
+      {
+        "loss": 0.0016284983605146409,
+        "grad_norm": 0.002160680014640093,
+        "learning_rate": 5.902640776996315e-07,
+        "epoch": 2.9064039408866993,
+        "step": 590
+      },
+      {
+        "loss": 0.0014642197638750076,
+        "grad_norm": 0.09336784482002258,
+        "learning_rate": 1.4767505904021983e-07,
+        "epoch": 2.955665024630542,
+        "step": 600
+      },
+      {
+        "train_runtime": 545.4368,
+        "train_samples_per_second": 17.848,
+        "train_steps_per_second": 1.117,
+        "total_flos": 1.153116546775488e+16,
+        "train_loss": 0.019274920992834618,
+        "epoch": 3.0,
+        "step": 609
+      }
+    ],
+    "transformers_version": "5.18.0",
+    "torch_version": "2.11.0+cu128",
+    "unsloth_version": "2026.12.14"
+  },
+  "artifacts_local": {
+    "models/dev_tfidf": 3771854,
+    "models/e5_linear.joblib": 15464,
+    "models/qwen35-0.8b-lora": 106648655,
+    "models/qwen35-0.8b-merged": 1767011045,
+    "models/smoke_lora": 106648655,
+    "models/tfidf": 3649630,
+    "models/tiny_hashed_mlp.onnx": 10489699,
+    "models/tiny_hashed_mlp.pt": 10492277,
+    "models/tiny_hashed_mlp_int8.onnx": 2626247
+  }
+}
