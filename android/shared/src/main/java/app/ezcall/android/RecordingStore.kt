@@ -6,6 +6,7 @@ import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArrayList
@@ -41,9 +42,39 @@ internal fun RecordingMeta.toWire(): JSONObject = JSONObject().apply {
     put("bytes", bytes)
 }
 
+internal data class RecordingSweepResult(val removedParts: Int, val removedRecordings: Int)
+
+/**
+ * Cleans the app-private recording directory at startup. `.part` files are always abandoned.
+ * Finalized `.ezrec` files are only swept when the metadata index was read successfully (an empty
+ * or missing index yields an empty set). When [indexedIds] is null the index was unreadable or the
+ * vault key was unavailable, so finalized recordings must be preserved.
+ */
+internal fun sweepRecordingDirectory(directory: File, indexedIds: Set<String>?): RecordingSweepResult {
+    var removedParts = 0
+    var removedRecordings = 0
+    directory.listFiles()?.forEach { file ->
+        if (!file.isFile) return@forEach
+        when {
+            file.name.endsWith(".part") -> if (file.delete()) removedParts++
+            file.name.endsWith(".ezrec") && indexedIds != null -> {
+                val id = file.name.removeSuffix(".ezrec")
+                if (id !in indexedIds && file.delete()) removedRecordings++
+            }
+        }
+    }
+    return RecordingSweepResult(removedParts, removedRecordings)
+}
+
+/** Startup sweep where a thrown index/key error preserves finalized recordings. */
+internal fun sweepRecordingDirectory(directory: File, loadIndexedIds: () -> Set<String>): RecordingSweepResult =
+    sweepRecordingDirectory(directory, runCatching(loadIndexedIds).getOrNull())
+
 /**
  * Owns the app-private recording directory and its encrypted metadata index. Only finalized
  * recordings appear in the index; an interrupted `.part` file is removed when the store next runs.
+ * Finalization writes the index before renaming the `.part` file, so a crash between the two steps
+ * never leaves an unindexed finalized file for startup cleanup to mistake for a stray copy.
  */
 internal class RecordingStore private constructor(context: Context) {
     private val context = context.applicationContext
@@ -52,15 +83,21 @@ internal class RecordingStore private constructor(context: Context) {
     private val indexFile = AtomicFile(File(directory, "index.ezidx"))
     private val lock = Any()
 
+    private sealed class IndexLoad {
+        object Missing : IndexLoad()
+        class Loaded(val entries: List<RecordingMeta>) : IndexLoad()
+        class Unreadable(val error: Throwable) : IndexLoad()
+    }
+
     init {
         // Any abandoned partial recording cannot be trusted after a process crash. Finalized files
-        // missing from the encrypted index are stray copies and are swept as well.
-        runCatching {
-            val indexed = readIndex().mapTo(mutableSetOf()) { it.id }
-            directory.listFiles()?.forEach { file ->
-                if (!file.isFile) return@forEach
-                if (file.name.endsWith(".part")) file.delete()
-                else if (file.name.endsWith(".ezrec") && file.name.removeSuffix(".ezrec") !in indexed) file.delete()
+        // missing from the encrypted index are stray copies, but only when the index itself could
+        // be read: a missing vault key or corrupt index must never trigger deletion of recordings.
+        sweepRecordingDirectory(directory) {
+            when (val state = loadIndex()) {
+                is IndexLoad.Loaded -> state.entries.mapTo(mutableSetOf()) { it.id }
+                is IndexLoad.Missing -> emptySet()
+                is IndexLoad.Unreadable -> throw state.error
             }
         }
     }
@@ -100,19 +137,22 @@ internal class RecordingStore private constructor(context: Context) {
             abort(active)
             throw error
         }
-        if (!active.partFile.renameTo(active.finalFile)) {
-            abort(active)
-            error("Could not finalize recording file")
-        }
         val meta = active.meta.copy(endedAt = System.currentTimeMillis(), durationMs = durationMs.coerceAtLeast(0L),
-            bytes = active.finalFile.length())
+            bytes = active.partFile.length())
+        // Commit the metadata first. If the process stops before the rename, startup removes the
+        // abandoned .part file and list() drops the metadata whose final file does not exist.
         synchronized(lock) {
-            val entries = readIndex().toMutableList()
+            val entries = readIndexOrThrow().toMutableList()
             entries.removeAll { it.id == meta.id }
             entries.add(meta)
             writeIndex(entries)
         }
-        return meta
+        if (!active.partFile.renameTo(active.finalFile)) {
+            runCatching { removeIndexEntry(meta.id) }
+            abort(active)
+            error("Could not finalize recording file")
+        }
+        return meta.copy(bytes = active.finalFile.length())
     }
 
     fun abort(active: ActiveRecording) {
@@ -123,18 +163,27 @@ internal class RecordingStore private constructor(context: Context) {
     }
 
     fun list(): List<RecordingMeta> = synchronized(lock) {
-        val entries = readIndex()
-        val existing = entries.filter { finalFile(it.id).exists() }
+        val entries = when (val state = loadIndex()) {
+            is IndexLoad.Loaded -> state.entries
+            // Never rewrite an unreadable index as empty; that would discard metadata for files
+            // that may still be recoverable once the vault key is available.
+            is IndexLoad.Missing, is IndexLoad.Unreadable -> return emptyList()
+        }
+        val existing = entries.filter { runCatching { finalFile(it.id).exists() }.getOrDefault(false) }
         if (existing.size != entries.size) writeIndex(existing)
         existing.sortedByDescending { it.startedAt }
     }
 
     fun delete(id: String): Boolean = synchronized(lock) {
-        val entries = readIndex().toMutableList()
-        val removed = entries.removeAll { it.id == id }
+        val entries = when (val state = loadIndex()) {
+            is IndexLoad.Loaded -> state.entries.toMutableList()
+            is IndexLoad.Missing -> mutableListOf()
+            is IndexLoad.Unreadable -> null
+        }
+        val removed = entries?.removeAll { it.id == id } ?: false
         finalFile(id).delete()
         if (removed) {
-            writeIndex(entries)
+            writeIndex(entries!!)
             notifyChanged()
         }
         removed
@@ -144,9 +193,14 @@ internal class RecordingStore private constructor(context: Context) {
     fun clearAll() {
         synchronized(lock) {
             directory.listFiles()?.forEach { file ->
-                if (file.isFile && (file.name.endsWith(".ezrec") || file.name.endsWith(".part"))) file.delete()
+                if (file.isFile && (file.name.endsWith(".ezrec") || file.name.endsWith(".part") ||
+                        file.name.startsWith("index.ezidx"))) file.delete()
             }
-            writeIndex(emptyList())
+            // Delete the index explicitly as well, including AtomicFile's transaction files.
+            runCatching { indexFile.delete() }
+            runCatching { indexFile.baseFile.delete() }
+            runCatching { File(indexFile.baseFile.path + ".bak").delete() }
+            runCatching { File(indexFile.baseFile.path + ".new").delete() }
         }
         notifyChanged()
     }
@@ -190,15 +244,11 @@ internal class RecordingStore private constructor(context: Context) {
             abortImport(active)
             throw error
         }
-        if (!active.partFile.renameTo(active.finalFile)) {
-            abortImport(active)
-            error("Could not finalize downloaded recording")
-        }
-        val meta = active.meta.copy(bytes = active.finalFile.length(), endedAt = active.meta.endedAt.takeIf { it > 0 }
+        val meta = active.meta.copy(bytes = active.partFile.length(), endedAt = active.meta.endedAt.takeIf { it > 0 }
             ?: System.currentTimeMillis())
         try {
             synchronized(lock) {
-                val entries = readIndex().toMutableList()
+                val entries = readIndexOrThrow().toMutableList()
                 entries.removeAll { it.id == meta.id }
                 entries.add(meta)
                 writeIndex(entries)
@@ -207,8 +257,13 @@ internal class RecordingStore private constructor(context: Context) {
             abortImport(active)
             throw error
         }
+        if (!active.partFile.renameTo(active.finalFile)) {
+            runCatching { removeIndexEntry(meta.id) }
+            abortImport(active)
+            error("Could not finalize downloaded recording")
+        }
         notifyChanged()
-        return meta
+        return meta.copy(bytes = active.finalFile.length())
     }
 
     fun abortImport(active: ActiveImport) {
@@ -222,14 +277,16 @@ internal class RecordingStore private constructor(context: Context) {
         return File(directory, "$id.ezrec")
     }
 
-    private fun readIndex(): List<RecordingMeta> {
-        if (!indexFile.baseFile.exists()) return emptyList()
-        return runCatching {
+    private fun loadIndex(): IndexLoad {
+        val base = indexFile.baseFile
+        // AtomicFile may still be able to restore its .bak after an interrupted replacement.
+        if (!base.exists() && !File(base.path + ".bak").exists()) return IndexLoad.Missing
+        return try {
             val stored = indexFile.readFully()
-            if (stored.isEmpty()) return emptyList()
+            require(stored.isNotEmpty()) { "Recording index is empty" }
             val plain = openIndex(stored)
             val array = JSONArray(String(plain, Charsets.UTF_8))
-            buildList {
+            val entries = buildList {
                 for (i in 0 until array.length()) {
                     val item = array.optJSONObject(i) ?: continue
                     add(
@@ -248,7 +305,24 @@ internal class RecordingStore private constructor(context: Context) {
                     )
                 }
             }
-        }.getOrElse { emptyList() }
+            IndexLoad.Loaded(entries)
+        } catch (error: Throwable) {
+            IndexLoad.Unreadable(error)
+        }
+    }
+
+    /** Returns the metadata for a write operation; never treats an unreadable index as empty. */
+    private fun readIndexOrThrow(): List<RecordingMeta> = when (val state = loadIndex()) {
+        is IndexLoad.Loaded -> state.entries
+        is IndexLoad.Missing -> emptyList()
+        is IndexLoad.Unreadable -> throw IOException("Recording index is unreadable", state.error)
+    }
+
+    private fun removeIndexEntry(id: String) {
+        synchronized(lock) {
+            val entries = readIndexOrThrow().toMutableList()
+            if (entries.removeAll { it.id == id }) writeIndex(entries)
+        }
     }
 
     private fun writeIndex(entries: List<RecordingMeta>) {
@@ -346,11 +420,11 @@ internal class RecordingDataSource(
     private val id: String,
 ) : MediaDataSource() {
     private val reader = store.open(id)
-    private val size = reader.size.toInt()
 
     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int =
         reader.readAt(position, buffer, offset, size)
 
+    // MediaDataSource reports long sizes; keep the full 64-bit length for playback/seek.
     override fun getSize(): Long = reader.size
 
     override fun close() = reader.close()

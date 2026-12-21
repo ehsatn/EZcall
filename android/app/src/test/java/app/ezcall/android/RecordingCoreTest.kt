@@ -2,6 +2,7 @@ package app.ezcall.android
 
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -142,6 +143,62 @@ class RecordingCoreTest {
         CallRecordingPcm.mix(half, null, out)
         assertEquals(500, ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).getShort(0).toInt())
         assertEquals(0, ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).getShort(CallRecordingPcm.FRAME_BYTES - 2).toInt())
+    }
+
+
+    @Test
+    fun startupSweepKeepsFinalizedFilesWhenIndexIsUnavailable() {
+        val directory = File.createTempFile("ezcall-sweep-unreadable", "").apply {
+            delete()
+            mkdirs()
+            deleteOnExit()
+        }
+        val finalized = File(directory, "11111111-1111-1111-1111-111111111111.ezrec").apply { writeBytes(byteArrayOf(1)) }
+        val partial = File(directory, "22222222-2222-2222-2222-222222222222.ezrec.part").apply { writeBytes(byteArrayOf(2)) }
+
+        // A failed index load (for example an unavailable vault key) throws and is caught by the sweep.
+        val result = sweepRecordingDirectory(directory) {
+            throw IllegalStateException("vault key unavailable")
+        }
+
+        assertTrue(finalized.exists())
+        assertFalse(partial.exists())
+        assertEquals(1, result.removedParts)
+        assertEquals(0, result.removedRecordings)
+    }
+
+    @Test
+    fun startupSweepDeletesGenuineOrphansOnlyWithReadableIndex() {
+        val directory = File.createTempFile("ezcall-sweep-readable", "").apply {
+            delete()
+            mkdirs()
+            deleteOnExit()
+        }
+        val keptId = "33333333-3333-3333-3333-333333333333"
+        val orphanId = "44444444-4444-4444-4444-444444444444"
+        val kept = File(directory, "$keptId.ezrec").apply { writeBytes(byteArrayOf(1)) }
+        val orphan = File(directory, "$orphanId.ezrec").apply { writeBytes(byteArrayOf(2)) }
+        val partial = File(directory, "$orphanId.ezrec.part").apply { writeBytes(byteArrayOf(3)) }
+
+        val result = sweepRecordingDirectory(directory, setOf(keptId))
+
+        assertTrue(kept.exists())
+        assertFalse(orphan.exists())
+        assertFalse(partial.exists())
+        assertEquals(1, result.removedParts)
+        assertEquals(1, result.removedRecordings)
+
+        val readableEmpty = File(directory, "$keptId.ezrec").also { it.writeBytes(byteArrayOf(4)) }
+        sweepRecordingDirectory(directory, emptySet())
+        assertFalse(readableEmpty.exists())
+    }
+
+    @Test
+    fun recordingTeeRequiresAllowedCallAndMatchingActiveTap() {
+        assertTrue(recordsCallAudio(recordable = true, tapCallId = "call-1", callId = "call-1"))
+        assertFalse(recordsCallAudio(recordable = true, tapCallId = null, callId = "call-1"))
+        assertFalse(recordsCallAudio(recordable = true, tapCallId = "call-2", callId = "call-1"))
+        assertFalse(recordsCallAudio(recordable = false, tapCallId = "call-1", callId = "call-1"))
     }
 
     private class Page(

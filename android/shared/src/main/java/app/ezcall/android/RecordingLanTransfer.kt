@@ -22,7 +22,41 @@ import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
 import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.LockSupport
 import kotlin.concurrent.thread
+
+/** Joins [worker] briefly unless it is the current thread (joining self can stall the caller). */
+internal fun joinUnlessCurrent(worker: Thread?, waitMs: Long) {
+    if (waitMs <= 0) return
+    val target = worker ?: return
+    if (target === Thread.currentThread()) return
+    runCatching { target.join(waitMs) }
+}
+
+/** Bounded timing for the single-use LAN recording transfer. */
+internal data class RecordingLanTiming(
+    val acceptIdleMs: Long = 45_000L,
+    val writeStallMs: Long = 15_000L,
+    val baseTransferMs: Long = 30_000L,
+    val perMiBMs: Long = 2_000L,
+    val maxTransferMs: Long = 15 * 60_000L,
+    val pollMs: Long = 250L,
+) {
+    /** Generous base plus enough time for the recording at roughly one MiB every two seconds. */
+    fun transferTimeoutMs(bytes: Long): Long {
+        val extra = (bytes.coerceAtLeast(0L) / MIB) * perMiBMs
+        return (baseTransferMs + extra).coerceAtMost(maxTransferMs)
+    }
+
+    fun transferExpired(startedAtNs: Long, lastProgressAtNs: Long, bytes: Long, nowNs: Long): Boolean =
+        nowNs - startedAtNs >= transferTimeoutMs(bytes) * 1_000_000L ||
+            nowNs - lastProgressAtNs >= writeStallMs * 1_000_000L
+
+    private companion object {
+        const val MIB = 1024L * 1024L
+    }
+}
 
 /** Wire offer for an authenticated LAN transfer of one recording. */
 internal data class RecordingLanOffer(
@@ -69,6 +103,7 @@ internal class RecordingLanServer private constructor(
     private val selector: Selector,
     private val listeners: List<ServerSocketChannel>,
     private val source: EncryptedRecordingFile,
+    private val timing: RecordingLanTiming,
 ) : Closeable {
     val endpoints: List<InetSocketAddress> = listeners.map { it.localAddress as InetSocketAddress }
     val key = ByteArray(32).also(SecureRandom()::nextBytes)
@@ -89,11 +124,12 @@ internal class RecordingLanServer private constructor(
     }
 
     private fun serve(): Boolean {
-        val deadline = System.nanoTime() + IDLE_TIMEOUT_MS * 1_000_000L
+        val deadline = System.nanoTime() + timing.acceptIdleMs * 1_000_000L
         while (!closed.get() && selector.isOpen) {
             val remaining = deadline - System.nanoTime()
             if (remaining <= 0) return false
-            if (selector.select(minOf(500L, remaining / 1_000_000L + 1)) == 0) continue
+            val waitMs = minOf(500L, remaining / 1_000_000L + 1)
+            if (waitMs <= 0 || selector.select(waitMs) == 0) continue
             val ready = selector.selectedKeys().iterator()
             while (ready.hasNext()) {
                 val listener = ready.next().channel() as ServerSocketChannel
@@ -103,8 +139,11 @@ internal class RecordingLanServer private constructor(
                     runCatching { socket.close() }
                     continue
                 }
-                val ok = runCatching { transfer(socket) }.getOrDefault(false)
-                track(null)
+                val ok = try {
+                    runCatching { transfer(socket) }.getOrDefault(false)
+                } finally {
+                    track(null)
+                }
                 if (ok) return true
             }
         }
@@ -112,33 +151,68 @@ internal class RecordingLanServer private constructor(
     }
 
     private fun transfer(channel: SocketChannel): Boolean {
-        channel.use { socket ->
-            socket.configureBlocking(true)
-            val connection = socket.socket()
-            connection.soTimeout = 5_000
-            val input = DataInputStream(BufferedInputStream(connection.getInputStream()))
-            val output = DataOutputStream(BufferedOutputStream(connection.getOutputStream()))
-            val session = Wire.smsLanSession(key)
-            val proofSize = input.readInt()
-            require(proofSize in 25..Wire.MAX_FRAME)
-            val proof = ByteArray(proofSize).also(input::readFully)
-            require(session.open(proof).isEmpty())
-            connection.soTimeout = 20_000
-            connection.sendBufferSize = 64 * 1024
-            val buffer = ByteArray(CHUNK_BYTES)
-            var offset = 0L
-            while (!closed.get()) {
-                val remaining = bytes - offset
-                if (remaining <= 0) break
-                val count = source.readAt(offset, buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
-                require(count > 0) { "Recording stream ended early" }
-                val chunk = if (count == buffer.size) buffer.copyOf() else buffer.copyOf(count)
-                output.write(Wire.frame(session.seal(chunk)))
-                offset += count
-                if (offset % (256 * 1024) < CHUNK_BYTES) output.flush()
+        val connection = channel.socket()
+        val transferStartedAt = System.nanoTime()
+        val lastProgressAt = AtomicLong(transferStartedAt)
+        val finished = AtomicBoolean(false)
+        var watchdog: Thread? = null
+        try {
+            channel.use { socket ->
+                socket.configureBlocking(true)
+                connection.soTimeout = 5_000
+                val input = DataInputStream(BufferedInputStream(connection.getInputStream()))
+                val output = DataOutputStream(BufferedOutputStream(connection.getOutputStream()))
+                val session = Wire.smsLanSession(key)
+                val proofSize = input.readInt()
+                require(proofSize in 25..Wire.MAX_FRAME)
+                val proof = ByteArray(proofSize).also(input::readFully)
+                require(session.open(proof).isEmpty())
+                connection.soTimeout = 20_000
+                connection.sendBufferSize = 64 * 1024
+                lastProgressAt.set(System.nanoTime())
+                // Java sockets have no portable write timeout. Close the socket from a watchdog
+                // when the overall or no-progress deadline passes, which unblocks a stalled write.
+                watchdog = thread(name = "ezcall-recording-lan-watchdog", isDaemon = true) {
+                    val pollNs = timing.pollMs.coerceAtLeast(1L) * 1_000_000L
+                    while (!finished.get()) {
+                        val now = System.nanoTime()
+                        if (closed.get() ||
+                            timing.transferExpired(transferStartedAt, lastProgressAt.get(), bytes, now)) {
+                            runCatching { connection.close() }
+                            return@thread
+                        }
+                        LockSupport.parkNanos(pollNs)
+                    }
+                }
+                val buffer = ByteArray(CHUNK_BYTES)
+                var offset = 0L
+                while (!closed.get()) {
+                    if (timing.transferExpired(transferStartedAt, lastProgressAt.get(), bytes, System.nanoTime())) {
+                        throw IOException("Recording transfer timed out")
+                    }
+                    val remaining = bytes - offset
+                    if (remaining <= 0) break
+                    val count = source.readAt(offset, buffer, 0, minOf(remaining, buffer.size.toLong()).toInt())
+                    require(count > 0) { "Recording stream ended early" }
+                    val chunk = if (count == buffer.size) buffer.copyOf() else buffer.copyOf(count)
+                    output.write(Wire.frame(session.seal(chunk)))
+                    offset += count
+                    lastProgressAt.set(System.nanoTime())
+                    if (offset % (256 * 1024) < CHUNK_BYTES) {
+                        output.flush()
+                        lastProgressAt.set(System.nanoTime())
+                    }
+                }
+                output.flush()
+                lastProgressAt.set(System.nanoTime())
+                return offset == bytes && !closed.get()
             }
-            output.flush()
-            return offset == bytes
+        } finally {
+            finished.set(true)
+            watchdog?.let {
+                LockSupport.unpark(it)
+                joinUnlessCurrent(it, 200L)
+            }
         }
     }
 
@@ -157,13 +231,18 @@ internal class RecordingLanServer private constructor(
         listeners.forEach { runCatching { it.close() } }
         runCatching { selector.close() }
         runCatching { source.close() }
+        // The transfer key is single-use; wipe the server's copy once the listener is closed.
+        key.fill(0)
     }
 
     companion object {
         private const val CHUNK_BYTES = 16 * 1024
-        private const val IDLE_TIMEOUT_MS = 45_000L
 
-        fun listen(source: EncryptedRecordingFile, addresses: List<Inet4Address>): RecordingLanServer? {
+        fun listen(
+            source: EncryptedRecordingFile,
+            addresses: List<Inet4Address>,
+            timing: RecordingLanTiming = RecordingLanTiming(),
+        ): RecordingLanServer? {
             if (source.size <= 0) return null
             val selector = runCatching { Selector.open() }.getOrNull() ?: return null
             val listeners = addresses.asSequence().distinct().mapNotNull { address ->
@@ -177,7 +256,7 @@ internal class RecordingLanServer private constructor(
                     null
                 }
             }.take(4).toList()
-            if (listeners.isNotEmpty()) return RecordingLanServer(selector, listeners, source)
+            if (listeners.isNotEmpty()) return RecordingLanServer(selector, listeners, source, timing)
             runCatching { selector.close() }
             return null
         }
@@ -201,10 +280,11 @@ internal class RecordingLanClient(
         }
     }
 
-    /** Stops receiving and joins the worker briefly before a caller aborts the import file. */
+    /** Stops receiving and joins the worker briefly unless called from the worker itself. */
     fun cancel(waitMs: Long = 1_000L) {
         close()
-        worker?.let { runCatching { it.join(waitMs) } }
+        // onChunk runs on the worker; joining itself here would deadlock the abort path.
+        joinUnlessCurrent(worker, waitMs)
     }
 
     private fun receive(context: Context, onChunk: (ByteArray) -> Unit): Boolean {
@@ -275,6 +355,8 @@ internal class RecordingLanClient(
         if (!closed.compareAndSet(false, true)) return
         runCatching { socket?.close() }
         socket = null
+        // Wipe the parsed one-use transfer key; derived session keys are already independent.
+        offer.key.fill(0)
     }
 
     private companion object {

@@ -24,6 +24,10 @@ import kotlin.concurrent.thread
 internal fun supportsPstnCallAudio(sdk: Int = Build.VERSION.SDK_INT) = sdk >= Build.VERSION_CODES.TIRAMISU
 internal fun supportsHandsetAudioIsolation(sdk: Int = Build.VERSION.SDK_INT) = sdk > Build.VERSION_CODES.TIRAMISU
 
+/** True only when call recording is both allowed and actively attached to [callId]. */
+internal fun recordsCallAudio(recordable: Boolean, tapCallId: String?, callId: String): Boolean =
+    recordable && tapCallId == callId
+
 /**
  * Relay side of live call audio. The privileged component captures the far end of the SIM call and injects the
  * receiving phone microphone into it. This class encodes and decodes Opus and seals each packet for the BLE audio channel.
@@ -440,14 +444,16 @@ internal class CallAudio(private val context: Context, private val events: Event
                     }
                 }
             }
+            val recording = recordsCallAudio(current.recordable, recordingTap?.callId, current.callId)
             if (raw) {
                 current.capturedHalves.clear()
                 current.downlink.reset()
-                if (current.recordable) recordingFrame = current.recordingHalves.push(pcm)
+                // Do not allocate half-pair copies unless a live recording tap owns this call.
+                if (recording) recordingFrame = current.recordingHalves.push(pcm)
                 listOf(pcm)
             } else {
                 val frame = if (current.lanPcm) current.capturedHalves.collect(pcm) ?: return else pcm
-                if (current.recordable) recordingFrame = frame
+                if (recording) recordingFrame = frame
                 current.capturedDownlinkFrames++
                 val frames = runCatching { current.encoder?.encode(frame) }.getOrNull() ?: return
                 current.encodedDownlinkFrames += frames.size
@@ -475,7 +481,7 @@ internal class CallAudio(private val context: Context, private val events: Event
             }
         }
         if (frames.isEmpty()) return
-        if (current.recordable) {
+        if (recordsCallAudio(current.recordable, recordingTap?.callId, current.callId)) {
             recordingTap?.takeIf { it.callId == current.callId }?.sink?.let { sink ->
                 for (frame in frames) sink.uplink(frame)
             }

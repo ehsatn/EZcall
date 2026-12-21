@@ -14,6 +14,7 @@ import java.net.Socket
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.crypto.spec.SecretKeySpec
+import kotlin.concurrent.thread
 
 class RecordingLanTransferTest {
     @Test
@@ -64,6 +65,8 @@ class RecordingLanTransferTest {
         }
         assertTrue(done.await(5, TimeUnit.SECONDS))
         assertTrue(result)
+        // The one-use server key is wiped once the transfer closes.
+        assertTrue(server.key.all { it == 0.toByte() })
     }
 
     @Test
@@ -90,5 +93,74 @@ class RecordingLanTransferTest {
         server.close()
         assertTrue(done.await(5, TimeUnit.SECONDS))
         assertFalse(result)
+    }
+
+    @Test
+    fun lanTimingScalesWithSizeAndCapsOverall() {
+        val timing = RecordingLanTiming()
+        assertEquals(30_000L, timing.transferTimeoutMs(0L))
+        assertEquals(32_000L, timing.transferTimeoutMs(1024L * 1024L))
+        assertEquals(30_000L + 100 * 2_000L, timing.transferTimeoutMs(100L * 1024 * 1024))
+        assertEquals(timing.maxTransferMs, timing.transferTimeoutMs(2_000L * 1024 * 1024))
+        val started = 1_000_000L
+        val millionNs = 1_000_000L
+        val nearDeadline = started + 31_999L * millionNs
+        assertFalse(timing.transferExpired(started, nearDeadline, 1024L * 1024, started + 31_999L * millionNs))
+        assertTrue(timing.transferExpired(started, nearDeadline, 1024L * 1024, started + 32_000L * millionNs))
+        val progressed = started + 30_000L * millionNs
+        assertFalse(timing.transferExpired(started, progressed, 1024L * 1024, started + 31_000L * millionNs))
+        assertTrue(timing.transferExpired(started, progressed, 1024L * 1024, started + 32_000L * millionNs))
+        // A no-progress stall expires even before the overall deadline.
+        assertTrue(timing.transferExpired(started, started, 1024L * 1024,
+            started + timing.writeStallMs * millionNs))
+    }
+
+    @Test
+    fun joinGuardDoesNotWaitOnCurrentWorker() {
+        val done = CountDownLatch(1)
+        var elapsedMs = Long.MAX_VALUE
+        val worker = thread(name = "recording-self-join-test") {
+            val started = System.nanoTime()
+            joinUnlessCurrent(Thread.currentThread(), 2_000L)
+            elapsedMs = (System.nanoTime() - started) / 1_000_000L
+            done.countDown()
+        }
+        assertTrue("self join guard blocked the worker", done.await(1, TimeUnit.SECONDS))
+        assertTrue("self join waited ${elapsedMs}ms", elapsedMs < 500)
+        worker.join(1_000)
+    }
+
+    @Test
+    fun serverAbandonsClientThatStopsReading() {
+        val key = SecretKeySpec(ByteArray(32) { 5 }, "AES")
+        val plaintext = ByteArray(4 * 1024 * 1024) { (it * 17).toByte() }
+        val sourceFile = File.createTempFile("ezcall-recording-lan-stall", ".bin").apply { deleteOnExit() }
+        sourceFile.outputStream().use { sink -> EncryptedRecordingOutputStream(sink, key).use { it.write(plaintext) } }
+        val timing = RecordingLanTiming(
+            acceptIdleMs = 1_500L,
+            writeStallMs = 250L,
+            baseTransferMs = 5_000L,
+            maxTransferMs = 5_000L,
+            pollMs = 25L,
+        )
+        val server = checkNotNull(RecordingLanServer.listen(
+            EncryptedRecordingFile(RandomAccessFile(sourceFile, "r"), key),
+            listOf(InetAddress.getByName("127.0.0.1") as java.net.Inet4Address),
+            timing,
+        ))
+        val done = CountDownLatch(1)
+        var result = true
+        server.start { ok -> result = ok; done.countDown() }
+        val session = Wire.smsLanSession(server.key, central = true)
+        Socket().use { socket ->
+            socket.receiveBufferSize = 4_096
+            socket.soTimeout = 3_000
+            socket.connect(server.endpoints.single(), 3_000)
+            socket.getOutputStream().write(Wire.frame(session.seal(byteArrayOf())))
+            socket.getOutputStream().flush()
+            // Deliberately stop reading; the server watchdog must close the stalled connection.
+            assertTrue("stalled client pinned the server worker", done.await(5, TimeUnit.SECONDS))
+            assertFalse(result)
+        }
     }
 }

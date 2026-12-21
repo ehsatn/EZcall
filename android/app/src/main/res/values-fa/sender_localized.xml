@@ -170,7 +170,7 @@
     <string name="s_report_save_failed">ذخیرهٔ گزارش انجام نشد</string>
     <string name="s_mic_trial_passed">صدای دوطرفه فقط در تست میکروفون تأیید شد. تنظیمی ذخیره نشد.</string>
     <string name="s_recordings">ضبط تماس‌ها</string>
-    <string name="s_recordings_detail">ضبط‌ها به‌صورت رمزنگاری‌شده روی همین گوشی می‌مانند. فقط شما می‌توانید آن‌ها را پخش، خروجی بگیرید یا حذف کنید.</string>
+    <string name="s_recordings_detail">ضبط‌ها به‌صورت رمزنگاری‌شده روی همین گوشی می‌مانند. فقط شما می‌توانید آن‌ها را پخش یا حذف کنید.</string>
     <string name="s_recordings_empty">هنوز تماسی ضبط نشده است. وقتی صدای تماس به گوشی گیرنده منتقل می‌شود، از صفحهٔ تماس ضبط را شروع کنید.</string>
     <string name="s_recording_play">پخش</string>
     <string name="s_recording_stop">توقف</string>

@@ -35,6 +35,8 @@ internal class CallRecorder(
     private val halves = CallRecordingPcm.Halves()
     @Volatile private var session: Session? = null
 
+    /** True while a session exists, including one that is still draining and finalizing. */
+    val busy: Boolean get() = session != null
     val activeCallId: String? get() = session?.takeIf { !it.stopping }?.callId
     val activeRecordingId: String? get() = session?.takeIf { !it.stopping }?.recordingId
 

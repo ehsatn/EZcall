@@ -170,7 +170,7 @@
     <string name="s_report_save_failed">Could not save report</string>
     <string name="s_mic_trial_passed">Two-way audio verified in the microphone test only. No setting was saved.</string>
     <string name="s_recordings">Call recordings</string>
-    <string name="s_recordings_detail">Recordings stay encrypted on this phone. Only you can play, export or delete them.</string>
+    <string name="s_recordings_detail">Recordings stay encrypted on this phone. Only you can play or delete them.</string>
     <string name="s_recordings_empty">No call recordings yet. Start a recording from the in-call screen while call audio is relayed to a receiving phone.</string>
     <string name="s_recording_play">Play</string>
     <string name="s_recording_stop">Stop</string>
