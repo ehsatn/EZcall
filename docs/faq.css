@@ -6,6 +6,8 @@
   margin: 0;
 }
 .faq-hero p { color: var(--muted); margin-block-start: .72rem; }
+.faq-hero .hero-facts { justify-content: center; color: var(--primary); margin-block-start: .55rem; }
+.faq-hero .hero-requirements { color: var(--muted); font-size: .88rem; margin-block-start: .45rem; }
 .faq-search { max-inline-size: 41rem; margin: 1.65rem auto 0; text-align: start; }
 .faq-search label { display: block; margin-block-end: .35rem; font-size: .88rem; font-weight: 750; }
 .faq-search-box {

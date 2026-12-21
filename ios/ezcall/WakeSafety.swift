@@ -1,5 +1,18 @@
 import Foundation
 
+/// The push server accepts only these APNs environments. Debug builds use a development provisioning profile.
+enum PushRouteEnvironment {
+    static func serverValue(development: Bool) -> String {
+        development ? "sandbox" : "production"
+    }
+
+    #if DEBUG
+    static let current = serverValue(development: true)
+    #else
+    static let current = serverValue(development: false)
+    #endif
+}
+
 enum WakeDecision {
     case ignore, end, present
 

@@ -1,6 +1,7 @@
 package app.ezcall.receiver
 
 import android.content.Context
+import app.ezcall.shared.R as SharedR
 
 private const val unconfirmedSms = " Check the sending phone before retrying the unconfirmed SMS."
 
@@ -37,7 +38,7 @@ internal val receiverNoticeResources: Map<String, Int> = mapOf(
     "Connected over Bluetooth" to R.string.r_bt_connected,
     "Connected over Bluetooth." to R.string.r_bt_confirm,
     "Connecting to the sending phone…" to R.string.r_connecting,
-    "Connection test passed." to R.string.ez_test_passed,
+    "Connection test passed." to SharedR.string.ez_test_passed,
     "Could not establish a secure Bluetooth link. Check the pairing code and try again." to R.string.r_secure_failed,
     "Could not remove the saved link. Try again." to R.string.r_forget_failed,
     "Could not save relayed data on this phone." to R.string.r_save_failed,
@@ -64,8 +65,8 @@ internal val receiverNoticeResources: Map<String, Int> = mapOf(
     "SMS sent." to R.string.r_sent,
     "Securing the Bluetooth link…" to R.string.r_securing,
     "Sending SMS…" to R.string.r_sending,
-    SMS_CHECKING to R.string.ez_sms_checking,
-    "Choose an available SIM on the sending phone." to R.string.ez_sim_unavailable,
+    SMS_CHECKING to SharedR.string.ez_sms_checking,
+    "Choose an available SIM on the sending phone." to SharedR.string.ez_sim_unavailable,
     "Choose an available SIM, or set the default calling SIM in Android Settings." to R.string.r_default_call_sim_hint,
     "Some or all of the SMS could not be sent. Check Android before retrying." to R.string.r_sms_some_unsent,
     "Sync could not finish. Try again." to R.string.r_sync_peer_failed,
@@ -108,7 +109,12 @@ internal val receiverNoticeResources: Map<String, Int> = mapOf(
     "Audio calibration timed out." to R.string.r_audio_calibration_timeout,
     "40 ms audio requires a compatible receiver and Bluetooth link." to R.string.r_audio_40ms_unsupported,
     "L2CAP audio is unavailable. Choose a different call audio connection or move the call audio to the Sender." to R.string.r_audio_coc_unavailable,
-    "Wi-Fi call audio is unavailable. Check that both phones are on the same network or choose a different call audio connection." to R.string.r_audio_wifi_unavailable
+    "Wi-Fi call audio is unavailable. Check that both phones are on the same network or choose a different call audio connection." to R.string.r_audio_wifi_unavailable,
+    "Relay stopped because Android blocked it from starting in the background. Open Receiver to start it again." to R.string.r_relay_stopped_background,
+    "Relay stopped because Nearby devices permission is required." to R.string.r_relay_stopped_permission,
+    "Relay stopped because location access is needed to scan for the sending phone." to R.string.r_relay_stopped_location,
+    "Relay stopped because its notification could not be shown. Check notification settings." to R.string.r_relay_stopped_foreground,
+    "Relay stopped because saved data could not be opened on this phone." to R.string.r_relay_stopped_vault
 )
 
 /** Marks free text received from the Sender so that the UI can label it as such. */

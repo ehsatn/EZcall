@@ -12,6 +12,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.RemoteViews
 import app.ezcall.android.ezcallContext
+import app.ezcall.shared.R as SharedR
 
 class ReceiverStatusWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
@@ -35,7 +36,7 @@ class ReceiverStatusWidget : AppWidgetProvider() {
             }
             setTextViewText(R.id.widget_app_title, locale.getString(R.string.r_receiver_name))
             setTextViewText(R.id.widget_connection, locale.getString(status))
-            setTextViewText(R.id.widget_tools, locale.getString(wifi ?: R.string.ez_tools_title))
+            setTextViewText(R.id.widget_tools, locale.getString(wifi ?: SharedR.string.ez_tools_title))
             setOnClickPendingIntent(R.id.widget_status, PendingIntent.getActivity(context, 0,
                 Intent(context, ReceiverActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             setOnClickPendingIntent(R.id.widget_tools, toolsIntent(context))

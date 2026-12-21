@@ -381,7 +381,7 @@ impl PairingWindow {
         let nonce = self.nonce;
         let id_b = format!("xcall/v1/desktop/{}", pair::encode_nonce(&nonce));
         let (state, message) = Spake2::<Ed25519Group>::start_b(
-            &Password::new(&self.code),
+            &Password::new(self.code),
             &Identity::new(pake::PAKE_ID_A),
             &Identity::new(id_b.as_bytes()),
         );

@@ -19,4 +19,5 @@
     <string name="ez_sms_checking">در حال بررسی وضعیت پیامک روی گوشی فرستنده…</string>
     <string name="ez_sms_older">پیام‌های قدیمی‌تر</string>
     <string name="ez_sms_newer">پیام‌های جدیدتر</string>
+    <string name="ez_recording_unknown_caller">تماس‌گیرندهٔ ناشناس</string>
 </resources>

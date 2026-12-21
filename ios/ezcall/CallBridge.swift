@@ -95,16 +95,29 @@ final class CallBridge: NSObject {
         }
     }
 
-    /// Presents an authenticated call wake-up until Android reports the call over Bluetooth.
-    func reportPush(_ id: UUID, completion: @escaping () -> Void) {
+    private func pushUpdate() -> CXCallUpdate {
         let label = ezText("Incoming call on Android")
         let details = CXCallUpdate()
         details.remoteHandle = CXHandle(type: .generic, value: label)
         details.localizedCallerName = label
         details.hasVideo = false
+        details.supportsHolding = false
+        details.supportsGrouping = false
+        details.supportsUngrouping = false
+        details.supportsDTMF = false
+        return details
+    }
+
+    /// Presents an authenticated call wake-up until Android reports the call over Bluetooth.
+    func reportPush(_ id: UUID, completion: @escaping () -> Void) {
+        let details = pushUpdate()
+        let logger = self.logger
         let wasReported = entries[id] != nil
         if !wasReported { entries[id] = Entry(outgoing: false) }
         provider.reportNewIncomingCall(with: id, update: details) { [weak self] error in
+            if let error {
+                logger.error("Could not report VoIP push to CallKit code=\((error as NSError).code, privacy: .public)")
+            }
             Task { @MainActor in
                 if !wasReported {
                     if error == nil {
@@ -119,16 +132,15 @@ final class CallBridge: NSObject {
 
     /// End mandatory reports immediately. CallKit controls any brief UI and Recents entry.
     func reportEndedPush(_ id: UUID, reason: CXCallEndedReason, completion: @escaping () -> Void) {
-        let details = CXCallUpdate()
-        details.localizedCallerName = ezText("Incoming call on Android")
-        details.hasVideo = false
-        details.supportsHolding = false
-        details.supportsGrouping = false
-        details.supportsUngrouping = false
-        details.supportsDTMF = false
+        let details = pushUpdate()
+        let logger = self.logger
         let provider = self.provider
         provider.reportNewIncomingCall(with: id, update: details) { error in
-            if error == nil { provider.reportCall(with: id, endedAt: nil, reason: reason) }
+            if error == nil {
+                provider.reportCall(with: id, endedAt: nil, reason: reason)
+            } else {
+                logger.error("Could not report ended VoIP push to CallKit code=\((error as NSError).code, privacy: .public)")
+            }
             Task { @MainActor in completion() }
         }
     }

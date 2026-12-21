@@ -1,6 +1,6 @@
 package app.ezcall.android
 
-internal data class SmsCursor(val date: Long, val row: Long) : Comparable<SmsCursor> {
+data class SmsCursor(val date: Long, val row: Long) : Comparable<SmsCursor> {
     fun encode() = "$date:$row"
 
     override fun compareTo(other: SmsCursor) = compareValuesBy(this, other, SmsCursor::date, SmsCursor::row)

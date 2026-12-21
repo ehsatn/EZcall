@@ -1,0 +1,64 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /services/relay
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      npm-relay:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /services/guard-edge
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      npm-guard-edge:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /desktop
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      npm-desktop:
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directory: /services/guard
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      cargo-guard:
+        patterns: ["*"]
+
+  - package-ecosystem: cargo
+    directory: /desktop
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      cargo-desktop:
+        patterns: ["*"]
+
+  - package-ecosystem: gradle
+    directory: /android
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      gradle-android:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns: ["*"]

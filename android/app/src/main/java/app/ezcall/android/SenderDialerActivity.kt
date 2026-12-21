@@ -37,6 +37,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.textview.MaterialTextView
 import com.google.android.material.R as MaterialR
+import app.ezcall.shared.R as SharedR
 
 @SuppressLint("MissingPermission")
 internal class SenderDialerActivity : AppCompatActivity() {
@@ -231,7 +232,7 @@ internal class SenderDialerActivity : AppCompatActivity() {
         screen.addView(MaterialTextView(this).apply {
             text = getString(R.string.s_native_calls)
             gravity = Gravity.CENTER
-            setTextAppearance(R.style.TextAppearance_ezcall_HeadlineMedium)
+            setTextAppearance(SharedR.style.TextAppearance_ezcall_HeadlineMedium)
             ViewCompat.setAccessibilityHeading(this, true)
         }, dialerRow(16))
         screen.addView(View(this), LinearLayout.LayoutParams(1, dp(12), 1f))
@@ -242,7 +243,7 @@ internal class SenderDialerActivity : AppCompatActivity() {
             hint = getString(R.string.s_native_number)
             textDirection = View.TEXT_DIRECTION_LTR
             gravity = Gravity.CENTER
-            setTextAppearance(R.style.TextAppearance_ezcall_HeadlineMedium)
+            setTextAppearance(SharedR.style.TextAppearance_ezcall_HeadlineMedium)
             setHintTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurfaceVariant))
             background = null
             minHeight = dp(64)
@@ -286,7 +287,7 @@ internal class SenderDialerActivity : AppCompatActivity() {
                 val legend = legends[index * 3 + column]
                 val key = MaterialButton(this, null, MaterialR.attr.materialButtonTonalStyle).apply {
                     isAllCaps = false
-                    setTextAppearance(R.style.TextAppearance_ezcall_HeadlineMedium)
+                    setTextAppearance(SharedR.style.TextAppearance_ezcall_HeadlineMedium)
                     includeFontPadding = false
                     setPadding(dp(4), dp(8), dp(4), dp(8))
                     insetTop = 0
@@ -317,7 +318,7 @@ internal class SenderDialerActivity : AppCompatActivity() {
 
         val call = MaterialButton(this).apply {
             setText(R.string.s_native_place)
-            setIconResource(R.drawable.ic_call)
+            setIconResource(SharedR.drawable.ic_call)
             iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
             minimumHeight = dp(60)
             setOnClickListener { placeCall(input) }
@@ -331,7 +332,7 @@ internal class SenderDialerActivity : AppCompatActivity() {
         input.doAfterTextChanged { updateButtons() }
         updateButtons()
         if (hasPermission(permission.READ_CALL_LOG)) {
-            val context = ContextThemeWrapper(this, R.style.ThemeOverlay_ezcall_TextButton)
+            val context = ContextThemeWrapper(this, SharedR.style.ThemeOverlay_ezcall_TextButton)
             screen.addView(MaterialButton(context).apply {
                 setText(R.string.s_native_recent)
                 minimumHeight = dp(48)
@@ -393,7 +394,7 @@ internal class SenderDialerActivity : AppCompatActivity() {
         if (connectedAt > 0 && (call.stateCompat == Call.STATE_ACTIVE || call.stateCompat == Call.STATE_HOLDING)) {
             screen.addView(Chronometer(this).apply {
                 base = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - connectedAt).coerceAtLeast(0)
-                setTextAppearance(R.style.TextAppearance_ezcall_TitleMedium)
+                setTextAppearance(SharedR.style.TextAppearance_ezcall_TitleMedium)
                 textDirection = View.TEXT_DIRECTION_LTR
                 textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 start()
@@ -422,7 +423,7 @@ internal class SenderDialerActivity : AppCompatActivity() {
                     val names = accounts.mapIndexed { index, account ->
                         sim.routes.lines.firstOrNull { sim.callAccount(it.id) == account }?.label
                             ?: runCatching { telecom.getPhoneAccount(account)?.label }.getOrNull()
-                            ?: getString(R.string.ez_sim_slot, index + 1)
+                            ?: getString(SharedR.string.ez_sim_slot, index + 1)
                     }
                     ModalSheetBuilder(this).setTitle(R.string.s_native_sim)
                         .setItems(names.toTypedArray()) { _, index ->
@@ -465,7 +466,7 @@ internal class SenderDialerActivity : AppCompatActivity() {
 
     private fun text(value: String, heading: Boolean = false) {
         screen.addView(MaterialTextView(this).apply {
-            setTextAppearance(if (heading) R.style.TextAppearance_ezcall_HeadlineSmall else R.style.TextAppearance_ezcall_BodyMedium)
+            setTextAppearance(if (heading) SharedR.style.TextAppearance_ezcall_HeadlineSmall else SharedR.style.TextAppearance_ezcall_BodyMedium)
             if (!heading) setTextColor(MaterialColors.getColor(this, MaterialR.attr.colorOnSurfaceVariant))
             text = value
             ViewCompat.setAccessibilityHeading(this, heading)

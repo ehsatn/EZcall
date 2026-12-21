@@ -19,6 +19,7 @@ import io.github.muntashirakon.adb.LocalPairingConnection
 import io.github.muntashirakon.adb.LocalPairingSocket
 import java.util.concurrent.Future
 import java.util.concurrent.ScheduledThreadPoolExecutor
+import app.ezcall.shared.R as SharedR
 
 @SuppressLint("MissingPermission")
 class WirelessPairing : BroadcastReceiver() {
@@ -183,7 +184,7 @@ class WirelessPairing : BroadcastReceiver() {
         }
 
         private fun notification(context: Context, message: String) = Notification.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_ezcall_notification)
+            .setSmallIcon(SharedR.drawable.ic_ezcall_notification)
             .setContentTitle(context.ezcallContext().getString(R.string.s_wireless_channel))
             .setContentText(message)
             .setStyle(Notification.BigTextStyle().bigText(message))

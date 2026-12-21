@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
 import java.io.IOException
 
 // Expose only fixed messages. Never display server bodies, credentials or exception text.
-internal enum class VerificationStatus(val label: Int) {
+enum class VerificationStatus(val label: Int) {
     VERIFIED(26), UNKNOWN(27), NETWORK(41), REJECTED(42), LIMITED(43),
     DEVICE(44), EXPIRED(45), SERVICE(46);
 
@@ -53,9 +53,9 @@ internal enum class VerificationStatus(val label: Int) {
     }
 }
 
-internal class VerificationFailure(val status: VerificationStatus, val retryChallenge: Boolean = false) : IOException()
+class VerificationFailure(val status: VerificationStatus, val retryChallenge: Boolean = false) : IOException()
 
-internal fun <T> requestChallenge(hosts: List<String>, request: (String) -> T): T {
+fun <T> requestChallenge(hosts: List<String>, request: (String) -> T): T {
     for (host in hosts) {
         try {
             return request(host)
@@ -68,7 +68,7 @@ internal fun <T> requestChallenge(hosts: List<String>, request: (String) -> T): 
 }
 
 /** All proofs are made off the main thread. The private key never leaves Android Keystore. */
-internal object RelayProof {
+object RelayProof {
     private const val KEY = "ezcall-link-v2"
     private const val PROJECT = 492768989638L
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
@@ -163,7 +163,7 @@ internal object RelayProof {
     }
 }
 
-internal object CallPath {
+object CallPath {
     data class Info(val route: String = "unknown", val vpn: Boolean = false, val rttMs: Int? = null)
     fun selected(stats: Map<String, Map<String, Any>>) = inspect(stats).route
     fun inspect(stats: Map<String, Map<String, Any>>): Info {

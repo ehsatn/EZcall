@@ -621,7 +621,7 @@ impl LimitState {
             let not_blocked = self
                 .blocked_until
                 .get(source)
-                .map_or(true, |until| now >= *until);
+                .is_none_or(|until| now >= *until);
             if inactive && not_blocked && now.saturating_duration_since(*seen) > retention {
                 stale.push(*source);
             }
@@ -670,7 +670,7 @@ impl LimitState {
                 let not_blocked = self
                     .blocked_until
                     .get(&source)
-                    .map_or(true, |until| now >= *until);
+                    .is_none_or(|until| now >= *until);
                 if inactive && not_blocked {
                     self.last_seen.remove(&source);
                     self.connects.remove(&source);
@@ -809,7 +809,7 @@ fn accept_loop(listener: TcpListener, shared: Arc<ServerShared>) {
                 let _ = stream.set_nodelay(true);
                 let handshake_deadline = Instant::now() + shared.config.handshake_timeout;
                 let connection_shared = shared.clone();
-                match thread::Builder::new()
+                if let Ok(handle) = thread::Builder::new()
                     .name("ezcall-lan-conn".to_owned())
                     .spawn(move || {
                         handle_connection(
@@ -819,16 +819,14 @@ fn accept_loop(listener: TcpListener, shared: Arc<ServerShared>) {
                             guard,
                             handshake_deadline,
                         );
-                    }) {
-                    Ok(handle) => {
-                        let mut list = shared
-                            .connection_threads
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
-                        list.retain(|handle| !handle.is_finished());
-                        list.push(handle);
-                    }
-                    Err(_) => {}
+                    })
+                {
+                    let mut list = shared
+                        .connection_threads
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    list.retain(|handle| !handle.is_finished());
+                    list.push(handle);
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -1583,7 +1581,7 @@ mod tests {
         let multibyte = "€".repeat(100);
         let truncated = truncate_error_message(&multibyte);
         assert!(truncated.len() <= MAX_ERROR_MESSAGE);
-        assert!(truncated.len() > 0);
+        assert!(!truncated.is_empty());
         assert!(std::str::from_utf8(truncated.as_bytes()).is_ok());
         assert!(truncated.chars().all(|ch| ch == '€'));
         // A boundary that falls inside a multi-byte character backs off.

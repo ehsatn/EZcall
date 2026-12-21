@@ -27,4 +27,13 @@
     <string name="r_sync_failed_short">همگام‌سازی ناموفق بود.</string>
     <string name="r_call_answered_elsewhere">در دستگاه دیگری پاسخ داده شد</string>
     <string name="r_call_screen_ended">تماس پایان یافت</string>
+    <string name="r_relay_stopped_background">انتقال متوقف شد چون اندروید اجازهٔ شروع در پس‌زمینه را نداد. برای شروع دوباره، گیرنده را باز کنید.</string>
+    <string name="r_relay_stopped_permission">انتقال متوقف شد چون دسترسی «دستگاه‌های نزدیک» لازم است.</string>
+    <string name="r_relay_stopped_location">انتقال متوقف شد چون برای جست‌وجوی گوشی فرستنده، دسترسی مکان لازم است.</string>
+    <string name="r_relay_stopped_foreground">انتقال متوقف شد چون نمایش اعلان آن ممکن نشد. تنظیمات اعلان‌ها را بررسی کنید.</string>
+    <string name="r_relay_stopped_vault">انتقال متوقف شد چون داده‌های ذخیره‌شده روی این گوشی باز نشد.</string>
+    <string name="r_vault_unreadable">داده‌های ذخیره‌شده روی این گوشی باز نشد. چیزی تغییر نکرد یا بازنویسی نشد.</string>
+    <string name="r_loading_saved">در حال بارگذاری داده‌های ذخیره‌شده…</string>
+    <string name="r_recordings_loading_local">در حال بارگذاری ضبط‌های ذخیره‌شده…</string>
+    <string name="r_recordings_local_failed">ضبط‌های ذخیره‌شده روی این گوشی باز نشد.</string>
 </resources>

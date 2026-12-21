@@ -82,11 +82,12 @@ impl TestRig {
     }
 
     fn base_config() -> LanConfig {
-        let mut config = LanConfig::default();
-        config.discovery_port = 0;
-        config.handshake_timeout = Duration::from_millis(500);
-        config.idle_timeout = Duration::from_secs(1);
-        config
+        LanConfig {
+            discovery_port: 0,
+            handshake_timeout: Duration::from_millis(500),
+            idle_timeout: Duration::from_secs(1),
+            ..LanConfig::default()
+        }
     }
 
     fn addr(&self) -> SocketAddr {
@@ -291,31 +292,37 @@ fn lan_ipv4_filter_and_bind_policy() {
     }
 
     // Public addresses are refused before any socket is bound.
-    let mut config = LanConfig::default();
-    config.device_name = "Test".into();
-    config.bind_addrs = Some(vec![Ipv4Addr::new(8, 8, 8, 8)]);
+    let config = LanConfig {
+        device_name: "Test".into(),
+        bind_addrs: Some(vec![Ipv4Addr::new(8, 8, 8, 8)]),
+        ..LanConfig::default()
+    };
     let pairing = Arc::new(SharedPairing::new(PairingWindow::new(0)));
     let error = LanServer::start(config, pairing, |_| true).err().unwrap();
     assert!(matches!(error, LanError::NonLanBind(ip) if ip == Ipv4Addr::new(8, 8, 8, 8)));
 
     // Loopback requires the explicit test flag.
-    let mut config = LanConfig::default();
-    config.device_name = "Test".into();
-    config.bind_addrs = Some(vec![Ipv4Addr::LOCALHOST]);
-    config.allow_loopback = false;
+    let config = LanConfig {
+        device_name: "Test".into(),
+        bind_addrs: Some(vec![Ipv4Addr::LOCALHOST]),
+        allow_loopback: false,
+        ..LanConfig::default()
+    };
     let pairing = Arc::new(SharedPairing::new(PairingWindow::new(0)));
     let error = LanServer::start(config, pairing, |_| true).err().unwrap();
     assert!(matches!(error, LanError::NonLanBind(_)));
 
     // Non-matching discovery targets are refused.
-    let mut config = LanConfig::default();
-    config.device_name = "Test".into();
-    config.bind_addrs = Some(vec![Ipv4Addr::LOCALHOST]);
-    config.allow_loopback = true;
-    config.discovery_targets = Some(vec![SocketAddr::new(
-        IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
-        8765,
-    )]);
+    let config = LanConfig {
+        device_name: "Test".into(),
+        bind_addrs: Some(vec![Ipv4Addr::LOCALHOST]),
+        allow_loopback: true,
+        discovery_targets: Some(vec![SocketAddr::new(
+            IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)),
+            8765,
+        )]),
+        ..LanConfig::default()
+    };
     let pairing = Arc::new(SharedPairing::new(PairingWindow::new(0)));
     let error = LanServer::start(config, pairing, |_| true).err().unwrap();
     assert!(matches!(error, LanError::InvalidDiscoveryTarget(_)));

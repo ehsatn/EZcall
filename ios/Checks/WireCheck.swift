@@ -761,6 +761,70 @@ struct WireCheck {
         selection.toggleAll()
         selection.add([second, second], select: true)
         try check(selection.selected == [second] && selection.candidates.count == 2, "Deselect All clears selection and the manual picker deduplicates")
+
+        let alice = RelayContact(id: "alice", name: "Alice", numbers: [canonical], photo: "alice-photo")
+        let bob = RelayContact(id: "bob", name: "Bob", numbers: ["+12025550101"])
+        let numbered = RelayContact(id: "numbered", name: "1 Number", numbers: ["+12025550102"])
+        let keptAlice = RelayContact(id: RelayData.keptIDPrefix + "iphone:kept", name: "Kept Alice",
+                                     numbers: [canonical, "+12025550103"])
+        let directoryData = RelayData(contacts: [alice, bob, numbered],
+                                      favoriteContacts: [alice.favoriteKey, keptAlice.id],
+                                      keptContacts: [keptAlice])
+        let directory = directoryData.contactDirectory
+        try check(directory.contacts.count == 4 && directory.name(for: canonical, country: nil) == "Alice" &&
+                  directory.photo(for: canonical, country: nil) == "alice-photo" &&
+                  directory.name(for: "+12025550103", country: nil) == "Kept Alice",
+                  "Contact directory indexes sender and kept device contacts with sender precedence")
+        try check(directory.favoriteKeys.contains(alice.favoriteKey) &&
+                  directory.favoriteKeys.contains(keptAlice.favoriteKey) && directory.favorites.count == 2 &&
+                  directoryData.isFavorite(alice) && directoryData.isFavorite(keptAlice),
+                  "Contact directory precomputes favorites")
+        try check(directory.byFavoriteKey[alice.favoriteKey]?.id == "alice" &&
+                  directory.contact(for: canonical, country: nil)?.id == "alice",
+                  "Contact directory resolves contacts by favorite key and number")
+        let crossContact = RelayContact(id: "local", name: "Local", numbers: ["02025550100"])
+        let crossDirectory = RelayData(contacts: [crossContact]).contactDirectory
+        try check(crossDirectory.contact(for: canonical, country: nil)?.id == "local",
+                  "Contact directory resolves cross-format numbers")
+        let sectionData = RelayData(contacts: [bob, alice, numbered])
+        let sections = sectionData.contactDirectory.sections
+        try check(sections.map(\.id) == ["A", "B", "#"] &&
+                  sections.first?.contacts.map(\.id) == ["alice"] && sections.last?.contacts.map(\.id) == ["numbered"],
+                  "Contact directory caches alphabetic sections with # last")
+        let suggestions = directoryData.contactsIncludingDeviceSuggestions([
+            RelayContact(id: "iphone:kept", name: "Kept Alice", numbers: [canonical]),
+            RelayContact(id: "iphone:other", name: "Other", numbers: ["+12025550104"])
+        ])
+        try check(suggestions.map(\.id) == ["iphone:other", "alice", "bob", "numbered", keptAlice.id],
+                  "Device contact suggestions skip already-imported phone contacts")
+
+        let threadMessages = [
+            RelaySMS(id: "t1", address: rawAddress, body: "One", date: 100, direction: "in", row: 1, read: false),
+            RelaySMS(id: "t2", address: canonical, body: "Two", date: 300, direction: "in", row: 2, read: false),
+            RelaySMS(id: "t3", address: rawAddress, body: "Three", date: 200, direction: "out", row: 3)
+        ]
+        let threadSettings = SMSLocal(overrides: ["t1": true])
+        let threadIndex = SMSThreadIndex(messages: threadMessages, settings: threadSettings)
+        let threadKey = smsThreadKey(rawAddress)
+        let indexedThread = threadIndex.threads[threadKey]
+        try check(threadIndex.threads.count == 1 && indexedThread?.indices == [0, 2, 1] &&
+                  indexedThread?.latest.id == "t2" && indexedThread?.unreadCount == 1 &&
+                  threadIndex.messages(forKey: threadKey).map(\.id) == ["t1", "t3", "t2"],
+                  "Thread index groups aliases, sorts chronologically and counts unread messages")
+        let indexedConversation = SMSConversation(thread: threadIndex.messages(forKey: threadKey), key: threadKey,
+                                                  messageID: nil, candidate: nil, canStore: false)
+        try check(indexedConversation.rows.map(\.id) == ["t1", "t3", "t2"],
+                  "Conversation rows build from the pre-indexed thread")
+        var revisionData = RelayData()
+        let messageRevisionBefore = revisionData.messagesRevision
+        try check(revisionData.receiveSMS(message) && revisionData.messagesRevision != messageRevisionBefore &&
+                  revisionData.unreadIncomingMessageCount == 1,
+                  "Message mutations advance the message revision and refresh unread counts")
+        var readLocal = revisionData.smsLocal ?? SMSLocal()
+        readLocal.overrides[message.id] = true
+        revisionData.smsLocal = readLocal
+        try check(revisionData.unreadIncomingMessageCount == 0,
+                  "Read state mutations refresh the cached unread count")
     }
 
     private static func checkSmsLAN() throws {

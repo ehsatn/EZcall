@@ -182,6 +182,9 @@ pub struct AppConfig {
     pub trust_proxy: bool,
     pub trusted_proxies: Arc<TrustedProxies>,
     pub request_timeout: Duration,
+    pub report_token_sha256: Option<[u8; 32]>,
+    pub report_retention_secs: u64,
+    pub report_prune_interval_secs: u64,
     log_sink: Option<LogSink>,
 }
 
@@ -219,6 +222,9 @@ impl AppConfig {
             trust_proxy,
             trusted_proxies: Arc::new(TrustedProxies::loopback()),
             request_timeout,
+            report_token_sha256: None,
+            report_retention_secs: 30 * 86_400,
+            report_prune_interval_secs: 3_600,
             log_sink: None,
         })
     }
@@ -226,6 +232,22 @@ impl AppConfig {
     /// Configure the source CIDR ranges whose forwarding headers are trusted.
     pub fn with_trusted_proxies(mut self, trusted_proxies: TrustedProxies) -> Self {
         self.trusted_proxies = Arc::new(trusted_proxies);
+        self
+    }
+
+    /// Require a bearer token on POST /v1/report when configured.
+    pub fn with_report_token(mut self, token: Option<&str>) -> Self {
+        self.report_token_sha256 = token
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .map(sha256_token);
+        self
+    }
+
+    /// Configure raw report retention and periodic prune cadence in seconds.
+    pub fn with_report_retention(mut self, retention_secs: u64, prune_interval_secs: u64) -> Self {
+        self.report_retention_secs = retention_secs.max(1);
+        self.report_prune_interval_secs = prune_interval_secs.max(1);
         self
     }
 
@@ -393,8 +415,17 @@ impl RuntimeConfig {
             parse_env_u64_min(get, "EZCALL_GUARD_SHUTDOWN_TIMEOUT_SECS", 10, 1)?;
         let db_checkout_timeout_ms =
             parse_env_u64_min(get, "EZCALL_GUARD_DB_CHECKOUT_TIMEOUT_MS", 5_000, 1)?;
+        let report_retention_days =
+            parse_env_u64_min(get, "EZCALL_GUARD_REPORT_RETENTION_DAYS", 30, 1)?;
+        if report_retention_days > 36_500 {
+            return Err("EZCALL_GUARD_REPORT_RETENTION_DAYS must be <= 36500".into());
+        }
+        let report_retention_secs = report_retention_days * 86_400;
+        let report_prune_interval_secs =
+            parse_env_u64_min(get, "EZCALL_GUARD_REPORT_PRUNE_INTERVAL_SECS", 3_600, 1)?;
 
         let admin_token = get("EZCALL_GUARD_ADMIN_TOKEN");
+        let report_token = get("EZCALL_GUARD_REPORT_TOKEN").or_else(|| get("EZGUARD_REPORT_TOKEN"));
         let signing_seed = get("EZCALL_GUARD_SIGNING_KEY");
         let request_timeout = Duration::from_secs(request_timeout_secs);
         let app = AppConfig::new(
@@ -408,7 +439,9 @@ impl RuntimeConfig {
             trust_proxy,
             request_timeout,
         )?
-        .with_trusted_proxies(trusted_proxies);
+        .with_trusted_proxies(trusted_proxies)
+        .with_report_token(report_token.as_deref())
+        .with_report_retention(report_retention_secs, report_prune_interval_secs);
         Ok(Self {
             host,
             port,
@@ -804,6 +837,35 @@ async fn admin_auth(State(state): State<AppState>, req: Request, next: Next) -> 
             .map(|c| c.0)
             .unwrap_or([0u8; 32]);
         let key = hash_client_key("admin_fail", &hex::encode(client));
+        if let Err(wait) = state.config.admin_fail_limiter.check(key) {
+            return ApiError::rate_limited(wait).into_response();
+        }
+        let mut err = ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "missing or invalid bearer token",
+        );
+        err.extra_headers
+            .push((WWW_AUTHENTICATE.as_str(), "Bearer".to_string()));
+        return err.into_response();
+    }
+    next.run(req).await
+}
+
+async fn report_auth(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let Some(expected) = state.config.report_token_sha256 else {
+        return next.run(req).await;
+    };
+    let authorized = bearer_token(req.headers())
+        .map(|token| constant_time_eq(&sha256_token(token), &expected))
+        .unwrap_or(false);
+    if !authorized {
+        let client = req
+            .extensions()
+            .get::<ClientHash>()
+            .map(|c| c.0)
+            .unwrap_or([0u8; 32]);
+        let key = hash_client_key("report_fail", &hex::encode(client));
         if let Err(wait) = state.config.admin_fail_limiter.check(key) {
             return ApiError::rate_limited(wait).into_response();
         }
@@ -1280,10 +1342,15 @@ async fn method_not_allowed() -> ApiError {
 }
 
 pub fn router(state: AppState) -> Router {
-    let lookup_and_report = Router::new()
+    let lookup = Router::new()
         .route("/v1/lookup", post(lookup))
+        .layer(axum::extract::DefaultBodyLimit::max(SMALL_BODY_LIMIT))
+        .route_layer(middleware::from_fn_with_state(state.clone(), rate_limit));
+
+    let reports = Router::new()
         .route("/v1/report", post(report))
         .layer(axum::extract::DefaultBodyLimit::max(SMALL_BODY_LIMIT))
+        .route_layer(middleware::from_fn_with_state(state.clone(), report_auth))
         .route_layer(middleware::from_fn_with_state(state.clone(), rate_limit));
 
     let snapshots = Router::new()
@@ -1303,7 +1370,8 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .merge(health)
         .merge(snapshots)
-        .merge(lookup_and_report)
+        .merge(lookup)
+        .merge(reports)
         .merge(admin)
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
@@ -1314,8 +1382,7 @@ pub fn router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Open the database and build the router for `RuntimeConfig`.
-pub fn build_app(config: &RuntimeConfig, now: i64) -> Result<Router, String> {
+fn build_state(config: &RuntimeConfig, now: i64) -> Result<AppState, String> {
     let db = Db::open_with_timeout(
         &config.db_path,
         config.pool_size,
@@ -1323,7 +1390,28 @@ pub fn build_app(config: &RuntimeConfig, now: i64) -> Result<Router, String> {
         config.db_checkout_timeout,
     )
     .map_err(|e| e.to_string())?;
-    Ok(router(AppState::new(db, config.app.clone())))
+    match db.prune_reports_for_retention(now, config.app.report_retention_secs) {
+        Ok(0) => {}
+        Ok(removed) => eprintln!("{{\"event\":\"retention_prune\",\"removed\":{removed}}}"),
+        Err(_) => eprintln!("{{\"event\":\"retention_prune_failed\"}}"),
+    }
+    Ok(AppState::new(db, config.app.clone()))
+}
+
+/// Open the database and build the router for `RuntimeConfig`.
+pub fn build_app(config: &RuntimeConfig, now: i64) -> Result<Router, String> {
+    Ok(router(build_state(config, now)?))
+}
+
+/// Build both the router and the shared state (including the opened database
+/// handle) so the process can run periodic retention maintenance.
+pub fn build_app_with_state(
+    config: &RuntimeConfig,
+    now: i64,
+) -> Result<(Router, AppState), String> {
+    let state = build_state(config, now)?;
+    let app = router(state.clone());
+    Ok((app, state))
 }
 
 #[cfg(test)]
@@ -1359,6 +1447,9 @@ mod tests {
         assert_eq!(cfg.max_connections, 1024);
         assert!(cfg.request_timeout >= Duration::from_secs(1));
         assert!(cfg.header_timeout >= Duration::from_secs(1));
+        assert!(cfg.app.report_token_sha256.is_none());
+        assert_eq!(cfg.app.report_retention_secs, 30 * 86_400);
+        assert_eq!(cfg.app.report_prune_interval_secs, 3_600);
         assert!(!cfg.app.trusted_proxies.is_empty());
         assert!(cfg
             .app
@@ -1452,6 +1543,8 @@ mod tests {
             "EZCALL_GUARD_SHUTDOWN_TIMEOUT_SECS",
             "EZCALL_GUARD_DB_CHECKOUT_TIMEOUT_MS",
             "EZCALL_GUARD_MAX_CONNECTIONS",
+            "EZCALL_GUARD_REPORT_RETENTION_DAYS",
+            "EZCALL_GUARD_REPORT_PRUNE_INTERVAL_SECS",
         ] {
             for bad in ["NaN", "inf", "0", "-1", "1.5", "abc"] {
                 assert!(
@@ -1509,12 +1602,23 @@ mod tests {
             ("EZCALL_GUARD_REQUEST_TIMEOUT_SECS", "4"),
             ("EZCALL_GUARD_SHUTDOWN_TIMEOUT_SECS", "5"),
             ("EZCALL_GUARD_DB_CHECKOUT_TIMEOUT_MS", "250"),
+            ("EZCALL_GUARD_REPORT_RETENTION_DAYS", "7"),
+            ("EZCALL_GUARD_REPORT_PRUNE_INTERVAL_SECS", "120"),
+            ("EZCALL_GUARD_REPORT_TOKEN", "report-secret"),
         ])
         .unwrap();
         assert_eq!(cfg.header_timeout, Duration::from_secs(3));
         assert_eq!(cfg.request_timeout, Duration::from_secs(4));
         assert_eq!(cfg.shutdown_timeout, Duration::from_secs(5));
         assert_eq!(cfg.db_checkout_timeout, Duration::from_millis(250));
+        assert_eq!(cfg.app.report_retention_secs, 7 * 86_400);
+        assert_eq!(cfg.app.report_prune_interval_secs, 120);
+        assert!(cfg.app.report_token_sha256.is_some());
+        let empty_token = env_config(&[("EZCALL_GUARD_REPORT_TOKEN", "  ")]).unwrap();
+        assert!(empty_token.app.report_token_sha256.is_none());
+        let aliased = env_config(&[("EZGUARD_REPORT_TOKEN", "alias-secret")]).unwrap();
+        assert!(aliased.app.report_token_sha256.is_some());
+        assert!(env_config(&[("EZCALL_GUARD_REPORT_RETENTION_DAYS", "36501")]).is_err());
     }
 
     #[tokio::test]

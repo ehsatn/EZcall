@@ -5,9 +5,32 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b1b5e">
   <title>EZcall privacy policy</title>
+  <meta name="description" content="What EZcall stores on your phones, what the internet, push and diagnostic services can see, and how to clear or delete your data.">
   <link rel="icon" href="assets/ezcall-app-icon.svg" type="image/svg+xml" sizes="any">
-  <link rel="stylesheet" href="site.css?v=20261213.2">
-  <script src="site-header.js?v=20261213" defer></script>
+  <link rel="apple-touch-icon" href="assets/ezcall-app-icon.png?v=20261222">
+  <link rel="canonical" href="https://ehsatn.github.io/EZcall/privacy.html">
+  <link rel="alternate" hreflang="en" href="https://ehsatn.github.io/EZcall/privacy.html">
+  <link rel="alternate" hreflang="fa" href="https://ehsatn.github.io/EZcall/privacy-fa.html">
+  <link rel="alternate" hreflang="x-default" href="https://ehsatn.github.io/EZcall/privacy.html">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="EZcall">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="EZcall privacy policy">
+  <meta property="og:description" content="What EZcall stores on your phones, what the internet, push and diagnostic services can see, and how to clear or delete your data.">
+  <meta property="og:url" content="https://ehsatn.github.io/EZcall/privacy.html">
+  <meta property="og:image" content="https://ehsatn.github.io/EZcall/assets/og-card.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="EZcall — Android calls and texts on a second phone">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="EZcall privacy policy">
+  <meta name="twitter:description" content="What EZcall stores on your phones, what the internet, push and diagnostic services can see, and how to clear or delete your data.">
+  <meta name="twitter:image" content="https://ehsatn.github.io/EZcall/assets/og-card.jpg">
+  <link rel="preload" href="assets/dm-sans.woff2" as="font" type="font/woff2" crossorigin/>
+  <link rel="preload" href="assets/vazirmatn.woff2" as="font" type="font/woff2" crossorigin/>
+  <link rel="stylesheet" href="site.css?v=20261222">
+  <script src="site-header.js?v=20261222" defer></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"EZcall privacy policy","url":"https://ehsatn.github.io/EZcall/privacy.html","inLanguage":"en","isPartOf":{"@type":"WebSite","name":"EZcall","url":"https://ehsatn.github.io/EZcall/en.html"},"publisher":{"@type":"Organization","name":"EZcall","url":"https://github.com/ehsatn/EZcall"}}</script>
 </head>
 <body id="top">
   <a class="skip" href="#main">Skip to content</a>
@@ -24,10 +47,11 @@
         <a href="en.html#how">How it works</a>
         <a href="guide-en.html">Guide</a>
         <a href="faq-en.html">FAQ</a>
+        <a href="privacy.html" aria-current="page">Privacy</a>
         <a href="en.html#support">Support the project</a>
       </nav>
       <div class="header-actions">
-        <a class="header-action" lang="fa" hreflang="fa" href="index.html" aria-label="وب‌سایت فارسی ایزی‌کال"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g fill="none" stroke="currentColor" stroke-width="1.25"><circle cx="8" cy="8" r="6"/><path d="M2 8h12"/><ellipse cx="8" cy="8" rx="2.5" ry="6"/></g></svg>فارسی</a>
+        <a class="header-action" lang="fa" hreflang="fa" href="privacy-fa.html" aria-label="سیاست حریم خصوصی فارسی"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><g fill="none" stroke="currentColor" stroke-width="1.25"><circle cx="8" cy="8" r="6"/><path d="M2 8h12"/><ellipse cx="8" cy="8" rx="2.5" ry="6"/></g></svg>فارسی</a>
         <a class="header-action header-download" href="en.html#download"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="assets/guide-art.svg#download"/></svg>Download</a>
       </div>
     </div>
@@ -37,20 +61,44 @@
       <div class="wrap"><h1>EZcall privacy policy</h1></div>
     </div>
     <div class="wrap document-content">
-      <p>December 15, 2026 · EZcall – Calls &amp; SMS (EasyCall)</p>
+      <p>Updated December 22, 2026 · EZcall – Calls &amp; SMS (EasyCall). <a href="privacy-fa.html" lang="fa" hreflang="fa">نسخهٔ فارسی</a></p>
+      <p>EZcall is free and open source. It has no account, no advertising and no tracking. It pairs your iPhone or iPad with an Android phone, or connects two Android phones: the Android <strong>Sender</strong> keeps the SIM, and the <strong>Receiver</strong> uses its calls, texts and contacts over Bluetooth, your local network or, where supported, the internet.</p>
+
       <h2>On your devices</h2>
-      <p>EZcall pairs your iPhone with your Android phone. It needs no account. The camera reads the pairing code. Bluetooth and, where enabled, the local network carry messages, contacts, call history and call audio directly between your phones. Microphone access lets you speak during supported calls. The relay server does not receive your conversations, audio recordings or address book.</p>
-      <p>The iPhone keeps encrypted local history. On Android Receiver, relayed messages, call history, contacts and imported device contacts are stored encrypted at rest with a per-installation key wrapped by Android Keystore; OTP AutoFill only offers codes bound to a verified app/web domain. Widgets, notification previews, Siri, system call history and AutoFill can make data available outside the app on your device. Review these features in iOS Settings, especially on a shared device.</p>
+      <p>Pairing uses a QR code that contains a secret; show it only to a device you trust. Bluetooth and, when enabled, your local network carry calls, SMS, contacts and call history directly between the paired phones. The phones encrypt this traffic. The camera reads the pairing code. Microphone access lets you speak during supported calls.</p>
+      <p>The iPhone keeps encrypted local history. On Android Receiver, relayed messages, call history, contacts and imported device contacts are encrypted at rest with a per-installation key wrapped by Android Keystore. On Android Sender, shared data and the relay run on the phone with the SIM. Widgets, notification previews, Siri, system call history and SMS AutoFill can make data available outside the app on your device; review these in iOS Settings and Android notification settings, especially on a shared device. Google Play services and Apple services process their own device data under their policies.</p>
+
+      <h2>Call recordings</h2>
+      <p>Call recording is off unless the phone owner starts recording from the Sender’s in-call screen. Recordings are written as chunked AES-256-GCM files in the Sender’s app-private no-backup storage, with the data key wrapped by an Android Keystore key. A recording is not included in backups, diagnostic reports, bug reports, push messages or internet relays, and it is never uploaded to an EZcall server.</p>
+      <p>Only an authenticated paired Receiver can list recording metadata and request a file. The file is transferred directly from the Sender to that Receiver over a one-use authenticated TCP connection on the same private or link-local Wi-Fi network or hotspot, using a fresh random transfer key. The Receiver stores its own encrypted copy; after the transfer the phones do not depend on each other to play it. Deleting a recording on the Sender or on the Receiver removes only that phone’s copy. The phone owner controls retention, consent and local call-recording law; check the rules in your country before recording a conversation.</p>
+
+      <h2>LAN SMS sync and Wi-Fi call audio</h2>
+      <p>When both phones are on the same private or link-local Wi-Fi network or hotspot, optional LAN SMS sync can move SMS, contact and call-history snapshot pages over a direct TCP connection authenticated with per-pair keys derived from the pairing secret. Call audio can also travel over the local network as encrypted UDP media. These paths are local only: they do not use the internet relay or push service, and other devices on the same network can only observe connection metadata (local addresses, timing and packet sizes), not content.</p>
+
       <h2>Internet connections</h2>
-      <p>After Bluetooth pairing, supported versions can try to reconnect over the internet. EZcall uses servers hosted by Hetzner and Cloudflare for signaling and network address discovery. These services can see IP addresses and the time of a connection attempt. The signaling service handles opaque connection identifiers and encrypted connection information. The phones encrypt data exchanged over WebRTC. When enabled for a pairing, a TURN relay can forward the encrypted packets if a direct connection fails. Unpair the phones to end remote access.</p>
-      <p>To protect internet connections from unauthorized use, EZcall verifies a signed challenge using Android hardware attestation, Google Play Integrity or Apple App Attest. Google or Apple may process device and app integrity information during verification. The server stores an installation public key, a pseudonymous identifier, the app role and verification records such as certificate serial numbers or a signature counter. Play verification expires after a day. Hardware and Apple records expire after 90 days, with successful Apple checks renewing that period. Expired records are removed during service cleanup.</p>
-      <p>For capacity planning, the Android sender can automatically report whether an internet call used a direct connection, a relay or an unknown route. This report excludes phone numbers, audio, contacts and message content. A random call identifier is combined with the installation identifier and hashed to remove duplicates. The service keeps those hashes for up to three UTC calendar days and daily totals for about 90 days. Cleanup runs as the service processes requests.</p>
-      <h2>Incoming calls and diagnostics</h2>
-      <p>For incoming call alerts, the service uses a random route identifier and an Apple push token. Apple Push Notification service delivers a wake request containing a call identifier, timestamp and verification data. Route registrations expire 30 days after renewal. Delivery records help prevent duplicate alerts. The service clears expired registrations and delivery records older than one day during subsequent processing.</p>
-      <p>When you choose to send a report from either phone, the service may receive diagnostic information from the paired devices. This includes model, software version, permissions, connection events, timing, audio routing and packet counts. Reports help troubleshoot reliability. To limit uploads, the app sends a random installation identifier. The service stores a keyed digest and expiry separately from reports for a rolling 24-hour limit. For older apps, the digest uses network, model and device role. Expired quota records are cleared hourly. The service removes reports older than 30 days during cleanup. Network providers and hosts, including GitHub Pages for update checks, receive technical information such as IP addresses when processing requests.</p>
-      <h2>Choices and deletion</h2>
-      <p>Manage sharing on Android and revoke permissions in iOS Settings. To clear local history, forget the paired phone and choose to delete data instead of keeping it. Manage system call history and contacts separately. Unpairing stops further relay activity. You can decline diagnostic reports.</p>
-      <p>EZcall does not use this information for advertising or tracking. For privacy questions or deletion requests, <a href="mailto:Ehsatnb@gmail.com">email Ehsatnb@gmail.com</a>. Never post private records or pairing codes publicly.</p>
+      <p>After Bluetooth pairing, supported versions can try to reconnect over the internet. EZcall uses signaling and network-address discovery services hosted by Hetzner and Cloudflare, including <code>signal.nian.trade</code> and its backup. They can see IP addresses, connection times, opaque room identifiers and encrypted connection descriptions. The phones protect the WebRTC handshake with keys derived from their pairing secret. When enabled for a pairing, a TURN relay can forward encrypted packets if a direct connection fails; it sees endpoint addresses, timing and traffic volume, not content. Unpair the phones to end remote access.</p>
+      <p>To protect internet connections from unauthorized use, EZcall verifies a signed challenge using Android hardware attestation, Google Play Integrity or Apple App Attest. Google or Apple may process device and app integrity information during verification. The service stores an installation public key, a pseudonymous identifier, the app role and verification records such as certificate serial numbers or a signature counter. Play verification expires after a day. Hardware and Apple records expire after 90 days, with successful Apple checks renewing that period. Expired records are removed during service cleanup.</p>
+      <p>For capacity planning, the Android Sender can automatically report whether an internet call used a direct connection, a relay or an unknown route. This report contains no phone numbers, audio, contacts or message content. A random call identifier is combined with the installation identifier and hashed to remove duplicates. The service keeps those hashes for up to three UTC calendar days and daily totals for about 90 days. Cleanup runs as the service processes requests.</p>
+      <p>Self-built or unsigned builds cannot use the internet relay because they cannot complete installation verification; local Bluetooth, Wi-Fi and LAN features continue to work.</p>
+
+      <h2>Incoming call wake-ups (push service)</h2>
+      <p>When an iPhone cannot keep its Bluetooth link alive, it registers a wake-up route with the project’s push service at <code>ezcall-push.chbkn.dev</code>, operated by the EZcall project maintainer behind a TLS reverse proxy. The route ID is a hash derived from the pairing secret with HMAC (<code>ezcall-voip-route-v1</code>), so it is stable for a pair and contains no phone number. When a call arrives and the iPhone is not connected, the Android Sender asks the push service to ring that route. The service forwards <code>{call, at, proof}</code> to Apple as a VoIP push. <code>call</code> is a random call ID, <code>at</code> is the Sender’s clock in milliseconds and <code>proof</code> is an HMAC of both under the pairing secret. The iPhone accepts a push only with a valid proof within its time window.</p>
+      <ul>
+        <li><strong>The push operator and its TLS proxy</strong> see the iPhone’s APNs token and IP address at each registration, the Sender’s IP address at each ring, the time of every incoming call that needed a wake-up per route, and whether Apple accepted the push. Through the route, they can link the Sender’s network address to the iPhone’s APNs token. They do not receive phone numbers, caller names, SMS, contacts, call audio or the pairing secret.</li>
+        <li><strong>Apple (APNs)</strong> receives the APNs token, which Apple can associate with the iPhone and its Apple Account, the push time and the <code>call</code>, <code>at</code> and <code>proof</code> payload. It does not receive the caller, the Sender or the pairing secret.</li>
+        <li><strong>A network observer</strong> can tell that a phone talks to the push service over HTTPS and when, but not the request contents.</li>
+      </ul>
+      <p>The push service accepts each route for up to 30 days after its last registration and keeps call rows for one day to remove duplicates and limit rates. It keeps per-route ring-attempt timestamps for one minute to enforce rate limits. It holds client addresses in memory for rate limits. Routes that have never received a push store a keyed hash of the registering network whose key exists only in the running process; a successful push clears it. The service logs only APNs status codes, reasons and error classes. The operator should configure the reverse proxy not to keep access logs, or to keep them briefly. A compromised push server can withhold or delay wake-ups and send VoIP pushes to registered tokens, but without the pairing secret it cannot produce a proof the iPhone accepts. Pausing the connection or unpairing on the iPhone revokes its routes when the service is reachable.</p>
+
+      <h2>Technical reports</h2>
+      <p>Reports are sent only when the owner chooses <strong>Send connection report</strong> on the Sender or <strong>Settings → Support → Send Bug Report</strong> on the iPhone. They contain the device model, OS and app versions, build identifiers, Bluetooth, power and audio capability flags, enumerated event and error codes, counters and relative timings. The server rejects free text: device strings are limited to letters, digits and a few punctuation characters, and other fields accept only fixed codes. Reports contain no phone numbers, contacts, message content, pairing keys, call recordings or call audio. The service stores each report with its receipt time, keeps the newest 5,000 and deletes them after 30 days. Reading reports requires the operator’s read token. An upload includes a random installation ID for a rolling 24-hour limit; the service stores only its keyed digest and expiry separately from reports. Older clients share a quota based on a keyed digest of network, role and model. Expired entries are swept hourly. The upload address and installation ID are not saved in report rows.</p>
+      <p>If you email support or open a public GitHub issue instead, that message goes through your email provider or GitHub under their terms. Do not include phone numbers, names, message contents, passwords, pairing codes or screenshots of private records; redact them first.</p>
+
+      <h2>Choices, retention and deletion</h2>
+      <p>Manage sharing on the Sender and revoke permissions in iOS or Android system settings. To clear local history, forget the paired phone and choose to delete data instead of keeping it; on Android Receiver you can also clear app data. Manage system call history and contacts separately. Unpairing stops further relay activity and revokes push routes when the service is reachable.</p>
+      <p>Server-side retention is bounded as described above: push routes up to 30 days after last registration, push call rows 1 day and per-route ring-attempt timestamps 1 minute, report rows 30 days with the newest 5,000 kept, attestation records 1 day for Play and 90 days for hardware/Apple with renewal, and connection-route hashes up to 3 days plus about 90 days of daily totals. Diagnostics are voluntary.</p>
+      <p>For privacy questions or deletion requests, <a href="mailto:Ehsatnb@gmail.com">email Ehsatnb@gmail.com</a>. See the <a href="https://github.com/ehsatn/EZcall/blob/main/docs/security.md">security and verification documentation</a> for the threat model and controls. Never post private records or pairing codes publicly.</p>
+      <p><a href="privacy-fa.html" lang="fa" hreflang="fa">سیاست حریم خصوصی (فارسی)</a> · <a href="support.html">Support and contact</a></p>
     </div>
   </main>
   <footer class="footer">
@@ -58,7 +106,11 @@
       <a class="brand" href="en.html"><img src="assets/ezcall-app-icon.svg" width="44" height="44" alt=""><span>EZcall</span></a>
       <nav class="footer-nav" aria-label="Site links">
         <a href="guide-en.html">Guide</a>
-        <a href="support.html">Contact support</a>
+        <a href="faq-en.html">FAQ</a>
+        <a href="privacy.html" aria-current="page">Privacy</a>
+        <a href="support.html">Support</a>
+        <a href="support.html#contact">Contact</a>
+        <a href="https://github.com/ehsatn/EZcall/blob/main/docs/security.md">Security</a>
       </nav>
     </div>
   </footer>

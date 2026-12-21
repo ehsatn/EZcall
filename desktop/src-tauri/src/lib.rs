@@ -1,16 +1,19 @@
-//! Tauri v2 shell for the EZcall desktop pairing prototype.
+//! Tauri v2 shell for the EZcall desktop Receiver.
 //!
-//! The app exposes a small local command surface: start a pairing window
-//! (which starts the LAN TCP listener and UDP discovery beacon), poll status,
-//! cancel, list paired devices, and unpair. All cryptography, LAN transport,
-//! rate limiting and pairing state live in `ezcall-protocol`.
+//! The primary workflow is the BLE GATT Receiver backed by `ezcall-receiver`:
+//! the [`receiver`] module owns the engine task, encrypted SQLite vault,
+//! keychain vault key and pairing adapter, BLE scanning/connecting and the
+//! bounded reconnect loop; [`receiver_dto`] holds the paginated query and
+//! event DTOs exposed through `receiver_*` commands.
 //!
-//! Pairing TTLs use a monotonic `Instant` via `SharedPairing`; terminal states
-//! hide credentials immediately. A paired record is persisted through the
-//! injected [`PairStore`] (OS keychain in production) only after the transport
-//! emits [`LanEvent::Paired`] following mutual confirmation.
+//! The original LAN pairing prototype command surface (`pairing_begin`,
+//! `pairing_status`, `pairing_cancel`, `paired_devices`, `pairing_unpair`)
+//! remains wired to its tested protocol/LAN state for compatibility. The
+//! desktop UI uses the receiver commands above.
 
 pub mod keychain;
+pub mod receiver;
+pub mod receiver_dto;
 pub mod store;
 
 use ezcall_protocol::lan::{LanConfig, LanEvent, LanServer, SharedPairing};
@@ -19,12 +22,17 @@ use ezcall_protocol::pairing::{PairingPhase, PairingWindow};
 use keychain::{PairRecord, PairedDevice, StoreError};
 use qrcode::render::svg;
 use qrcode::{EcLevel, QrCode};
+use receiver::ReceiverHost;
+use receiver_dto::{
+    ApiError, CallsQuery, ContactsQuery, DeviceInfo, IdDto, MarkReadDto, MessagesQuery, Page,
+    ReceiverStatusDto, RecordingsDto, ScanStateDto, SyncRequestDto, ThreadsQuery,
+};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 use store::{KeychainStore, PairStore};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use zeroize::Zeroizing;
 
 pub const DEVICE_NAME: &str = "EZcall Desktop";
@@ -843,19 +851,299 @@ async fn pairing_unpair(
     run_blocking(move || state.unpair(&peer)).await
 }
 
+fn receiver_host(state: &State<'_, ReceiverHost>) -> ReceiverHost {
+    state.inner().clone()
+}
+
+/// Cached Receiver summary for cheap UI polling. Contains no message/contact
+/// rows or secrets.
+#[tauri::command]
+fn receiver_status(state: State<'_, ReceiverHost>) -> ReceiverStatusDto {
+    state.inner().cached_status()
+}
+
+/// Refresh the cached snapshot and return the current summary.
+#[tauri::command]
+async fn receiver_snapshot(state: State<'_, ReceiverHost>) -> Result<ReceiverStatusDto, ApiError> {
+    receiver_host(&state).refresh().await
+}
+
+#[tauri::command]
+async fn receiver_retry_storage(
+    state: State<'_, ReceiverHost>,
+) -> Result<ReceiverStatusDto, ApiError> {
+    receiver_host(&state).retry_storage().await
+}
+
+#[tauri::command]
+async fn receiver_scan_start(
+    timeout_seconds: Option<u64>,
+    state: State<'_, ReceiverHost>,
+) -> Result<ScanStateDto, ApiError> {
+    receiver_host(&state).scan_start(timeout_seconds).await
+}
+
+#[tauri::command]
+async fn receiver_scan_stop(state: State<'_, ReceiverHost>) -> Result<ScanStateDto, ApiError> {
+    receiver_host(&state).scan_stop().await
+}
+
+#[tauri::command]
+async fn receiver_scan_list(state: State<'_, ReceiverHost>) -> Result<ScanStateDto, ApiError> {
+    receiver_host(&state).scan_list().await
+}
+
+#[tauri::command]
+async fn receiver_select_device(
+    device: DeviceInfo,
+    state: State<'_, ReceiverHost>,
+) -> Result<ReceiverStatusDto, ApiError> {
+    receiver_host(&state).select_device(device).await
+}
+
+#[tauri::command]
+async fn receiver_pair(
+    payload: String,
+    state: State<'_, ReceiverHost>,
+) -> Result<ReceiverStatusDto, ApiError> {
+    receiver_host(&state).pair(payload).await
+}
+
+#[tauri::command]
+async fn receiver_connect(state: State<'_, ReceiverHost>) -> Result<ReceiverStatusDto, ApiError> {
+    receiver_host(&state).connect().await
+}
+
+#[tauri::command]
+async fn receiver_disconnect(
+    state: State<'_, ReceiverHost>,
+) -> Result<ReceiverStatusDto, ApiError> {
+    receiver_host(&state).disconnect().await
+}
+
+#[tauri::command]
+async fn receiver_forget(state: State<'_, ReceiverHost>) -> Result<ReceiverStatusDto, ApiError> {
+    receiver_host(&state).forget().await
+}
+
+#[tauri::command]
+async fn receiver_request_sync(state: State<'_, ReceiverHost>) -> Result<SyncRequestDto, ApiError> {
+    receiver_host(&state).request_sync().await
+}
+
+#[tauri::command]
+async fn receiver_threads(
+    query: Option<ThreadsQuery>,
+    state: State<'_, ReceiverHost>,
+) -> Result<Page<receiver_dto::ThreadDto>, ApiError> {
+    receiver_host(&state)
+        .threads(query.unwrap_or_default())
+        .await
+}
+
+#[tauri::command]
+async fn receiver_messages(
+    query: Option<MessagesQuery>,
+    state: State<'_, ReceiverHost>,
+) -> Result<Page<receiver_dto::MessageDto>, ApiError> {
+    receiver_host(&state)
+        .messages(query.unwrap_or_default())
+        .await
+}
+
+#[tauri::command]
+async fn receiver_contacts(
+    query: Option<ContactsQuery>,
+    state: State<'_, ReceiverHost>,
+) -> Result<Page<receiver_dto::ContactDto>, ApiError> {
+    receiver_host(&state)
+        .contacts(query.unwrap_or_default())
+        .await
+}
+
+#[tauri::command]
+async fn receiver_calls(
+    query: Option<CallsQuery>,
+    state: State<'_, ReceiverHost>,
+) -> Result<Page<receiver_dto::CallDto>, ApiError> {
+    receiver_host(&state).calls(query.unwrap_or_default()).await
+}
+
+#[tauri::command]
+async fn receiver_send_sms(
+    address: String,
+    body: String,
+    sim: Option<i64>,
+    state: State<'_, ReceiverHost>,
+) -> Result<IdDto, ApiError> {
+    receiver_host(&state).send_sms(address, body, sim).await
+}
+
+#[tauri::command]
+async fn receiver_mark_read(
+    ids: Vec<String>,
+    read: bool,
+    state: State<'_, ReceiverHost>,
+) -> Result<MarkReadDto, ApiError> {
+    receiver_host(&state).mark_read(ids, read).await
+}
+
+#[tauri::command]
+async fn receiver_delete_sms(
+    ids: Vec<String>,
+    state: State<'_, ReceiverHost>,
+) -> Result<(), ApiError> {
+    receiver_host(&state).delete_sms(ids).await
+}
+
+#[tauri::command]
+async fn receiver_dial(
+    address: String,
+    sim: Option<i64>,
+    state: State<'_, ReceiverHost>,
+) -> Result<IdDto, ApiError> {
+    receiver_host(&state).dial(address, sim).await
+}
+
+#[tauri::command]
+async fn receiver_answer_call(
+    call_id: String,
+    state: State<'_, ReceiverHost>,
+) -> Result<(), ApiError> {
+    receiver_host(&state).answer_call(call_id).await
+}
+
+#[tauri::command]
+async fn receiver_end_call(
+    call_id: String,
+    state: State<'_, ReceiverHost>,
+) -> Result<(), ApiError> {
+    receiver_host(&state).end_call(call_id).await
+}
+
+#[tauri::command]
+async fn receiver_call_control(
+    call_id: String,
+    action: String,
+    state: State<'_, ReceiverHost>,
+) -> Result<(), ApiError> {
+    receiver_host(&state).call_control(call_id, action).await
+}
+
+#[tauri::command]
+async fn receiver_send_dtmf(
+    call_id: String,
+    digit: String,
+    state: State<'_, ReceiverHost>,
+) -> Result<(), ApiError> {
+    receiver_host(&state).send_dtmf(call_id, digit).await
+}
+
+#[tauri::command]
+async fn receiver_decline_sms(
+    call_id: String,
+    body: String,
+    state: State<'_, ReceiverHost>,
+) -> Result<IdDto, ApiError> {
+    receiver_host(&state).decline_sms(call_id, body).await
+}
+
+#[tauri::command]
+async fn receiver_present_ring(
+    call_id: String,
+    state: State<'_, ReceiverHost>,
+) -> Result<(), ApiError> {
+    receiver_host(&state).present_ring(call_id).await
+}
+
+#[tauri::command]
+async fn receiver_recordings(state: State<'_, ReceiverHost>) -> Result<RecordingsDto, ApiError> {
+    receiver_host(&state).recordings().await
+}
+
+#[tauri::command]
+async fn receiver_request_recordings(state: State<'_, ReceiverHost>) -> Result<IdDto, ApiError> {
+    receiver_host(&state).request_recordings().await
+}
+
+#[tauri::command]
+async fn receiver_fetch_recording(
+    recording_id: String,
+    state: State<'_, ReceiverHost>,
+) -> Result<IdDto, ApiError> {
+    receiver_host(&state).fetch_recording(recording_id).await
+}
+
+/// Returns the decrypted recording bytes as an IPC `ArrayBuffer` response so
+/// the webview can play or download it without a filesystem capability.
+#[tauri::command]
+async fn receiver_read_recording(
+    recording_id: String,
+    state: State<'_, ReceiverHost>,
+) -> Result<tauri::ipc::Response, ApiError> {
+    receiver_host(&state)
+        .read_recording(recording_id)
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(AppState::default())
+        .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            let config = receiver::ReceiverHostConfig::production(app.handle().clone(), data_dir);
+            app.manage(ReceiverHost::start(config));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             pairing_begin,
             pairing_status,
             pairing_cancel,
             paired_devices,
-            pairing_unpair
+            pairing_unpair,
+            receiver_status,
+            receiver_snapshot,
+            receiver_retry_storage,
+            receiver_scan_start,
+            receiver_scan_stop,
+            receiver_scan_list,
+            receiver_select_device,
+            receiver_pair,
+            receiver_connect,
+            receiver_disconnect,
+            receiver_forget,
+            receiver_request_sync,
+            receiver_threads,
+            receiver_messages,
+            receiver_contacts,
+            receiver_calls,
+            receiver_send_sms,
+            receiver_mark_read,
+            receiver_delete_sms,
+            receiver_dial,
+            receiver_answer_call,
+            receiver_end_call,
+            receiver_call_control,
+            receiver_send_dtmf,
+            receiver_decline_sms,
+            receiver_present_ring,
+            receiver_recordings,
+            receiver_request_recordings,
+            receiver_fetch_recording,
+            receiver_read_recording
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running EZcall Desktop");
+        .build(tauri::generate_context!())
+        .expect("error while building EZcall Desktop");
+    app.run(|handle, event| {
+        if matches!(event, tauri::RunEvent::Exit) {
+            if let Some(host) = handle.try_state::<ReceiverHost>() {
+                let host = host.inner().clone();
+                tauri::async_runtime::block_on(host.shutdown());
+            }
+        }
+    });
 }
 
 #[cfg(test)]

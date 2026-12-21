@@ -35,6 +35,7 @@ where
     let (signal_tx, signal_rx) = watch::channel(false);
     let mut tasks: JoinSet<()> = JoinSet::new();
     let connection_limit = Arc::new(Semaphore::new(max_connections.max(1)));
+    let mut accept_backoff = Duration::from_millis(50);
     tokio::pin!(shutdown);
 
     loop {
@@ -42,7 +43,23 @@ where
             _ = &mut shutdown => break,
             Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
             accepted = listener.accept() => {
-                let (stream, peer) = accepted?;
+                let (stream, peer) = match accepted {
+                    Ok(connection) => {
+                        accept_backoff = Duration::from_millis(50);
+                        connection
+                    }
+                    Err(error) => {
+                        // Resource exhaustion and per-connection accept failures are transient.
+                        // Keep serving existing connections and back off instead of exiting.
+                        eprintln!(
+                            "{{\"event\":\"accept_error\",\"kind\":\"{:?}\"}}",
+                            error.kind()
+                        );
+                        tokio::time::sleep(accept_backoff).await;
+                        accept_backoff = (accept_backoff * 2).min(Duration::from_secs(1));
+                        continue;
+                    }
+                };
                 let Ok(permit) = connection_limit.clone().try_acquire_owned() else {
                     // Over the concurrent-connection limit: close immediately
                     // without spawning a task or reading any bytes.

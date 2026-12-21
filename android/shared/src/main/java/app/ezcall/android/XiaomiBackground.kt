@@ -8,7 +8,7 @@ import android.os.Build
  * Xiaomi, Redmi and POCO phones restrict background apps through their own Autostart and battery saver settings,
  * separately from Android's battery optimization. Both ends need to stay reachable with the screen off.
  */
-internal object XiaomiBackground {
+object XiaomiBackground {
     private val brands = setOf("xiaomi", "redmi", "poco")
 
     fun applies(manufacturer: String = Build.MANUFACTURER, brand: String = Build.BRAND) =

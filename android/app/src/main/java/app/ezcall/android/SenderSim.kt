@@ -10,6 +10,7 @@ import android.telecom.TelecomManager
 import android.telephony.PhoneNumberUtils
 import android.telephony.SubscriptionManager
 import android.telephony.TelephonyManager
+import app.ezcall.shared.R as SharedR
 
 @SuppressLint("MissingPermission")
 internal class SenderSim(context: Context) {
@@ -54,7 +55,7 @@ internal class SenderSim(context: Context) {
             val id = SimRoutes.subscriptionID(it.subscriptionId) ?: return@mapNotNull null
             val slot = it.simSlotIndex + 1
             val name = it.displayName?.toString().orEmpty().trim().take(48)
-            val label = context.ezcallContext().getString(R.string.ez_sim_slot, slot)
+            val label = context.ezcallContext().getString(SharedR.string.ez_sim_slot, slot)
             SimLine(id, if (name.isBlank() || name.equals(label, ignoreCase = true)) label else "$label · $name", id in accounts)
         },
         systemCall.getOrNull()

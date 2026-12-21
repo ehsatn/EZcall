@@ -6,13 +6,13 @@ import android.util.Log
 import org.json.JSONObject
 import java.util.BitSet
 
-internal enum class AudioTestMetric {
+enum class AudioTestMetric {
     UPLINK_ENCODED, UPLINK_QUEUED, UPLINK_QUEUE_DROPPED, UPLINK_QUEUE_REJECTED, UPLINK_STALE,
     UPLINK_WRITE_SUBMITTED, UPLINK_WRITE_COMPLETED, UPLINK_WRITE_FAILED,
     DOWNLINK_QUEUE_DROPPED, DOWNLINK_NOTIFY_SUBMITTED, DOWNLINK_NOTIFY_COMPLETED, DOWNLINK_NOTIFY_FAILED
 }
 
-internal class AudioTestLog(private val role: String, val testID: String? = null, private val now: () -> Long) {
+class AudioTestLog(private val role: String, val testID: String? = null, private val now: () -> Long) {
     private val startedAt = now()
     private val entries = ArrayDeque<String>()
     private val counts = IntArray(AudioTestMetric.entries.size)

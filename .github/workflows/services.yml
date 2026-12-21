@@ -2,13 +2,26 @@ name: Services CI
 
 on:
   pull_request:
-    paths: ['services/**', '.github/workflows/services.yml']
+    paths:
+      - 'services/**'
+      - 'desktop/**'
+      - 'tests/**'
+      - '.github/workflows/services.yml'
   push:
     branches: [main]
-    paths: ['services/**', '.github/workflows/services.yml']
+    paths:
+      - 'services/**'
+      - 'desktop/**'
+      - 'tests/**'
+      - '.github/workflows/services.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -24,17 +37,101 @@ jobs:
         with:
           node-version: 24
 
-      - name: Test push service and reports
-        run: node --test services/push/server.test.cjs
+      - name: Test push service and report summary
+        run: node --test services/push/server.test.cjs services/push/report-summary.test.cjs
 
       - name: Install relay dependencies
         working-directory: services/relay
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Test relay service
         working-directory: services/relay
         run: npm test
 
+      - name: Install guard edge dependencies
+        working-directory: services/guard-edge
+        run: npm ci --no-audit --no-fund
+
+      - name: Test guard edge worker
+        working-directory: services/guard-edge
+        run: npm test
+
       - name: Test audio responder
         working-directory: services/audio-test
         run: python3 -B -m unittest -v
+
+  guard:
+    name: Guard Rust checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services/guard
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install stable Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      # Existing clippy lints are reported but not promoted to errors yet.
+      - name: Lint
+        run: cargo clippy --locked --all-targets
+
+      - name: Test guard service
+        run: cargo test --locked
+
+  desktop:
+    name: Desktop checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+
+      - name: Test desktop frontend
+        run: node --test tests/*.test.mjs
+
+      - name: Install Tauri CLI from lockfile
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Install stable Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+
+      - name: Install Linux Tauri dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libdbus-1-dev pkg-config patchelf
+
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+
+      - name: Lint Rust crates
+        run: cargo clippy --locked --all-targets
+
+      - name: Test protocol crate
+        run: cargo test --locked -p ezcall-protocol
+
+      - name: Test receiver crate
+        run: cargo test --locked -p ezcall-receiver
+
+      - name: Test desktop library
+        run: cargo test --locked -p ezcall-desktop --lib

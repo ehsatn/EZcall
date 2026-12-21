@@ -7,7 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // 48 kHz mono Opus in 20 ms packets, matching the Bluetooth audio protocol.
-internal object Opus {
+object Opus {
     const val MIME = MediaFormat.MIMETYPE_AUDIO_OPUS
     const val SAMPLE_RATE = 48_000
     const val FRAME_SAMPLES = 960

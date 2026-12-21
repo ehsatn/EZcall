@@ -50,7 +50,7 @@
             <meta-data android:name="android.autofill" android:resource="@xml/receiver_autofill" />
         </service>
         <activity android:name=".ReceiverOtpFillActivity" android:exported="false"
-            android:theme="@android:style/Theme.NoDisplay" />
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity android:name=".ReceiverSupportActivity" android:exported="false" />
         <provider android:name="app.ezcall.android.UpdateFileProvider" android:authorities="${applicationId}.updates"
             android:exported="false" android:grantUriPermissions="true">

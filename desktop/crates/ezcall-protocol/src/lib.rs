@@ -19,4 +19,4 @@ pub mod pake;
 pub mod wire;
 
 pub use pairing::{PairingError, PairingPhase, PairingWindow, ShortCodeAccepted};
-pub use wire::{AudioSeal, CentralHello, Session, WireError};
+pub use wire::{sms_lan_session, AudioSeal, CentralHello, Session, WireError};

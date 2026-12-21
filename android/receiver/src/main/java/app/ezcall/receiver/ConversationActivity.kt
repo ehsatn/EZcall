@@ -36,6 +36,7 @@ import com.google.android.material.color.MaterialColors
 import app.ezcall.android.ModalSheetBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import app.ezcall.shared.R as SharedR
 
 internal class ConversationActivity : AppCompatActivity() {
     private val state get() = ReceiverState
@@ -88,10 +89,12 @@ internal class ConversationActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         if (ReceiverService.current == null) {
             state.paired = PairKey(this).exists()
+            state.dataLoading = true
+            state.vaultUnreadable = false
             if (state.paired) {
                 if (ReceiverBluetooth.canScan(this)) ReceiverService.start(this)
                 loadVaultInBackground()
-            }
+            } else state.dataLoading = false
         }
         if (!state.paired) { finish(); return }
         address = savedInstanceState?.getString("address") ?: intent.getStringExtra("address")
@@ -142,7 +145,7 @@ internal class ConversationActivity : AppCompatActivity() {
             addView(LinearLayout(this@ConversationActivity).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 searchPosition = TextView(this@ConversationActivity).apply {
-                    setTextAppearance(R.style.TextAppearance_ezcall_BodyMedium)
+                    setTextAppearance(SharedR.style.TextAppearance_ezcall_BodyMedium)
                     setTextColor(tone(M.attr.colorOnSurfaceVariant))
                     accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
                     setPaddingRelative(dp(8), 0, 0, 0)
@@ -170,7 +173,7 @@ internal class ConversationActivity : AppCompatActivity() {
             boxStrokeWidthFocused = 0
             val corner = dp(26).toFloat()
             setBoxCornerRadii(corner, corner, corner, corner)
-            setStartIconDrawable(R.drawable.ic_contacts)
+            setStartIconDrawable(SharedR.drawable.ic_contacts)
             setStartIconTintList(ColorStateList.valueOf(tone(M.attr.colorOnSurfaceVariant)))
             endIconMode = TextInputLayout.END_ICON_CLEAR_TEXT
         }
@@ -206,14 +209,14 @@ internal class ConversationActivity : AppCompatActivity() {
             setPaddingRelative(dp(24), dp(12), dp(24), dp(12))
             addView(TextView(this@ConversationActivity).apply {
                 id = android.R.id.title
-                setTextAppearance(R.style.TextAppearance_ezcall_TitleMedium)
+                setTextAppearance(SharedR.style.TextAppearance_ezcall_TitleMedium)
                 setTextColor(tone(M.attr.colorOnSurface))
                 gravity = Gravity.CENTER
                 ViewCompat.setAccessibilityHeading(this, true)
             })
             addView(TextView(this@ConversationActivity).apply {
                 id = android.R.id.summary
-                setTextAppearance(R.style.TextAppearance_ezcall_BodyMedium)
+                setTextAppearance(SharedR.style.TextAppearance_ezcall_BodyMedium)
                 setTextColor(tone(M.attr.colorOnSurfaceVariant))
                 gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
@@ -233,7 +236,7 @@ internal class ConversationActivity : AppCompatActivity() {
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         availability = TextView(this).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            setTextAppearance(R.style.TextAppearance_ezcall_BodyMedium)
+            setTextAppearance(SharedR.style.TextAppearance_ezcall_BodyMedium)
             setTextColor(tone(M.attr.colorOnSurfaceVariant))
         }
         reconnect = MaterialButton(this, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {
@@ -252,7 +255,7 @@ internal class ConversationActivity : AppCompatActivity() {
                 setPaddingRelative(dp(16), dp(4), dp(8), dp(4))
                 minimumHeight = dp(56)
                 addView(ImageView(this@ConversationActivity).apply {
-                    setImageResource(R.drawable.ic_bluetooth)
+                    setImageResource(SharedR.drawable.ic_bluetooth)
                     imageTintList = ColorStateList.valueOf(tone(M.attr.colorOnSurfaceVariant))
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(16) })
@@ -323,12 +326,22 @@ internal class ConversationActivity : AppCompatActivity() {
 
     private fun loadVaultInBackground() {
         val context = applicationContext
-        ReceiverDiskIo.load(context) { data ->
+        ReceiverDiskIo.loadWithStatus(context, removeScratch = false) { read ->
             // The service publishes its own copy once it runs; never replace newer live state.
-            if (data != null && ReceiverService.current == null) {
-                state.data = data
+            if (ReceiverService.current != null) return@loadWithStatus
+            state.dataLoading = false
+            if (read == null) {
+                state.vaultUnreadable = true
                 state.changed()
+                return@loadWithStatus
             }
+            state.data = read.data
+            state.vaultUnreadable = !read.writable
+            if (!read.writable && !isDestroyed) {
+                android.widget.Toast.makeText(this, R.string.r_vault_unreadable,
+                    android.widget.Toast.LENGTH_LONG).show()
+            }
+            state.changed()
         }
     }
 
@@ -449,8 +462,8 @@ internal class ConversationActivity : AppCompatActivity() {
         })
         if (candidates.isNotEmpty()) {
             recipientChoices.addView(TextView(this).apply {
-                text = getString(R.string.ez_contacts)
-                setTextAppearance(R.style.TextAppearance_ezcall_TitleSmall)
+                text = getString(SharedR.string.ez_contacts)
+                setTextAppearance(SharedR.style.TextAppearance_ezcall_TitleSmall)
                 setTextColor(tone(M.attr.colorOnSurfaceVariant))
                 setPaddingRelative(dp(8), dp(if (manual == null) 0 else 12), dp(8), dp(6))
                 isAccessibilityHeading = true
@@ -475,7 +488,7 @@ internal class ConversationActivity : AppCompatActivity() {
                 }, LinearLayout.LayoutParams(dp(56), dp(56)))
                 addView(TextView(this@ConversationActivity).apply {
                     setText(if (query.isBlank()) R.string.r_compose_empty else R.string.r_contact_no_matches)
-                    setTextAppearance(R.style.TextAppearance_ezcall_TitleLarge)
+                    setTextAppearance(SharedR.style.TextAppearance_ezcall_TitleLarge)
                     setTextColor(tone(M.attr.colorOnSurface))
                     gravity = Gravity.CENTER
                     setPaddingRelative(0, dp(12), 0, 0)
@@ -483,7 +496,7 @@ internal class ConversationActivity : AppCompatActivity() {
                 })
                 addView(TextView(this@ConversationActivity).apply {
                     setText(R.string.r_compose_empty_detail)
-                    setTextAppearance(R.style.TextAppearance_ezcall_BodyMedium)
+                    setTextAppearance(SharedR.style.TextAppearance_ezcall_BodyMedium)
                     setTextColor(tone(M.attr.colorOnSurfaceVariant))
                     gravity = Gravity.CENTER
                     setPaddingRelative(0, dp(6), 0, 0)
@@ -506,7 +519,7 @@ internal class ConversationActivity : AppCompatActivity() {
             isFocusable = true
             isScreenReaderFocusable = true
             addView(ImageView(this@ConversationActivity).apply {
-                setImageResource(if (manual) R.drawable.ic_sms else R.drawable.ic_contacts)
+                setImageResource(if (manual) SharedR.drawable.ic_sms else SharedR.drawable.ic_contacts)
                 imageTintList = ColorStateList.valueOf(tone(M.attr.colorOnPrimaryContainer))
                 background = bubble(M.attr.colorPrimaryContainer)
                 setPadding(dp(10), dp(10), dp(10), dp(10))
@@ -515,14 +528,14 @@ internal class ConversationActivity : AppCompatActivity() {
             addView(column().apply {
                 if (name.isNotBlank()) addView(TextView(this@ConversationActivity).apply {
                     text = name
-                    setTextAppearance(R.style.TextAppearance_ezcall_TitleSmall)
+                    setTextAppearance(SharedR.style.TextAppearance_ezcall_TitleSmall)
                     setTextColor(tone(M.attr.colorOnSurface))
                     ellipsize = TextUtils.TruncateAt.END
                     maxLines = 1
                 })
                 addView(TextView(this@ConversationActivity).apply {
                     text = receiverNumberDisplay(number)
-                    setTextAppearance(R.style.TextAppearance_ezcall_BodyMedium)
+                    setTextAppearance(SharedR.style.TextAppearance_ezcall_BodyMedium)
                     setTextColor(tone(M.attr.colorOnSurfaceVariant))
                 })
             }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -538,7 +551,7 @@ internal class ConversationActivity : AppCompatActivity() {
         val actions = mutableListOf<Pair<Int, () -> Unit>>()
         address?.let { destination ->
             receiverDialNumber(destination)?.let { number ->
-                actions += R.string.r_call to { startActivity(ReceiverActivity.dialIntent(this, number, contactName)) }
+                actions += R.string.r_call to { ReceiverActivity.requestDial(this, number, contactName) }
             }
             val key = conversationKey(destination, state.data.country)
             val local = state.data.smsLocal
@@ -707,7 +720,7 @@ internal class ConversationActivity : AppCompatActivity() {
                 }.show()
         }
         ModalSheetBuilder(this).setTitle(R.string.sms_schedule).setMessage(R.string.sms_schedule_delay).setView(date)
-            .setNegativeButton(android.R.string.cancel, null).setPositiveButton(R.string.ez_continue) { _, _ -> pickTime() }
+            .setNegativeButton(android.R.string.cancel, null).setPositiveButton(SharedR.string.ez_continue) { _, _ -> pickTime() }
             .show()
     }
 
@@ -853,13 +866,13 @@ internal class ConversationActivity : AppCompatActivity() {
         val atBottom = lastRows == null || !scroll.canScrollVertically(1)
         lastRows = rows
         bubbles.removeAllViews()
-        if (historyPage < lastPage) addHistoryButton(R.string.ez_sms_older, 1)
+        if (historyPage < lastPage) addHistoryButton(SharedR.string.ez_sms_older, 1)
         var requestedRow: View? = null
         var previous = 0L
         for ((sms, detail) in rows) {
             if (sms.date > 0 && (previous <= 0 || sms.date - previous >= 30 * DateUtils.MINUTE_IN_MILLIS)) {
                 bubbles.addView(TextView(this).apply {
-                    setTextAppearance(R.style.TextAppearance_ezcall_LabelMedium)
+                    setTextAppearance(SharedR.style.TextAppearance_ezcall_LabelMedium)
                     setTextColor(tone(M.attr.colorOnSurfaceVariant))
                     gravity = Gravity.CENTER
                     text = DateUtils.formatDateTime(clockContext, sms.date,
@@ -875,7 +888,7 @@ internal class ConversationActivity : AppCompatActivity() {
                 setPaddingRelative(if (outgoing) dp(36) else 0, dp(6), if (outgoing) 0 else dp(36), dp(6))
             }
             val textBubble = TextView(this).apply {
-                setTextAppearance(R.style.TextAppearance_ezcall_BodyLarge)
+                setTextAppearance(SharedR.style.TextAppearance_ezcall_BodyLarge)
                 val highlighted = sms.id == highlightedMessage || sms.id in selectedMessages
                 setTextColor(tone(when {
                     highlighted -> M.attr.colorOnPrimary
@@ -920,7 +933,7 @@ internal class ConversationActivity : AppCompatActivity() {
             sms.guardBadgeText(state.data.smsLocal) { getString(it) }?.let { label ->
                 val spammed = sms.direction == "in" && state.data.smsLocal.isGuardSpam(sms)
                 box.addView(TextView(this).apply {
-                    setTextAppearance(R.style.TextAppearance_ezcall_LabelMedium)
+                    setTextAppearance(SharedR.style.TextAppearance_ezcall_LabelMedium)
                     setTextColor(tone(if (spammed) androidx.appcompat.R.attr.colorError
                         else M.attr.colorOnSurfaceVariant))
                     background = bubble(M.attr.colorSurfaceContainerHigh)
@@ -930,7 +943,7 @@ internal class ConversationActivity : AppCompatActivity() {
             }
             reactionBadges[sms.id]?.let { badges ->
                 box.addView(TextView(this).apply {
-                    setTextAppearance(R.style.TextAppearance_ezcall_LabelMedium)
+                    setTextAppearance(SharedR.style.TextAppearance_ezcall_LabelMedium)
                     setTextColor(tone(M.attr.colorOnSurface))
                     background = bubble(M.attr.colorSurfaceContainerHigh)
                     text = badges.joinToString(" ") { it.emoji }
@@ -948,10 +961,10 @@ internal class ConversationActivity : AppCompatActivity() {
             }
             if (sms.id in state.data.smsLocal.starred) box.addView(TextView(this).apply {
                 setText(R.string.sms_starred)
-                setTextAppearance(R.style.TextAppearance_ezcall_LabelSmall)
+                setTextAppearance(SharedR.style.TextAppearance_ezcall_LabelSmall)
             }, LinearLayout.LayoutParams(-2, -2))
             if (detail != null) box.addView(TextView(this).apply {
-                setTextAppearance(R.style.TextAppearance_ezcall_LabelSmall)
+                setTextAppearance(SharedR.style.TextAppearance_ezcall_LabelSmall)
                 val normal = detail == "SMS sent." || detail == "Sending SMS…" || detail == SMS_CHECKING
                 setTextColor(tone(if (normal) M.attr.colorOnSurfaceVariant else androidx.appcompat.R.attr.colorError))
                 text = receiverNotice(detail)
@@ -960,7 +973,7 @@ internal class ConversationActivity : AppCompatActivity() {
             bubbles.addView(box)
             if (sms.id == requestedMessage) requestedRow = box
         }
-        if (historyPage > 0) addHistoryButton(R.string.ez_sms_newer, -1)
+        if (historyPage > 0) addHistoryButton(SharedR.string.ez_sms_newer, -1)
         if (requestedRow != null) {
             requestedMessage = null
             scroll.post { scroll.scrollTo(0, bubbles.top + requestedRow.top) }

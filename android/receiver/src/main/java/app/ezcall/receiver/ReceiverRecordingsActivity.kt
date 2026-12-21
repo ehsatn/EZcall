@@ -18,6 +18,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import app.ezcall.android.ModalSheetBuilder
+import app.ezcall.android.RecordingDiskIo
 import app.ezcall.android.RecordingMeta
 import app.ezcall.android.RecordingStore
 import com.google.android.material.R as M
@@ -29,6 +30,7 @@ import com.google.android.material.progressindicator.CircularProgressIndicator
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import app.ezcall.shared.R as SharedR
 
 /**
  * Lists recordings recorded on the paired Sending phone. Downloads only happen over a direct
@@ -43,8 +45,32 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
     private var source: MediaDataSource? = null
     private var playingId: String? = null
     private var loadingPlayerId: String? = null
+    private var localRecordings: List<RecordingMeta>? = null
+    private var localLoading = false
+    private var localError: Int? = null
+    private var loadGeneration = 0
     private val stateListener = { render() }
-    private val storeListener = { runOnUiThread { if (!isDestroyed) render() } }
+    private val storeListener = { RecordingDiskIo.onMain { if (!isDestroyed) loadLocal() } }
+
+    private fun loadLocal() {
+        val generation = ++loadGeneration
+        localLoading = true
+        if (localRecordings == null) render()
+        RecordingDiskIo.execute {
+            val result = runCatching { RecordingStore.get(applicationContext).list() }
+            RecordingDiskIo.onMain {
+                if (isDestroyed || generation != loadGeneration) return@onMain
+                localLoading = false
+                result.onSuccess {
+                    localRecordings = it
+                    localError = null
+                }.onFailure {
+                    localError = R.string.r_recordings_local_failed
+                }
+                render()
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,7 +106,7 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
         if (state.connected && state.recordingSupported && !state.recordingsLoading) {
             ReceiverService.current?.refreshRecordings()
         }
-        render()
+        loadLocal()
     }
 
     override fun onStop() {
@@ -90,11 +116,22 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    private fun loadingRow(text: String) = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        addView(CircularProgressIndicator(this@ReceiverRecordingsActivity).apply {
+            isIndeterminate = true
+            indicatorSize = dp(20)
+            trackThickness = dp(2)
+        }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) })
+        addView(label(text, M.attr.colorOnSurfaceVariant, 14))
+    }
+
     private fun render() {
         val view = content ?: return
         view.removeAllViews()
-        val local = store.list()
-        if (playingId != null && local.none { it.id == playingId }) stopPlayback()
+        val local = localRecordings.orEmpty()
+        if (playingId != null && localRecordings != null && local.none { it.id == playingId }) stopPlayback()
         val connected = state.connected
         view.addView(label(getString(R.string.r_recordings_detail), M.attr.colorOnSurfaceVariant, 14), fullWidth(bottom = 12))
 
@@ -110,16 +147,14 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
             view.addView(label(error, androidx.appcompat.R.attr.colorError, 14), fullWidth(bottom = 10))
         }
         if (state.recordingsLoading) {
-            view.addView(LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(CircularProgressIndicator(this@ReceiverRecordingsActivity).apply {
-                    isIndeterminate = true
-                    indicatorSize = dp(20)
-                    trackThickness = dp(2)
-                }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(10) })
-                addView(label(getString(R.string.r_recordings_loading), M.attr.colorOnSurfaceVariant, 14))
-            }, fullWidth(bottom = 10))
+            view.addView(loadingRow(getString(R.string.r_recordings_loading)), fullWidth(bottom = 10))
+        }
+        localError?.let { error ->
+            view.addView(label(getString(error), androidx.appcompat.R.attr.colorError, 14), fullWidth(bottom = 10))
+        }
+        if (localRecordings == null && localLoading) {
+            view.addView(loadingRow(getString(R.string.r_recordings_loading_local)), fullWidth(bottom = 10))
+            return
         }
         if (!connected) {
             view.addView(label(getString(R.string.r_recordings_connect), M.attr.colorOnSurfaceVariant, 14), fullWidth(bottom = 10))
@@ -145,7 +180,7 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
                 setCardBackgroundColor(tone(M.attr.colorSurfaceContainerLow))
                 addView(column().apply {
                     setPadding(dp(16), dp(12), dp(16), dp(12))
-                    addView(label(meta.label(), M.attr.colorOnSurface, 18))
+                    addView(label(meta.label(getString(SharedR.string.ez_recording_unknown_caller)), M.attr.colorOnSurface, 18))
                     val detail = "${dateFormat.format(Date(meta.startedAt))} · ${duration(meta.durationMs)} · ${size(meta.bytes)}"
                     addView(label(detail, M.attr.colorOnSurfaceVariant, 13), fullWidth(top = 2))
                     val status = when {
@@ -257,8 +292,14 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.r_recording_delete) { _, _ ->
                 if (playingId == meta.id || loadingPlayerId == meta.id) stopPlayback()
-                store.delete(meta.id)
-                if (!isDestroyed) render()
+                RecordingDiskIo.execute {
+                    val failed = runCatching { RecordingStore.get(applicationContext).delete(meta.id) }.isFailure
+                    RecordingDiskIo.onMain {
+                        if (isDestroyed) return@onMain
+                        if (failed) Toast.makeText(this, R.string.r_recordings_local_failed, Toast.LENGTH_SHORT).show()
+                        loadLocal()
+                    }
+                }
             }.show()
     }
 

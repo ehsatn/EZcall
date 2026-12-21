@@ -17,6 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import app.ezcall.shared.R as SharedR
 
 class SenderStabilityTest {
     @Test fun connectionReportNoticeRequiresAcknowledgmentOnce() {
@@ -58,7 +59,7 @@ class SenderStabilityTest {
                     assertTrue(device.wait(Until.hasObject(badge), 5_000))
                     if (tab == "sender_nav_sharing") {
                         val scroll = UiScrollable(UiSelector().className(ScrollView::class.java).scrollable(true))
-                        for (title in listOf(R.string.s_sender_network_allow, R.string.s_tools_allow, R.string.s_radios_allow)) {
+                        for (title in listOf(R.string.s_sender_network_allow, SharedR.string.s_tools_allow, SharedR.string.s_radios_allow)) {
                             val prefix = instrumentation.targetContext.getString(title) + "."
                             if (!device.hasObject(By.descStartsWith(prefix))) {
                                 scroll.scrollIntoView(UiSelector().descriptionStartsWith(prefix))
@@ -70,13 +71,13 @@ class SenderStabilityTest {
                 }
                 requireNotNull(device.wait(Until.findObject(badge), 5_000)).click()
                 assertTrue(device.wait(Until.hasObject(By.text(notice)), 5_000))
-                requireNotNull(device.findObject(label(R.string.ez_cancel))).click()
+                requireNotNull(device.findObject(label(SharedR.string.ez_cancel))).click()
                 assertTrue(device.wait(Until.gone(By.text(notice)), 5_000))
                 assertTrue(uploads.isEmpty())
-                val settings = By.desc(instrumentation.targetContext.getString(R.string.ez_settings))
+                val settings = By.desc(instrumentation.targetContext.getString(SharedR.string.ez_settings))
                 requireNotNull(device.wait(Until.findObject(settings), 5_000)).click()
                 assertTrue(device.wait(Until.hasObject(badge), 5_000))
-                reportControl(R.string.ez_section_advanced).click()
+                reportControl(SharedR.string.ez_section_advanced).click()
                 requireNotNull(device.wait(Until.findObject(badge), 5_000)).click()
                 requireNotNull(device.wait(Until.findObject(label(R.string.s_connection_report_acknowledge)), 5_000)).click()
                 val payload = requireNotNull(uploads.poll(12, TimeUnit.SECONDS))

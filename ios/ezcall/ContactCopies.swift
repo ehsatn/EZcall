@@ -1,6 +1,14 @@
 import Contacts
 import SwiftUI
 
+/// iOS 18 limited access still exposes the contacts the person selected; only denied or restricted access blocks sync.
+private func hasReadableContactsAccess() -> Bool {
+    let status = CNContactStore.authorizationStatus(for: .contacts)
+    var limited = false
+    if #available(iOS 18, *), status == .limited { limited = true }
+    return ContactRules.contactsAccessAvailable(authorized: status == .authorized, limited: limited)
+}
+
 @MainActor
 final class ContactCopies: ObservableObject {
     static let shared = ContactCopies()
@@ -16,7 +24,7 @@ final class ContactCopies: ObservableObject {
         if CNContactStore.authorizationStatus(for: .contacts) == .notDetermined {
             _ = try? await CNContactStore().requestAccess(for: .contacts)
         }
-        guard CNContactStore.authorizationStatus(for: .contacts) == .authorized else {
+        guard hasReadableContactsAccess() else {
             status = .permission
             return false
         }
@@ -103,7 +111,7 @@ private actor ContactCopyStore {
             try Task.checkCancellation()
             var ledger = try load()
             let access = ContactRules.copyAccess(enabled: source != nil, verifiedSnapshot: source != nil,
-                fullAccess: CNContactStore.authorizationStatus(for: .contacts) == .authorized,
+                fullAccess: hasReadableContactsAccess(),
                 hasManaged: !ledger.entries.isEmpty || !ledger.suppressed.isEmpty)
             switch access {
             case .wait: return .idle
@@ -270,7 +278,7 @@ private actor ContactCopyStore {
 
     private func checkStore(_ token: Data) throws {
         try Task.checkCancellation()
-        guard CNContactStore.authorizationStatus(for: .contacts) == .authorized else { throw Failure.access }
+        guard hasReadableContactsAccess() else { throw Failure.access }
         guard store.currentHistoryToken == token else { throw Failure.changed }
     }
 

@@ -643,6 +643,37 @@ impl Db {
         Ok((entries.len(), version))
     }
 
+    /// Delete raw report events created at or before `cutoff` in bounded
+    /// batches. Aggregates and directory entries are preserved (they already
+    /// carry decayed weights); deleted idempotency keys can be reused.
+    pub fn prune_reports_before(&self, cutoff: i64, batch_size: usize) -> DbResult<usize> {
+        let batch = batch_size.max(1);
+        let mut total = 0usize;
+        loop {
+            let mut conn = self.checkout()?;
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let deleted = tx.execute(
+                "DELETE FROM reports WHERE id IN ( \
+                    SELECT id FROM reports WHERE created_at <= ?1 \
+                    ORDER BY created_at ASC, id ASC LIMIT ?2)",
+                params![cutoff, i64::try_from(batch).unwrap_or(i64::MAX)],
+            )?;
+            tx.commit()?;
+            total += deleted;
+            if deleted < batch {
+                return Ok(total);
+            }
+        }
+    }
+
+    /// Retention job entry point: prune raw reports older than the configured
+    /// number of seconds relative to `now`.
+    pub fn prune_reports_for_retention(&self, now: i64, retention_secs: u64) -> DbResult<usize> {
+        let retention = i64::try_from(retention_secs).unwrap_or(i64::MAX);
+        let cutoff = now.saturating_sub(retention);
+        self.prune_reports_before(cutoff, 1000)
+    }
+
     fn bump_version(conn: &Connection, now: i64) -> DbResult<()> {
         conn.execute(
             "UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) \
@@ -873,6 +904,96 @@ mod tests {
         assert_eq!(entries[0].number, "+989123456789");
         assert_eq!(entries[0].label.as_deref(), Some("Bank"));
         assert_eq!(entries[0].reports, 2);
+        drop(db);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn prune_reports_removes_only_expired_raw_rows_and_keeps_aggregates() {
+        let path = temp_db_path("prune-report");
+        let base = 1_700_000_000i64;
+        let scoring = ScoringParams::default();
+        let db = Db::open(&path, 2, base).unwrap();
+        let report = |key: &str, number: &str, kind: ReportKind, note: &str| ReportInput {
+            report_key: key.into(),
+            number: number.into(),
+            kind,
+            label: None,
+            category: None,
+            note: Some(note.into()),
+        };
+        db.submit_report(
+            &report("old-1", "+989123456789", ReportKind::Spam, "old one"),
+            base,
+            &scoring,
+        )
+        .unwrap();
+        db.submit_report(
+            &report("old-2", "+989123456788", ReportKind::Spam, "old two"),
+            base + 86_400,
+            &scoring,
+        )
+        .unwrap();
+        db.submit_report(
+            &report("new-1", "+989127654321", ReportKind::NotSpam, "new one"),
+            base + 39 * 86_400,
+            &scoring,
+        )
+        .unwrap();
+
+        // batch_size=1 exercises multiple delete batches.
+        let deleted = db
+            .prune_reports_for_retention(base + 40 * 86_400, 30 * 86_400)
+            .unwrap();
+        assert_eq!(deleted, 2);
+        assert_eq!(
+            db.prune_reports_for_retention(base + 40 * 86_400, 30 * 86_400)
+                .unwrap(),
+            0
+        );
+
+        {
+            let conn = db.checkout().unwrap();
+            let count: i64 = conn
+                .query_row("SELECT count(*) FROM reports", [], |row| row.get(0))
+                .unwrap();
+            assert_eq!(count, 1);
+            let old_note: Option<String> = conn
+                .query_row(
+                    "SELECT note FROM reports WHERE report_key = 'old-1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .optional()
+                .unwrap();
+            assert_eq!(old_note, None);
+            let new_note: Option<String> = conn
+                .query_row(
+                    "SELECT note FROM reports WHERE report_key = 'new-1'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(new_note.as_deref(), Some("new one"));
+            let old_total: i64 = conn
+                .query_row(
+                    "SELECT total_reports FROM report_aggregates WHERE number = '+989123456789'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(old_total, 1, "aggregate evidence survives raw pruning");
+        }
+
+        // Pruned raw report keys no longer block an idempotent retry key.
+        let fresh = db
+            .submit_report(
+                &report("old-1", "+989123456789", ReportKind::Spam, "reused"),
+                base + 40 * 86_400,
+                &scoring,
+            )
+            .unwrap();
+        assert!(matches!(fresh, ReportSubmit::New(_)));
         drop(db);
         cleanup(&path);
     }

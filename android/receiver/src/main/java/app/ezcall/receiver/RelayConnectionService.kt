@@ -15,6 +15,7 @@ import android.telecom.PhoneAccount
 import android.telecom.PhoneAccountHandle
 import android.telecom.TelecomManager
 import android.util.Log
+import app.ezcall.shared.R as SharedR
 
 internal class RelayConnectionService : ConnectionService() {
     override fun onCreateIncomingConnection(manager: PhoneAccountHandle?, request: ConnectionRequest): Connection {
@@ -75,7 +76,7 @@ internal class RelayConnectionService : ConnectionService() {
             val label = context.ezcallContext().getString(R.string.r_receiver_name)
             fun account(id: String, name: String) = runCatching {
                 telecom.registerPhoneAccount(PhoneAccount.builder(handle(context, id), name)
-                    .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
+                    .setIcon(Icon.createWithResource(context, SharedR.mipmap.ic_launcher))
                     .setCapabilities(PhoneAccount.CAPABILITY_CALL_PROVIDER)
                     .setSupportedUriSchemes(listOf(PhoneAccount.SCHEME_TEL)).build())
             }.isSuccess

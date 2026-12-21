@@ -20,7 +20,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-internal object InternetSignal {
+object InternetSignal {
     fun room(secret: ByteArray) = Wire.hmac(secret, "ezcall/v1/room".toByteArray()).toHexString()
 
     fun encrypt(secret: ByteArray, id: String, role: String, data: ByteArray): ByteArray {
@@ -41,11 +41,11 @@ internal object InternetSignal {
 }
 
 // Only an authenticated path lost after a default-network change gets a fast reconnect.
-internal fun lostOnHandoff(authenticated: Boolean, initial: Long, current: Long) =
+fun lostOnHandoff(authenticated: Boolean, initial: Long, current: Long) =
     authenticated && initial != 0L && current != 0L && initial != current
 
 // One negotiation per instance. The relay never sees the SDP, control frames or audio.
-internal class InternetLink(
+class InternetLink(
     context: Context, private val handler: Handler, keys: List<ByteArray>, private val sender: Boolean,
     private val opened: () -> Unit, private val packet: (ByteArray) -> Unit,
     private val media: (ByteArray) -> Unit, private val ended: () -> Unit
@@ -525,7 +525,7 @@ internal class InternetLink(
 
 // The first validated network is startup, not a reconnect. Ignore capability
 // churn on the same network and stale onLost callbacks after a handoff.
-internal class NetworkRecovery(context: Context, private val handler: Handler, restored: () -> Unit) {
+class NetworkRecovery(context: Context, private val handler: Handler, restored: () -> Unit) {
     private val manager = context.getSystemService(ConnectivityManager::class.java)
     private var running = false
     private var seen = false

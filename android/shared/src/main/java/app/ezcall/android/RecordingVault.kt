@@ -18,7 +18,7 @@ import javax.crypto.spec.SecretKeySpec
  * The random data key is wrapped once by a hardware-backed Keystore key; bulk chunk encryption
  * uses the unwrapped key directly with AES-GCM.
  */
-internal class RecordingVault(context: Context) {
+class RecordingVault(context: Context) {
     private val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val keyStore by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
@@ -108,7 +108,7 @@ internal class RecordingVault(context: Context) {
     }
 }
 
-internal object VaultCryptoKey {
+object VaultCryptoKey {
     private val random = SecureRandom()
     fun random(): SecretKey = SecretKeySpec(ByteArray(32).also(random::nextBytes), "AES")
 }

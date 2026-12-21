@@ -9,19 +9,20 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import app.ezcall.shared.R
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 
-internal enum class LinkStage(val label: String) {
+enum class LinkStage(val label: String) {
     PREREQUISITES("ez_link_check_ready"), DISCOVERY("ez_link_check_discovery"),
     GATT("ez_link_check_gatt"), SERVICES("ez_link_check_services"),
     AUTHENTICATION("ez_link_check_auth"), ROUND_TRIP("ez_link_check_round_trip")
 }
 
-internal enum class LinkIssue(val label: String) {
+enum class LinkIssue(val label: String) {
     BLUETOOTH_OFF("ez_link_check_bluetooth_off"), PERMISSION_DENIED("ez_link_check_permission"),
     NOT_PAIRED("ez_link_check_not_paired"), PAUSED("ez_link_check_paused"),
     RELAY_OFF("ez_link_check_relay_off"), LOCATION_OFF("ez_link_check_location"),
@@ -31,9 +32,9 @@ internal enum class LinkIssue(val label: String) {
     SEND_FAILED("ez_link_check_send_failed")
 }
 
-internal data class LinkSignal(val stage: LinkStage, val issue: LinkIssue? = null, val status: Int? = null)
+data class LinkSignal(val stage: LinkStage, val issue: LinkIssue? = null, val status: Int? = null)
 
-internal fun LinkSignal.recoveryHint(restricted: Boolean): String? = when (issue) {
+fun LinkSignal.recoveryHint(restricted: Boolean): String? = when (issue) {
     LinkIssue.PERMISSION_DENIED -> "ez_link_check_allow"
     LinkIssue.AUTH_FAILED, LinkIssue.NOT_PAIRED -> "ez_link_check_pair"
     LinkIssue.TIMEOUT, LinkIssue.LINK_LOST, LinkIssue.SCAN_FAILED, LinkIssue.SEND_FAILED,
@@ -45,7 +46,7 @@ internal fun LinkSignal.recoveryHint(restricted: Boolean): String? = when (issue
     else -> null
 }
 
-internal data class LinkAttempt(val signal: LinkSignal, val elapsedMs: Long, val milestones: List<LinkStage>,
+data class LinkAttempt(val signal: LinkSignal, val elapsedMs: Long, val milestones: List<LinkStage>,
                                 val id: String, val timeline: List<JSONObject>, val responder: Boolean = false,
                                 val delivery: JSONObject? = null) {
     fun summary(context: Context, number: Int): String {
@@ -62,7 +63,7 @@ internal data class LinkAttempt(val signal: LinkSignal, val elapsedMs: Long, val
         .put("pong_delivery", delivery?.takeIf { it.length() > 0 })
 }
 
-internal object ConnectionCheck {
+object ConnectionCheck {
     const val PONG_LOG_TAG = "EzcallPong"
     private val handler = Handler(Looper.getMainLooper())
     private var send: ((String) -> Boolean)? = null
@@ -377,16 +378,49 @@ internal object ConnectionCheck {
     }
 }
 
-private fun Context.linkCheckText(name: String, vararg args: Any) =
-    getString(resources.getIdentifier(name, "string", packageName), *args)
+private fun Context.linkCheckText(name: String, vararg args: Any): String {
+    val id = when (name) {
+        "ez_test_passed" -> R.string.ez_test_passed
+        "ez_link_check_testing" -> R.string.ez_link_check_testing
+        "ez_link_check_attempt" -> R.string.ez_link_check_attempt
+        "ez_link_check_ready" -> R.string.ez_link_check_ready
+        "ez_link_check_discovery" -> R.string.ez_link_check_discovery
+        "ez_link_check_gatt" -> R.string.ez_link_check_gatt
+        "ez_link_check_services" -> R.string.ez_link_check_services
+        "ez_link_check_auth" -> R.string.ez_link_check_auth
+        "ez_link_check_round_trip" -> R.string.ez_link_check_round_trip
+        "ez_link_check_bluetooth_off" -> R.string.ez_link_check_bluetooth_off
+        "ez_link_check_permission" -> R.string.ez_link_check_permission
+        "ez_link_check_not_paired" -> R.string.ez_link_check_not_paired
+        "ez_link_check_paused" -> R.string.ez_link_check_paused
+        "ez_link_check_relay_off" -> R.string.ez_link_check_relay_off
+        "ez_link_check_location" -> R.string.ez_link_check_location
+        "ez_link_check_scan_failed" -> R.string.ez_link_check_scan_failed
+        "ez_link_check_gatt_failed" -> R.string.ez_link_check_gatt_failed
+        "ez_link_check_services_failed" -> R.string.ez_link_check_services_failed
+        "ez_link_check_auth_failed" -> R.string.ez_link_check_auth_failed
+        "ez_link_check_link_lost" -> R.string.ez_link_check_link_lost
+        "ez_link_check_timeout" -> R.string.ez_link_check_timeout
+        "ez_link_check_send_failed" -> R.string.ez_link_check_send_failed
+        "ez_link_check_rtt" -> R.string.ez_link_check_rtt
+        "ez_link_check_resent" -> R.string.ez_link_check_resent
+        "ez_link_check_allow" -> R.string.ez_link_check_allow
+        "ez_link_check_pair" -> R.string.ez_link_check_pair
+        "ez_link_check_restricted" -> R.string.ez_link_check_restricted
+        "ez_link_check_reply" -> R.string.ez_link_check_reply
+        "ez_link_check_near" -> R.string.ez_link_check_near
+        else -> error("Unknown link check string: $name")
+    }
+    return getString(id, *args)
+}
 
-internal fun reportPreferences(context: Context) =
+fun reportPreferences(context: Context) =
     context.getSharedPreferences("diagnostic_upload", Context.MODE_PRIVATE)
 
-internal fun reportCoolingDown(context: Context) =
+fun reportCoolingDown(context: Context) =
     reportPreferences(context).getLong("next", 0L) > System.currentTimeMillis()
 
-internal fun uploadDiagnosticReport(context: Context, report: ByteArray, legacy: (() -> ByteArray)? = null,
+fun uploadDiagnosticReport(context: Context, report: ByteArray, legacy: (() -> ByteArray)? = null,
                                     previous: (() -> ByteArray)? = null): Boolean {
     if (reportCoolingDown(context)) return false
     val prefs = reportPreferences(context)

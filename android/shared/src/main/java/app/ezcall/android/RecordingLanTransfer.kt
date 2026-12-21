@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
 /** Wire offer for an authenticated LAN transfer of one recording. */
-internal data class RecordingLanOffer(
+data class RecordingLanOffer(
     val recordingId: String,
     val bytes: Long,
     val key: ByteArray,
@@ -65,7 +65,7 @@ internal data class RecordingLanOffer(
 }
 
 /** Streams decrypted Ogg/Opus bytes over a one-use authenticated LAN TCP connection. */
-internal class RecordingLanServer private constructor(
+class RecordingLanServer private constructor(
     private val selector: Selector,
     private val listeners: List<ServerSocketChannel>,
     private val source: EncryptedRecordingFile,
@@ -185,7 +185,7 @@ internal class RecordingLanServer private constructor(
 }
 
 /** Connects to a Sender's authenticated LAN recording transfer and delivers decrypted chunks. */
-internal class RecordingLanClient(
+class RecordingLanClient(
     private val offer: RecordingLanOffer,
 ) : Closeable {
     private val closed = AtomicBoolean(false)

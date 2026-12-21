@@ -22,6 +22,10 @@ enum ContactWriteStatus: String, Decodable {
 enum ContactRules {
     enum CopyAccess: Equatable { case wait, permission, apply, clean }
 
+    static func contactsAccessAvailable(authorized: Bool, limited: Bool) -> Bool {
+        authorized || limited
+    }
+
     static func copyAccess(enabled: Bool, verifiedSnapshot: Bool, fullAccess: Bool, hasManaged: Bool) -> CopyAccess {
         if enabled && !verifiedSnapshot { return .wait }
         if !enabled && !hasManaged { return .wait }

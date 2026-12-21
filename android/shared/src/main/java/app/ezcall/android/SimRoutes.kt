@@ -3,11 +3,11 @@ package app.ezcall.android
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal data class SimLine(val id: Int, val label: String, val calls: Boolean) {
+data class SimLine(val id: Int, val label: String, val calls: Boolean) {
     fun packet() = JSONObject().put("id", id).put("label", label).put("calls", calls)
 }
 
-internal data class SimRoutes(
+data class SimRoutes(
     val lines: List<SimLine>, val callDefault: Int?, val smsDefault: Int?, val configured: Int?,
     val callSelectionRequired: Boolean? = null
 ) {

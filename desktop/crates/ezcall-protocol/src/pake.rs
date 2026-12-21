@@ -93,7 +93,7 @@ impl ShortCodeClient {
         let parsed = pair::parse_code(code).ok_or(PakeError::InvalidCode)?;
         let id_b = identity_b(nonce);
         let (state, message) = Spake2::<Ed25519Group>::start_a(
-            &Password::new(&parsed),
+            &Password::new(parsed),
             &Identity::new(PAKE_ID_A),
             &Identity::new(&id_b),
         );

@@ -113,11 +113,24 @@ class Access {
     const signature=sign(null,Buffer.from(prefix+'\n'+auth),this.signer)
     return {ticket:prefix+'.'+signature.toString('base64url')}
   }
-  async redeem(ticket,auth){
+  async redeem(ticket,auth,admit){
     const proof=await verifyTicket(ticket,auth,this.public)
-    if(!proof || !this.run('INSERT OR IGNORE INTO used VALUES(?,?)',proof.id,proof.expires).changes)return null
-    if(!this.take('open'+proof.device,20,60))return null
-    return proof.device
+    if(!proof)return {status:401}
+    // Check the per-device open budget before consuming the single-use replay marker:
+    // a rate-limited client must still be able to use the ticket after backing off.
+    if(!this.take('open'+proof.device,20,60))return {status:429}
+    // Capacity admission also runs before consuming the replay marker so a client
+    // refused for capacity can retry with the same still-valid ticket.
+    if(admit){
+      const denied=await admit({device:proof.device})
+      if(denied)return {status:denied}
+    }
+    if(!this.run('INSERT OR IGNORE INTO used VALUES(?,?)',proof.id,proof.expires).changes){
+      const result={status:401}
+      Object.defineProperty(result,'replay',{value:true,enumerable:false})
+      return result
+    }
+    return {device:proof.device}
   }
   lease(room,a,b){
     if(!a || !b || a===b)return null

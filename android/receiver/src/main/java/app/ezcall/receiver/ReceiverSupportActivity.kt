@@ -17,6 +17,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import app.ezcall.android.ModalSheetBuilder
+import app.ezcall.shared.R as SharedR
 
 internal class ReceiverSupportActivity : SupportActivity() {
     private val onCall = { presentRingingCall() }
@@ -41,16 +42,16 @@ internal class ReceiverSupportActivity : SupportActivity() {
         val toolbar = screen.findViewWithTag<MaterialToolbar>("supportToolbar")
         toolbar.setTitle(R.string.r_call_brand)
         toolbar.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ezcall_icon_mark)
+            setImageResource(SharedR.drawable.ezcall_icon_mark)
             background = GradientDrawable().apply {
-                setColor(getColor(R.color.launcher_background))
+                setColor(getColor(SharedR.color.launcher_background))
                 cornerRadius = dp(12).toFloat()
             }
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, Toolbar.LayoutParams(dp(40), dp(40), Gravity.START or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(8) })
         content.findViewWithTag<TextView>("supportHeading").apply {
-            setText(R.string.ez_support_title)
-            setTextAppearance(R.style.TextAppearance_ezcall_HeadlineLarge)
+            setText(SharedR.string.ez_support_title)
+            setTextAppearance(SharedR.style.TextAppearance_ezcall_HeadlineLarge)
         }
         val intro = content.findViewWithTag<TextView>("supportIntro").apply { setText(R.string.r_support_intro) }
         content.removeView(feedback)
@@ -67,7 +68,7 @@ internal class ReceiverSupportActivity : SupportActivity() {
             addView(LinearLayout(this@ReceiverSupportActivity).apply {
                 orientation = LinearLayout.VERTICAL
                 setPaddingRelative(dp(12), dp(8), dp(12), dp(8))
-                addView(action(R.string.r_recommend, R.string.r_recommend_detail, R.drawable.ic_support) {
+                addView(action(R.string.r_recommend, R.string.r_recommend_detail, SharedR.drawable.ic_support) {
                     val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,
                         "https://ehsatn.github.io/EZcall/en.html")
                     startActivity(Intent.createChooser(share, getString(R.string.r_recommend)))
@@ -76,7 +77,7 @@ internal class ReceiverSupportActivity : SupportActivity() {
                     ModalSheetBuilder(this@ReceiverSupportActivity)
                         .setTitle(R.string.r_rate)
                         .setMessage(R.string.r_rate_stores_unavailable)
-                        .setPositiveButton(R.string.ez_support_feedback_action) { _, _ -> feedback.performClick() }
+                        .setPositiveButton(SharedR.string.ez_support_feedback_action) { _, _ -> feedback.performClick() }
                         .setNeutralButton(R.string.r_open_beta) { _, _ ->
                             try {
                                 startActivity(Intent(Intent.ACTION_VIEW, "https://apps.apple.com/app/id6839342016".toUri()))
@@ -84,7 +85,7 @@ internal class ReceiverSupportActivity : SupportActivity() {
                                 feedback.text = feedback.hint
                             }
                         }
-                        .setNegativeButton(R.string.ez_cancel, null)
+                        .setNegativeButton(SharedR.string.ez_cancel, null)
                         .show()
                 })
                 addView(star, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL })
@@ -97,7 +98,7 @@ internal class ReceiverSupportActivity : SupportActivity() {
 
     private fun section(title: Int) = TextView(this).apply {
         setText(title)
-        setTextAppearance(R.style.TextAppearance_ezcall_TitleSmall)
+        setTextAppearance(SharedR.style.TextAppearance_ezcall_TitleSmall)
         setTextColor(tone(androidx.appcompat.R.attr.colorPrimary))
         isAccessibilityHeading = true
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16); bottomMargin = dp(8) }
@@ -122,11 +123,11 @@ internal class ReceiverSupportActivity : SupportActivity() {
             orientation = LinearLayout.VERTICAL
             addView(TextView(context).apply {
                 setText(title)
-                setTextAppearance(R.style.TextAppearance_ezcall_TitleMedium)
+                setTextAppearance(SharedR.style.TextAppearance_ezcall_TitleMedium)
             })
             addView(TextView(context).apply {
                 setText(detail)
-                setTextAppearance(R.style.TextAppearance_ezcall_BodyMedium)
+                setTextAppearance(SharedR.style.TextAppearance_ezcall_BodyMedium)
                 setTextColor(tone(M.attr.colorOnSurfaceVariant))
             })
         }, LinearLayout.LayoutParams(0, -2, 1f))

@@ -12,7 +12,7 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 
-internal enum class CallMedia(val wire: String) {
+enum class CallMedia(val wire: String) {
     GATT("gatt"), COC("coc"), WIFI("wifi");
 
     companion object {
@@ -21,7 +21,7 @@ internal enum class CallMedia(val wire: String) {
     }
 }
 
-internal enum class CallMediaPreference(val fixed: CallMedia? = null) {
+enum class CallMediaPreference(val fixed: CallMedia? = null) {
     HYBRID, COC(CallMedia.COC), WIFI(CallMedia.WIFI), GATT(CallMedia.GATT);
 
     val usesCoC get() = this == HYBRID || this == COC
@@ -44,7 +44,7 @@ internal enum class CallMediaPreference(val fixed: CallMedia? = null) {
 
 // Encrypted GATT supplies a one-use key. Each side proves possession before sending sealed audio.
 @SuppressLint("MissingPermission")
-internal class BleAudioChannel(
+class BleAudioChannel(
     private val socket: BluetoothSocket,
     private val handler: Handler,
     private val onReady: (BleAudioChannel) -> Unit,

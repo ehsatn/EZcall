@@ -16,6 +16,28 @@ docs/reference-app.md
 *.p12
 *.mobileprovision
 
+# Dependencies and build output
+node_modules/
+target/
+
+# Local databases and state
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+.DS_Store
+
+# Secrets and local environment (keep example files)
+.env
+.env.*
+!.env.example
+*.pem
+*.p8
+
+# Unfinished checkouts and retained local archives (see AGENTS.md)
+/.worktrees/
+/.local-archive/
+
 /ios/Vendor/WebRTC.xcframework/
 /ios/xtool/
 /ios/.bsp/

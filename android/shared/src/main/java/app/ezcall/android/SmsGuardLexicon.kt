@@ -1,7 +1,7 @@
 package app.ezcall.android
 
 /** Shared keyword and URL vocabulary for the deterministic rules and feature scorer. */
-internal object SmsGuardLexicon {
+object SmsGuardLexicon {
     private fun phrase(term: String): String = term.trim().split(Regex("\\s+"))
         .joinToString("\\s+") { Regex.escape(it) }
 
@@ -169,7 +169,7 @@ internal object SmsGuardLexicon {
 }
 
 /** Link reputation analysis shared by the rule engine and the linear feature extractor. */
-internal data class SmsLinkAnalysis(
+data class SmsLinkAnalysis(
     val links: List<String>,
     val suspiciousTld: List<String>,
     val shorteners: List<String>,
@@ -180,7 +180,7 @@ internal data class SmsLinkAnalysis(
     val count: Int get() = links.size
 }
 
-internal object SmsGuardLinks {
+object SmsGuardLinks {
     private val rawIpv4 = Regex("^(?:\\d{1,3}\\.){3}\\d{1,3}$")
 
     fun analyze(links: List<String>): SmsLinkAnalysis {

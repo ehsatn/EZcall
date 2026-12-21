@@ -53,14 +53,24 @@ import org.json.JSONObject
 import app.ezcall.android.DiagnosticReportWire
 import java.util.UUID
 import java.util.concurrent.Executors
+import app.ezcall.shared.R as SharedR
 
 private const val RECORDINGS_TIMEOUT_MS = 20_000L
 private const val DOWNLOAD_TIMEOUT_MS = 50_000L
 
+private const val RELAY_STOPPED_BACKGROUND =
+    "Relay stopped because Android blocked it from starting in the background. Open Receiver to start it again."
+private const val RELAY_STOPPED_PERMISSION = "Relay stopped because Nearby devices permission is required."
+private const val RELAY_STOPPED_LOCATION =
+    "Relay stopped because location access is needed to scan for the sending phone."
+private const val RELAY_STOPPED_FOREGROUND =
+    "Relay stopped because its notification could not be shown. Check notification settings."
+private const val RELAY_STOPPED_VAULT = "Relay stopped because saved data could not be opened on this phone."
+
 internal enum class ReceiverCallTransport(val icon: Int, val label: Int) {
     INTERNET(R.drawable.receiver_internet, R.string.r_internet),
     WIFI(R.drawable.receiver_wifi, R.string.r_call_audio_wifi),
-    BLUETOOTH(R.drawable.ic_bluetooth, R.string.r_call_audio_bluetooth);
+    BLUETOOTH(SharedR.drawable.ic_bluetooth, R.string.r_call_audio_bluetooth);
 
     fun canReplaceWifi(elapsedMillis: Long?) = this == WIFI || elapsedMillis == null || elapsedMillis >= 350L
 }
@@ -116,6 +126,8 @@ internal object ReceiverState {
     var paired = false
     var connected = false
     var detail = ""
+    var dataLoading = false
+    var vaultUnreadable = false
     var canControl = false
     var canDial = false
     var canEndRealCalls = true
@@ -229,6 +241,21 @@ internal class ReceiverCallRecovery(val id: String, private val deadline: Long, 
 internal fun foregroundTypeFallbacks(requested: Int, link: Int): List<Int> =
     listOf(requested, link, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE).distinct()
 
+internal enum class ForegroundErrorKind { NOT_ALLOWED, RETRY_NARROWER, FATAL }
+
+internal fun classifyForegroundError(sdk: Int, notAllowed: Boolean, security: Boolean,
+                                     illegalState: Boolean, illegalArgument: Boolean): ForegroundErrorKind = when {
+    sdk >= 31 && notAllowed -> ForegroundErrorKind.NOT_ALLOWED
+    security || illegalState || illegalArgument -> ForegroundErrorKind.RETRY_NARROWER
+    else -> ForegroundErrorKind.FATAL
+}
+
+private sealed interface ForegroundOutcome {
+    data class Started(val type: Int) : ForegroundOutcome
+    object NotAllowed : ForegroundOutcome
+    object Failed : ForegroundOutcome
+}
+
 @android.annotation.SuppressLint("InlinedApi") // The SDK argument is Build.VERSION.SDK_INT, injected for tests.
 internal fun microphoneForegroundAllowed(sdk: Int, grantedTypes: Int?) =
     grantedTypes != null && (sdk < 30 || grantedTypes and ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE != 0)
@@ -265,6 +292,9 @@ internal class ReceiverService : Service() {
     private var link: BleReceiver? = null
     private var secret: ByteArray? = null
     private var enrolling = false
+    private var setupStarted = false
+    private var setupDone = false
+    private var pendingPairing: ByteArray? = null
     @Volatile private var leaving = false
     private var microphone = false
     private var microphoneDeferred = false
@@ -397,7 +427,6 @@ internal class ReceiverService : Service() {
     private class Snapshot(val id: String, val cursor: SmsCursor?, var wantsLan: Boolean) {
         var begun = false
         var lan: SmsLanSync? = null
-        var prepared: ReceiverVault.PreparedSync? = null
         var country = ""
         val unreadRows = mutableSetOf<Long>()
         val deletedSms = mutableSetOf<String>()
@@ -408,6 +437,7 @@ internal class ReceiverService : Service() {
         val messages = linkedMapOf<String, ReceivedSms>()
         val contacts = linkedMapOf<String, ReceivedContact>()
         var live = emptyList<ReceivedSms>()
+        var saving = false
     }
     private val retryCallRecovery = Runnable { requestCallRecovery() }
     private val watchRetainedWifi = object : Runnable {
@@ -425,25 +455,79 @@ internal class ReceiverService : Service() {
         updateChannels()
     }
 
-    private fun loadSavedState() {
-        key = PairKey(this)
-        vault = ReceiverVault(this)
-        state.paired = key.exists()
-        state.data = if (state.paired) vault.load() else ReceiverData(deviceContacts = DeviceContactsStore(this).loadOrEmpty())
-        pendingSmsID = if (state.paired) vault.pendingSms() else null
-        pendingSmsRecoverable = pendingSmsID != null
-        state.pendingSms = pendingSmsRecoverable
-        state.lastSyncedAt = if (state.paired) syncPreferences.getLong("last_synced", 0L).takeIf { it > 0 } else null
-        if (state.paired) RelayConnectionService.register(this)
-        current = this
-        state.listeners.add(refreshStatusWidget)
-        refreshStatusWidget()
+    private class LoadedState(
+        val key: PairKey,
+        val vault: ReceiverVault,
+        val paired: Boolean,
+        val data: ReceiverData,
+        val pendingSmsId: String?,
+        val lastSyncedAt: Long?,
+        val writable: Boolean,
+    )
+
+    private fun loadSavedState(done: (Boolean) -> Unit) {
+        state.dataLoading = true
+        state.vaultUnreadable = false
+        state.changed()
+        val task = Runnable {
+            val loaded = runCatching {
+                val key = PairKey(this@ReceiverService)
+                val vault = ReceiverVault(this@ReceiverService)
+                val paired = key.exists()
+                val data = if (paired) vault.load()
+                else ReceiverData(deviceContacts = DeviceContactsStore(this@ReceiverService).loadOrEmpty())
+                val pendingSmsId = if (paired) vault.pendingSms() else null
+                val lastSyncedAt = if (paired) syncPreferences.getLong("last_synced", 0L).takeIf { it > 0 } else null
+                LoadedState(key, vault, paired, data, pendingSmsId, lastSyncedAt, vault.writable)
+            }
+            handler.post {
+                if (closing) {
+                    done(false)
+                    return@post
+                }
+                loaded.onSuccess { saved ->
+                    key = saved.key
+                    vault = saved.vault
+                    state.paired = saved.paired
+                    state.data = saved.data
+                    state.dataLoading = false
+                    state.vaultUnreadable = !saved.writable
+                    pendingSmsID = saved.pendingSmsId
+                    pendingSmsRecoverable = pendingSmsID != null
+                    state.pendingSms = pendingSmsRecoverable
+                    state.lastSyncedAt = saved.lastSyncedAt
+                    if (state.paired) RelayConnectionService.register(this@ReceiverService)
+                    current = this@ReceiverService
+                    state.listeners.add(refreshStatusWidget)
+                    refreshStatusWidget()
+                    state.changed()
+                    done(true)
+                }.onFailure { error ->
+                    Log.w("EzcallReceiver", "Could not load saved receiver state", error)
+                    state.dataLoading = false
+                    state.vaultUnreadable = true
+                    state.detail = RELAY_STOPPED_VAULT
+                    state.changed()
+                    done(false)
+                }
+            }
+        }
+        try {
+            syncWriter.execute(task)
+        } catch (error: Exception) {
+            Log.w("EzcallReceiver", "Could not schedule receiver state load", error)
+            state.dataLoading = false
+            state.vaultUnreadable = true
+            state.detail = RELAY_STOPPED_VAULT
+            state.changed()
+            done(false)
+        }
     }
 
     private fun updateChannels() {
         val locale = ezcallContext()
         alerts.createNotificationChannels(listOf(
-            NotificationChannel("sender_health", locale.getString(R.string.health_channel), NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel("sender_health", locale.getString(SharedR.string.health_channel), NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel("link", locale.getString(R.string.r_channel_link), NotificationManager.IMPORTANCE_LOW),
             NotificationChannel(callNotificationChannelId(alerts), locale.getString(R.string.r_channel_calls),
                 NotificationManager.IMPORTANCE_HIGH).apply {
@@ -462,49 +546,116 @@ internal class ReceiverService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (!ReceiverBluetooth.canScan(this)) {
+        // A service started with startForegroundService must enter the foreground before any
+        // validation or early stop, or Android raises a fatal startup exception.
+        val foreground = runCatching { updateForegroundOutcome() }.getOrElse { error ->
+            Log.w("EzcallReceiver", "Could not enter the foreground", error)
+            ForegroundOutcome.Failed
+        }
+        if (foreground !is ForegroundOutcome.Started) {
+            if (foreground is ForegroundOutcome.NotAllowed) {
+                relayStopped(RELAY_STOPPED_BACKGROUND)
+                runCatching { if (PairKey(this).exists()) receiverResumeNotice() }
+            } else {
+                relayStopped(RELAY_STOPPED_FOREGROUND)
+                runCatching { if (PairKey(this).exists()) receiverResumeNotice() }
+            }
             stopSelf()
             return START_NOT_STICKY
         }
-        if (leaving) return START_NOT_STICKY
-        if (updateForeground() == null && current !== this) {
-            // A notification alone cannot keep a newly started foreground service alive.
-            if (PairKey(this).exists()) receiverResumeNotice()
+        if (leaving) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        if (!ReceiverBluetooth.canScan(this)) {
+            relayStopped(if (!ReceiverBluetooth.hasPermission(this)) RELAY_STOPPED_PERMISSION else RELAY_STOPPED_LOCATION)
             stopSelf()
             return START_NOT_STICKY
         }
         alerts.cancel(RESUME_NOTICE_ID)
-        if (current !== this) loadSavedState()
-        if (link == null) {
-            val pairing = intent?.getByteArrayExtra(PAIR)
-            intent?.removeExtra(PAIR)
-            val saved = runCatching { key.load() }.getOrElse {
-                show("The saved pairing cannot be opened. Forget it and scan a fresh code.")
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            val credential = saved ?: pairing
-            if (credential == null || credential.size != 32) {
-                stopSelf()
-                return START_NOT_STICKY
-            }
-            if (saved != null) pairing?.fill(0)
-            enrolling = saved == null
-            secret = credential
-            val next = if (saved != null) runCatching { key.load("next") }.getOrNull() else null
-            link = BleReceiver(this, handler, credential, next, ::rekey, ::show, ::receive,
-                { playPacket(it, if (link?.internetConnected == true) ReceiverCallTransport.INTERNET else ReceiverCallTransport.BLUETOOTH) }, ::disconnected,
-                realCallLog = ::realAudioLog,
-                urgentScan = { recovery != null || state.inCall != null || appVisible() })
-                .also { it.start(!enrolling) }
-            if (enrolling) handler.postDelayed({
-                if (enrolling) {
-                    show("Pairing timed out. Show a new QR code on the sending phone and scan again.")
+        val pairing = if (link == null) intent?.getByteArrayExtra(PAIR)?.also { intent.removeExtra(PAIR) } else null
+        if (!setupStarted) {
+            setupStarted = true
+            pendingPairing = pairing
+            loadSavedState { loaded ->
+                setupDone = true
+                val pending = pendingPairing
+                pendingPairing = null
+                if (!loaded) {
+                    pending?.fill(0)
                     stopSelf()
+                    return@loadSavedState
                 }
-            }, 120_000)
+                startLink(pending)
+            }
+        } else if (!setupDone) {
+            if (pairing != null) {
+                pendingPairing?.fill(0)
+                pendingPairing = pairing
+            }
+        } else if (link == null) {
+            startLink(pairing)
+        } else if (pairing != null) {
+            pairing.fill(0)
         }
         return if (ReceiverBluetooth.needsLocation()) START_NOT_STICKY else START_STICKY
+    }
+
+    private fun relayStopped(detail: String) {
+        state.dataLoading = false
+        state.detail = detail
+        state.changed()
+    }
+
+    private fun startLink(pairing: ByteArray?) {
+        if (closing || leaving || link != null) {
+            pairing?.fill(0)
+            return
+        }
+        val task = Runnable {
+            val loaded = runCatching {
+                val saved = key.load()
+                val next = if (saved != null) runCatching { key.load("next") }.getOrNull() else null
+                saved to next
+            }
+            handler.post {
+                if (closing || leaving || link != null) {
+                    pairing?.fill(0)
+                    loaded.getOrNull()?.let { (saved, next) -> saved?.fill(0); next?.fill(0) }
+                    return@post
+                }
+                val pair = loaded.getOrElse {
+                    pairing?.fill(0)
+                    show("The saved pairing cannot be opened. Forget it and scan a fresh code.")
+                    stopSelf()
+                    return@post
+                }
+                val saved = pair.first
+                val credential = saved ?: pairing
+                if (credential == null || credential.size != 32) {
+                    pairing?.fill(0)
+                    saved?.fill(0)
+                    pair.second?.fill(0)
+                    stopSelf()
+                    return@post
+                }
+                if (saved != null) pairing?.fill(0)
+                enrolling = saved == null
+                secret = credential
+                link = BleReceiver(this, handler, credential, pair.second, ::rekey, ::show, ::receive,
+                    { playPacket(it, if (link?.internetConnected == true) ReceiverCallTransport.INTERNET else ReceiverCallTransport.BLUETOOTH) }, ::disconnected,
+                    realCallLog = ::realAudioLog,
+                    urgentScan = { recovery != null || state.inCall != null || appVisible() })
+                    .also { it.start(!enrolling) }
+                if (enrolling) handler.postDelayed({
+                    if (enrolling) {
+                        show("Pairing timed out. Show a new QR code on the sending phone and scan again.")
+                        stopSelf()
+                    }
+                }, 120_000)
+            }
+        }
+        if (runCatching { syncWriter.execute(task) }.isFailure) ReceiverDiskIo.execute { task.run() }
     }
 
     override fun onDestroy() {
@@ -512,16 +663,30 @@ internal class ReceiverService : Service() {
         resetRecordingRequests()
         closing = true
         updateCallPriority()
-        snapshot?.prepared?.discard()
         syncWriter.shutdown()
         handler.removeCallbacksAndMessages(null)
         link?.stop()
         stopAudio()
         secret?.fill(0)
+        pendingPairing?.fill(0)
+        pendingPairing = null
+        if (state.dataLoading) {
+            state.dataLoading = false
+            state.changed()
+        }
         if (current === this) current = null
         disconnected()
         state.listeners.remove(refreshStatusWidget)
+        stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
+    }
+
+    private fun clearStoredData(onDone: (Result<Unit>) -> Unit) {
+        val task = Runnable {
+            val result = runCatching { clearStoredReceiverData(vault, key) }
+            handler.post { onDone(result) }
+        }
+        if (runCatching { syncWriter.execute(task) }.isFailure) ReceiverDiskIo.execute { task.run() }
     }
 
     fun forget() {
@@ -529,32 +694,36 @@ internal class ReceiverService : Service() {
         // Block queued writes before clearing so relayed data cannot reappear after the reset.
         leaving = true
         dropPendingPersist()
-        if (!runCatching { clearStoredReceiverData(vault, key) }.isSuccess) {
-            leaving = false
-            // Writes dropped above are restored from the live state.
-            if (state.paired) persist(state.data, full = true)
-            show("Could not remove the saved link. Try again.")
-            return
+        clearStoredData { result ->
+            if (result.isFailure) {
+                leaving = false
+                // Writes dropped above are restored from the live state.
+                if (state.paired) persist(state.data, full = true)
+                show("Could not remove the saved link. Try again.")
+                return@clearStoredData
+            }
+            RelayConnectionService.unregister(this)
+            enrolling = false
+            state.paired = false
+            ConnectionCheck.reset(this)
+            diagnosticPreferences.edit().clear().apply()
+            syncPreferences.edit().clear().apply()
+            callAudioReportPreferences().edit().clear().apply()
+            RecentOtpIndex.clear()
+            state.lastSyncedAt = null
+            state.syncFailed = false
+            state.vaultUnreadable = false
+            state.dataLoading = false
+            audioDiagnosticId = null
+            runCatching { clearDownloadedRecordings() }
+            state.data = ReceiverData()
+            state.attempts = emptyList()
+            clearSmsAlerts()
+            alerts.cancel(CALL_ALERT)
+            show("Pairing removed.")
+            stopAudio()
+            stopSelf()
         }
-        RelayConnectionService.unregister(this)
-        enrolling = false
-        state.paired = false
-        ConnectionCheck.reset(this)
-        diagnosticPreferences.edit().clear().apply()
-        syncPreferences.edit().clear().apply()
-        callAudioReportPreferences().edit().clear().apply()
-        RecentOtpIndex.clear()
-        state.lastSyncedAt = null
-        state.syncFailed = false
-        audioDiagnosticId = null
-        runCatching { clearDownloadedRecordings() }
-        state.data = ReceiverData()
-        state.attempts = emptyList()
-        clearSmsAlerts()
-        alerts.cancel(CALL_ALERT)
-        show("Pairing removed.")
-        stopAudio()
-        stopSelf()
     }
 
     fun sync() {
@@ -1310,7 +1479,7 @@ internal class ReceiverService : Service() {
                 state.senderBattery = (message.opt("battery") as? Int)?.let(SenderNetwork::batteryPercent)
                 state.senderBattery?.let { level ->
                     val tier = senderBatteryTier(level)
-                    if (tier > batteryTier) healthAlert(BATTERY_ALERT, ezcallContext().getString(R.string.health_low, level))
+                    if (tier > batteryTier) healthAlert(BATTERY_ALERT, ezcallContext().getString(SharedR.string.health_low, level))
                     if (tier == 0) alerts.cancel(BATTERY_ALERT)
                     batteryTier = tier
                 }
@@ -1460,10 +1629,9 @@ internal class ReceiverService : Service() {
             "unpair" -> if (runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)) {
                 // Stop reconnecting first: the Sender has already forgotten this phone.
                 leaving = true
-                try {
-                    dropPendingPersist()
-                    runCatching { clearStoredReceiverData(vault, key) }
-                        .onFailure { Log.w("EzcallReceiver", "Could not clear receiver data", it) }
+                dropPendingPersist()
+                clearStoredData { result ->
+                    result.onFailure { Log.w("EzcallReceiver", "Could not clear receiver data", it) }
                     runCatching { RelayConnectionService.unregister(this) }
                     state.paired = false
                     runCatching { ConnectionCheck.reset(this) }
@@ -1473,6 +1641,8 @@ internal class ReceiverService : Service() {
                     RecentOtpIndex.clear()
                     state.lastSyncedAt = null
                     state.syncFailed = false
+                    state.vaultUnreadable = false
+                    state.dataLoading = false
                     audioDiagnosticId = null
                     state.data = ReceiverData()
                     state.attempts = emptyList()
@@ -1482,7 +1652,6 @@ internal class ReceiverService : Service() {
                     alerts.cancel(CALL_ALERT)
                     send("unpair_ack", id)
                     show("The sending phone removed this link.")
-                } finally {
                     handler.postDelayed({ stopSelf() }, 700)
                 }
             }
@@ -1765,7 +1934,7 @@ internal class ReceiverService : Service() {
     }
 
     private fun receiveSyncControl(type: String, id: String, packet: JSONObject) {
-        val stage = snapshot?.takeIf { it.id == id && it.prepared == null } ?: return
+        val stage = snapshot?.takeIf { it.id == id && !it.saving } ?: return
         if (!stage.wantsLan) {
             if (type != "sync_lan") receiveSnapshot(type, id, packet)
             return
@@ -1833,7 +2002,7 @@ internal class ReceiverService : Service() {
     }
 
     private fun receiveSnapshot(type: String, id: String, packet: JSONObject) {
-        val stage = snapshot?.takeIf { it.id == id && it.prepared == null } ?: return
+        val stage = snapshot?.takeIf { it.id == id && !it.saving } ?: return
         armSyncTimeout()
         if (snapshot !== stage) return
         fun invalidPacket() {
@@ -1921,13 +2090,18 @@ internal class ReceiverService : Service() {
                 val importStarted = smsImportStarted
                 val page = stage.messages.values + stage.live
                 val before = state.data
-                val prepared = runCatching { vault.beginSyncSave() }.getOrElse {
-                    finishSync("Could not save the sync. Try again.")
-                    return
+                stage.saving = true
+                fun discardLater(prepared: ReceiverVault.PreparedSync?) {
+                    if (prepared == null) return
+                    val task = Runnable { runCatching { prepared.discard() } }
+                    if (runCatching { syncWriter.execute(task) }.isFailure) ReceiverDiskIo.execute { task.run() }
                 }
-                stage.prepared = prepared
                 syncWriter.execute {
-                    val result = runCatching {
+                    val prepared = runCatching { vault.beginSyncSave() }.getOrNull()
+                    var keepPrepared = false
+                    val result = if (prepared == null) Result.failure<Pair<ReceiverData?, Pair<List<String>, List<ReceivedSms>>>>(
+                        IllegalStateException("Could not prepare vault save")
+                    ) else runCatching {
                         val country = stage.country.ifEmpty { before.country }
                         var data = before.deletingSms(deleted, stage.deletionReceipts)
                         if (country != before.country) {
@@ -1973,37 +2147,63 @@ internal class ReceiverService : Service() {
                             (importStarted != null || stage.cursor != SmsCursor.START)) {
                             data.newSyncedSmsAlerts(before, alertRows, System.currentTimeMillis(), importStarted)
                         } else emptyList()
-                        if (changed) vault.prepareSyncSave(data, prepared)
-                        Triple(data.takeIf { changed }, cleared, alerts)
+                        if (changed) {
+                            vault.prepareSyncSave(data, prepared)
+                            keepPrepared = true
+                        }
+                        data.takeIf { changed } to (cleared to alerts)
                     }
-                    if (!handler.post {
-                        try {
-                            if (snapshot !== stage || leaving || closing) return@post
-                            if (state.data !== before) {
-                                syncAgain = true
-                                finishSync("Syncing the latest changes…")
-                                return@post
-                            }
-                            val (data, cleared, alerts) = result.getOrElse {
-                                finishSync("Could not save the sync. Try again.")
-                                return@post
-                            }
-                            if (data != null) {
-                                if (runCatching { vault.commitSyncSave(prepared) }.isFailure) {
+                    if (!keepPrepared) prepared?.let { runCatching { it.discard() } }
+                    handler.post {
+                        if (snapshot !== stage || leaving || closing) {
+                            stage.saving = false
+                            discardLater(prepared.takeIf { keepPrepared })
+                            return@post
+                        }
+                        val computed = result.getOrElse {
+                            stage.saving = false
+                            finishSync("Could not save the sync. Try again.")
+                            return@post
+                        }
+                        if (state.data !== before) {
+                            stage.saving = false
+                            syncAgain = true
+                            discardLater(prepared.takeIf { keepPrepared })
+                            finishSync("Syncing the latest changes…")
+                            return@post
+                        }
+                        val (data, rest) = computed
+                        if (data == null) {
+                            stage.saving = false
+                            discardLater(prepared.takeIf { keepPrepared })
+                            finishSync(if (more) "Syncing messages and contacts…" else "Messages and contacts are up to date.")
+                            return@post
+                        }
+                        val (cleared, alerts) = rest
+                        syncWriter.execute {
+                            val committed = runCatching { vault.commitSyncSave(prepared!!) }
+                            if (committed.isFailure) runCatching { prepared!!.discard() }
+                            handler.post {
+                                stage.saving = false
+                                if (committed.isFailure) {
                                     finishSync("Could not save the sync. Try again.")
                                     return@post
                                 }
+                                if (snapshot !== stage || leaving || closing) return@post
+                                if (state.data !== before) {
+                                    syncAgain = true
+                                    finishSync("Syncing the latest changes…")
+                                    return@post
+                                }
                                 publishSavedData(data)
+                                cleared.forEach(::clearSmsAlert)
+                                alerts.forEach(::alertSms)
+                                if (smsAllowed && cursor != null && !more) smsImportStarted = null
+                                if (more) syncAgain = true
+                                finishSync(if (more) "Syncing messages and contacts…" else "Messages and contacts are up to date.")
                             }
-                            cleared.forEach(::clearSmsAlert)
-                            alerts.forEach(::alertSms)
-                            if (smsAllowed && cursor != null && !more) smsImportStarted = null
-                            if (more) syncAgain = true
-                            finishSync(if (more) "Syncing messages and contacts…" else "Messages and contacts are up to date.")
-                        } finally {
-                            prepared.discard()
                         }
-                    }) prepared.discard()
+                    }
                 }
             }
         }
@@ -2053,10 +2253,12 @@ internal class ReceiverService : Service() {
             }
         }
         if (queued.isFailure) {
-            // The writer only stops when the service is destroyed; keep the data instead of losing it.
-            persistence.drain(write = { pending, wantsFull ->
-                vault.locked { if (!leaving) { if (wantsFull) vault.save(pending) else vault.saveLiveCalls(pending) } }
-            }, failed = { Log.w("EzcallReceiver", "Could not save relayed data", it) })
+            // The writer only stops when the service is destroyed; keep the write off the main thread.
+            ReceiverDiskIo.execute {
+                persistence.drain(write = { pending, wantsFull ->
+                    vault.locked { if (!leaving) { if (wantsFull) vault.save(pending) else vault.saveLiveCalls(pending) } }
+                }, failed = { Log.w("EzcallReceiver", "Could not save relayed data", it) })
+            }
         }
     }
 
@@ -2083,10 +2285,16 @@ internal class ReceiverService : Service() {
             (if (history) REVOKE_CALL_HISTORY else 0)
         val retained = state.data.withoutRevokedData(flags)
         if (retained == state.data && pending == 0) return
-        val recorded = runCatching { vault.saveRevokedData(flags) }.isSuccess
+        if (vault.writable) queueVaultTask { runCatching { vault.saveRevokedData(flags) } }
+        val recorded = !vault.writable && runCatching { vault.saveRevokedData(flags) }.isSuccess
         state.data = retained
         val saved = updateData(retained) { runCatching { vault.saveRevokedData(0) } }
         if (!saved && !recorded) show("Could not save the sharing change on this phone.")
+    }
+
+    private fun queueVaultTask(task: () -> Unit) {
+        val runnable = Runnable { task() }
+        if (runCatching { syncWriter.execute(runnable) }.isFailure) ReceiverDiskIo.execute { runnable.run() }
     }
 
     private fun waitForCall(id: String, command: String, detail: String, quickEnd: Boolean = false) {
@@ -2607,13 +2815,13 @@ internal class ReceiverService : Service() {
     private var batteryTier = 0
     private val linkWarning = Runnable {
         if (!closing && !leaving && state.paired && !state.connected)
-            healthAlert(LOST_ALERT, ezcallContext().getString(R.string.health_lost))
+            healthAlert(LOST_ALERT, ezcallContext().getString(SharedR.string.health_lost))
     }
 
     private fun healthAlert(id: Int, message: String) {
         if (!alerts.areNotificationsEnabled()) return
         alerts.notify(id, NotificationCompat.Builder(this, "sender_health")
-            .setSmallIcon(R.drawable.ic_ezcall_notification)
+            .setSmallIcon(SharedR.drawable.ic_ezcall_notification)
             .setContentTitle(ezcallContext().getString(R.string.r_receiver_name))
             .setContentText(message).setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true).setContentIntent(open()).build())
@@ -2809,7 +3017,6 @@ internal class ReceiverService : Service() {
             }
         }
         snapshot?.lan?.close()
-        snapshot?.prepared?.discard()
         snapshot = null
         state.syncing = false
         handler.removeCallbacks(syncTimeout)
@@ -2825,7 +3032,7 @@ internal class ReceiverService : Service() {
         handler.removeCallbacks(smsTimeout)
         checkingSms = false
         setSmsStatus(detail)
-        if (pendingSmsRecoverable) runCatching { vault.savePendingSms(null) }
+        if (pendingSmsRecoverable) queueVaultTask { runCatching { vault.savePendingSms(null) } }
         pendingSmsID = null
         pendingSmsRecoverable = false
         state.pendingSms = false
@@ -2867,7 +3074,7 @@ internal class ReceiverService : Service() {
             localized.getString(R.string.r_sender_cellular_signal, signal, SenderNetwork.MAX_SIGNAL_LEVEL)
         } else localized.getString(if (state.connected) R.string.r_bt_connected else R.string.r_wait_sender)
         return Notification.Builder(this, "link")
-            .setSmallIcon(transport?.icon ?: R.drawable.ic_ezcall_notification)
+            .setSmallIcon(transport?.icon ?: SharedR.drawable.ic_ezcall_notification)
             .setContentTitle(localized.getString(R.string.r_receiver_name))
             .setContentText(detail)
             .apply { if (signal != null) setProgress(SenderNetwork.MAX_SIGNAL_LEVEL, signal, false) }
@@ -2878,27 +3085,61 @@ internal class ReceiverService : Service() {
             .build()
     }
 
-    private fun updateForeground(): Int? {
+    private fun updateForeground(): Int? = when (val outcome = updateForegroundOutcome()) {
+        is ForegroundOutcome.Started -> outcome.type
+        else -> null
+    }
+
+    private fun fallbackNotification(): Notification {
+        val localized = ezcallContext()
+        return Notification.Builder(this, "link")
+            .setSmallIcon(SharedR.drawable.ic_ezcall_notification)
+            .setContentTitle(localized.getString(R.string.r_receiver_name))
+            .setContentText(localized.getString(R.string.r_wait_sender))
+            .setContentIntent(open())
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE)
+            .build()
+    }
+
+    private fun updateForegroundOutcome(): ForegroundOutcome {
         val link = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
             (if (ReceiverBluetooth.needsLocation()) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0)
         val types = link or (if (Build.VERSION.SDK_INT >= 30 && microphone) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
         val notification = runCatching { linkNotification() }.getOrElse {
             Log.w("EzcallReceiver", "Could not build the link notification", it)
-            return null
+            null
+        } ?: runCatching { fallbackNotification() }.getOrElse {
+            Log.w("EzcallReceiver", "Could not build a fallback notification", it)
+            return ForegroundOutcome.Failed
         }
         // Android 14+ rejects some types (notably microphone) while the app is in the background.
         // Fall back to narrower types instead of crashing the service.
         for (attempt in foregroundTypeFallbacks(types, link)) {
             try {
                 startForeground(LINK_ALERT, notification, attempt)
-                return attempt
+                return ForegroundOutcome.Started(attempt)
             } catch (error: Exception) {
-                if (error !is SecurityException && error !is IllegalStateException && error !is IllegalArgumentException) throw error
-                Log.w("EzcallReceiver", "Foreground service types $attempt were not allowed", error)
+                val kind = classifyForegroundError(Build.VERSION.SDK_INT,
+                    notAllowed = Build.VERSION.SDK_INT >= 31 &&
+                        error is android.app.ForegroundServiceStartNotAllowedException,
+                    security = error is SecurityException,
+                    illegalState = error is IllegalStateException,
+                    illegalArgument = error is IllegalArgumentException)
+                when (kind) {
+                    ForegroundErrorKind.NOT_ALLOWED -> {
+                        Log.w("EzcallReceiver", "Foreground service start is not allowed", error)
+                        return ForegroundOutcome.NotAllowed
+                    }
+                    ForegroundErrorKind.RETRY_NARROWER ->
+                        Log.w("EzcallReceiver", "Foreground service types $attempt were not allowed", error)
+                    ForegroundErrorKind.FATAL -> throw error
+                }
             }
         }
         runCatching { alerts.notify(LINK_ALERT, notification) }
-        return null
+        return ForegroundOutcome.Failed
     }
 
     fun canActOnCallNotification(callID: String?): Boolean =
@@ -2929,12 +3170,12 @@ internal class ReceiverService : Service() {
         val caller = if (call.address.isBlank()) description else
             state.data.name(call.address, description).let { if (it == call.address) locale.receiverNumberDisplay(it) else it }
         val public = NotificationCompat.Builder(this, callChannel)
-            .setSmallIcon(R.drawable.ic_ezcall_notification)
+            .setSmallIcon(SharedR.drawable.ic_ezcall_notification)
             .setContentTitle(incoming)
             .setContentText(description)
             .setContentIntent(screen)
         val builder = NotificationCompat.Builder(this, callChannel)
-            .setSmallIcon(R.drawable.ic_ezcall_notification)
+            .setSmallIcon(SharedR.drawable.ic_ezcall_notification)
             .setContentTitle(incoming)
             .setContentText(caller)
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -2956,7 +3197,7 @@ internal class ReceiverService : Service() {
                     Person.Builder().setName(description).build(), decline, answer))
             } else {
                 for (version in listOf(builder, public)) {
-                    version.addAction(R.drawable.ic_call, locale.getString(R.string.r_answer), answer)
+                    version.addAction(SharedR.drawable.ic_call, locale.getString(R.string.r_answer), answer)
                     if (decline != null) version.addAction(R.drawable.receiver_end, locale.getString(R.string.r_decline), decline)
                 }
             }
@@ -2995,11 +3236,11 @@ internal class ReceiverService : Service() {
         val locale = ezcallContext()
         val body = sms.body.ifBlank { locale.getString(R.string.r_open_message_alert) }
         val redacted = Notification.Builder(this, "messages")
-            .setSmallIcon(R.drawable.ic_ezcall_notification)
+            .setSmallIcon(SharedR.drawable.ic_ezcall_notification)
             .setContentTitle(locale.getString(R.string.r_new_relayed))
             .build()
         alerts.notify("sms:${sms.id}", SMS_ALERT, NotificationCompat.Builder(this, "messages")
-            .setSmallIcon(R.drawable.ic_ezcall_notification)
+            .setSmallIcon(SharedR.drawable.ic_ezcall_notification)
             .setContentTitle(state.data.name(sms.address, locale.getString(R.string.r_unknown)))
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -3091,8 +3332,8 @@ internal class DeclineCallNotification : BroadcastReceiver() {
 }
 
 private fun Context.receiverResumeNotice(message: Int = R.string.r_resume_after_boot) =
-    resumeNotice(ReceiverActivity::class.java, "sender_health", R.string.health_channel,
-        R.drawable.ic_ezcall_notification, R.string.r_receiver_name, message)
+    resumeNotice(ReceiverActivity::class.java, "sender_health", SharedR.string.health_channel,
+        SharedR.drawable.ic_ezcall_notification, R.string.r_receiver_name, message)
 
 internal class ReceiverBoot : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

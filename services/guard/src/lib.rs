@@ -13,6 +13,7 @@ pub mod server;
 pub mod snapshot;
 
 pub use api::{
-    build_app, router, unix_now, AppConfig, AppState, LogSink, RuntimeConfig, TrustedProxies,
+    build_app, build_app_with_state, router, unix_now, AppConfig, AppState, LogSink, RuntimeConfig,
+    TrustedProxies,
 };
 pub use db::{Db, ImportEntry, LookupResult, ReportInput, ReportKind, ReportSubmit};

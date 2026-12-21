@@ -22,13 +22,33 @@ The Iran node at 2.188.243.244 runs `ezcall-turn.service` under systemd with a p
 ## Operations
 
 - The project is in /opt/ezcall. The parent is root:www-data mode 0750 so Nginx can read the HTTP challenge directory. Keep both secret directories root:65534 mode 0750 and secret files 0640. The services run as unprivileged container users with read-only filesystems. Docker publishes only the signaling service to loopback. Only the local Nginx proxy supplies X-Real-IP. Use one process because room matching is in memory.
-- The deployed app directory contains standalone.cjs, guard.cjs, identity.cjs, ticket.mjs, meter.cjs, overflow.cjs, worker.mjs, pool.mjs, report.cjs and the production npm dependencies. Create state/usage as UID 65534 mode 0700 before starting the collector. Keep the two image digests from compose.yaml. Validate changes with `docker compose config -q`. Update only the affected service with `docker compose up -d --no-deps signal` or `docker compose up -d --no-deps turn`. Changes to a bind-mounted file can require restarting the corresponding process. A TURN restart ends relayed calls.
+- The deployed app directory contains standalone.cjs, signaling.mjs, guard.cjs, identity.cjs, ticket.mjs, meter.cjs, overflow.cjs, worker.mjs, pool.mjs, report.cjs and the production npm dependencies. Create state/usage as UID 65534 mode 0700 before starting the collector. Keep the two image digests from compose.yaml. Validate changes with `docker compose config -q`. Update only the affected service with `docker compose up -d --no-deps signal` or `docker compose up -d --no-deps turn`. Changes to a bind-mounted file can require restarting the corresponding process. A TURN restart ends relayed calls.
 - The Nginx include is /etc/nginx/sites-enabled/zz-ezcall. Check `nginx -t` before a graceful reload. Certbot uses /opt/ezcall/acme and the existing timer. The deployment hook is /etc/letsencrypt/renewal-hooks/deploy/ezcall-signal. It updates the private certificate copies and restarts only TURN after renewal. The first certificate expires on 14 March 2027, so verify renewal before then.
 - Keep access/key (matching coturn static-auth-secret), access/signer.pem and access/google.pem private. Protect state/ as mode 0700 owned by the service user. Preserve the SQLite database and journal during upgrades. Losing state resets quotas, enrolled public keys and replay controls. The app uses POST /v2/challenge and /v2/proof on signal.nian.trade for all three hubs. See [installation authorization](../README.md#installation-authorization).
 - After a direct attempt fails, authenticated peers can request TURN on the primary. A pair receives distinct two-hour credentials, reused on retries. The primary runs with EZ_TURN_METER=1. Each installation can hold one pair credential at a time. A 35-second hold covers ICE gathering. Once it expires, the admission check counts actual allocations. A socket may remain allocated after a call ends. Disabling the meter flag restores the legacy eight-lease limit. A waiting socket, a lease, an allocation and an active call are different counts.
 - Metered Cloudflare overflow is disabled. To enable it after billing approval, provision the read-only access/cloudflare.json secret with TURN_ENABLED set to yes, a positive integer MONTHLY_MB, TURN_KEY_ID, TURN_TOKEN, ACCOUNT_ID and ANALYTICS_TOKEN. Restart only signal. The issuer reserves 180 MB per pair, checks analytics, and declines new grants at the 85% threshold or on analytics failure. The two independent Worker issuers remain disabled. The reservation cannot enforce a provider invoice limit.
 - The server caps signaling at 300 open sockets, eight per installation, 40 per address and 60 upgrade requests per minute per source address. The latter can affect many phones sharing one carrier address. TURN caps allocations at 120, per username at 3 and per allocation at 48,000 bytes per second per direction. Several allocations may belong to one device. Neither an allocation count nor these limits guarantee a monthly data allowance. Monitor Hetzner account traffic before widening TURN access.
 - To withdraw the service, close new grants first. Keep both Worker aliases and old Workers up. After calls drain, stop only this Compose project and remove the dedicated Nginx include after preserving its configuration. Validate Nginx and reload it gracefully. Do not change the default host, shared listener, firewall, VPN routes or other containers.
+
+## SQLite backup and restore
+
+The signaling state is `/state/access.sqlite` inside the container, stored at `/opt/ezcall/state/access.sqlite` on the host. `backup-sqlite.sh` in this directory (copy it to `/opt/ezcall/`) uses the `sqlite3` CLI's online `.backup` API and `PRAGMA integrity_check`. Install the `sqlite3` package on the host if needed; the CLI is not part of the Node image. Take backups while `signal` is running; committed WAL pages are included:
+
+```sh
+cd /opt/ezcall
+./backup-sqlite.sh backup state/access.sqlite /var/backups/ezcall/access-$(date +%F-%H%M%S).sqlite
+```
+
+Restore only with signaling stopped. Stop `signal` cleanly (`docker compose stop signal`), verify the target has no live WAL/SHM sidecars, then restore. The script validates the backup, preserves the existing file owner (including UID/GID 65534) and mode, and requires `--force` to replace the target or tolerate sidecars:
+
+```sh
+cd /opt/ezcall
+docker compose stop signal
+./backup-sqlite.sh restore /var/backups/ezcall/access-2026-12-22-120000.sqlite state/access.sqlite --force
+docker compose start signal
+```
+
+Do not replace `state/access.sqlite` while `signal` is running or copy only the main database without its WAL contents. Losing or reverting state resets enrollments, replay markers, quotas and leases; keep backups root-only outside the deployed directory.
 
 ## Daily call routes
 

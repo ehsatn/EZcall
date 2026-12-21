@@ -1,486 +1,340 @@
-# EZcall Desktop (Tauri v2 prototype)
+# EZcall Desktop Receiver (Tauri v2)
 
-A small desktop client prototype focused on **protocol reuse**, **LAN pairing**
-and a **minimal authenticated LAN channel**. It reuses EZcall protocol v1
-cryptography from `docs/protocol-v1.md` and the existing Android/iOS
-implementations, adds a desktop pairing UX (QR + 6-digit code), and now binds a
-real private-network listener and UDP discovery beacon.
+A desktop **Receiver** for EZcall protocol v1. It pairs with the shipped
+Android **Sender** over Bluetooth LE GATT and provides the desktop UI for data
+synced from the phone plus SMS, contact, call-control and recording actions.
+The receiver engine lives in the Tauri-free `crates/ezcall-receiver` crate; the
+Tauri shell owns the vault key, encrypted SQLite vault, keychain pairing
+adapter, BLE scan/connect tasks and the receiver command surface.
 
-Calls, messages, recordings, WebRTC and the full calls/messages/recordings UI
-are still intentionally not implemented and are marked as placeholders.
+## Current features
 
-## Layout
+### Pairing and devices
+
+- Scan for nearby EZcall Sender peripherals over BLE using `btleplug`.
+- Select a Sender and paste its pairing QR payload (`xcall:v1:<43-char
+  Base64url secret>`) or the bare 43-character secret.
+- Pair over a central-role P-256 handshake with mutual sealed `ready`. The
+  pairing and rotation keys are persisted in the OS keychain **only after** a
+  verified handshake.
+- Connect, disconnect, finish a pending pairing or manually reconnect.
+- On startup, restore settings/keychain pairings, load the per-device vault
+  and auto-connect to the last selected paired Sender when one exists.
+- Reconnect automatically after an unexpected BLE drop with bounded backoff
+  (1 s, 2 s, 4 s, 8 s, 16 s; up to five attempts, then manual Connect).
+- Forget the active device: clears its keychain pairing and its encrypted
+  local data/recordings.
+- Display connection state, sender battery, network flags, SIM routes,
+  capability summary and saved-pairing metadata.
+
+### Messages
+
+- Incremental SMS/contacts/call-history sync and live SMS updates from the
+  Sender across the authenticated BLE control session.
+- Paginated conversation list with search and unread counts.
+- Paginated conversation view with read/unread toggles, mark-all-read and
+  delete (when the Sender advertises `sms_delete`).
+- Compose SMS with recipient validation, UTF-8 byte limit (1,024 bytes) and
+  optional SIM line selection from Sender SIM routes.
+- Pending-send status and delivery result feedback.
+
+### Contacts
+
+- Paginated, searchable contacts synced from the Sender.
+- Call and message actions from each number.
+
+### Calls
+
+- Call history with search, call-back and SIM-aware dialer.
+- Active/ringing call panel with answer, decline/end, hold, resume, take
+  control, DTMF keypad and decline-with-SMS reply (all capability/state
+  gated, using the same rules as the core).
+- Honest UI notice: **desktop call audio media is not implemented**. Audio
+  stays on the Sender phone; the desktop controls and displays call state.
+
+### Recordings
+
+- Request recording metadata from the Sender and fetch selected recordings
+  over a direct private/link-local LAN transfer (`recording_fetch` →
+  `recording_lan` → authenticated `sms_lan_session` TCP stream).
+- Recordings are verified against the offered byte count and stored as
+  chunked AES-256-GCM files in the app data directory.
+- Downloaded recordings can be read for in-memory playback (Web Audio) or a
+  decrypted "Save copy" download. Playback depends on the platform webview's
+  Ogg Opus decoding support.
+
+### Other UI
+
+- Accessible desktop layout with keyboard tabs, semantic roles/labels, live
+  regions, visible focus rings, loading/empty/error states and toasts.
+- No `innerHTML` for dynamic content; all dynamic text uses DOM APIs and text
+  nodes. No inline scripts or event handlers; scripts/styles are external
+  files under the strict CSP.
+
+## Limitations (explicitly out of scope / pending)
+
+- **No desktop call audio media.** BLE/LAN/Opus/PCM audio, WebRTC media and
+  audio calibration/diagnostics are not implemented; the receiver does not
+  advertise audio capabilities. Call control, ringing UI and history are
+  implemented.
+- **No internet relay, WebRTC or attestation.** All control uses the local
+  encrypted BLE GATT link.
+- **No LAN SMS sync (`sms_lan_v1`) or contact writes (`contact_save`).** These
+  Sender capabilities are not advertised or implemented.
+- **No scheduled SMS, network/phone-tools commands, call-end acknowledgement
+  or persistent-call ready flag** (not implemented/advertised by the core).
+- **Hardware/OS verification pending.** Real-device BLE scanning, pairing,
+  reconnect, permissions and adapter-off behavior have not been exercised on
+  physical Linux/macOS/Windows hardware in this environment. Unit tests use
+  deterministic mock BLE transports.
+- **Recording playback is format/webview dependent.** The desktop webview may
+  not decode Ogg Opus; saving a copy still works. LAN recording transfer
+  requires the Sender to provide private/link-local IPv4 endpoints.
+- **The old LAN pairing prototype backend commands remain** for the tested
+  protocol/LAN crate and its tests, but the desktop UI uses the receiver
+  workflow as primary.
+- **Packaging is not configured.** `bundle.active` is false; no signed
+  installers/updaters are produced here.
+
+## Pairing with the Android Sender
+
+1. Start the Android Sender and open its pairing QR screen.
+2. In **Devices & Settings**, press **Scan for Senders** and select the
+   matching Android device.
+3. Paste the QR payload (`xcall:v1:...`) or its 43-character secret into the
+   pairing field and press **Pair and connect**.
+4. Keep the Sender nearby. The desktop opens the BLE link, verifies the
+   encrypted handshake and stores the pairing + rotation key in the OS
+   keychain. The status chip changes to **Connected** once sealed `ready`
+   frames complete, and the initial sync starts automatically.
+5. If Bluetooth drops, the app emits disconnect updates and retries with
+   bounded backoff. Press **Connect** on the Devices tab if automatic retries
+   stop.
+
+The desktop cannot use a camera to scan the QR itself; it accepts the QR
+payload/secret pasted from the Sender, and discovers the BLE peripheral by
+scanning.
+
+## Architecture
 
 ```
 desktop/
-├── Cargo.toml                     # Rust workspace (protocol crate + Tauri app)
-├── package.json                   # Tauri CLI scripts only (no frontend build)
-├── crates/ezcall-protocol/        # Standalone protocol crate, no Tauri deps
-│   ├── src/wire.rs                # P-256 handshake, HKDF, HMAC, AES-GCM, framing
-│   ├── src/pair.rs                # xcall:v1 QR, codes, nonces, LAN beacon
-│   ├── src/pake.rs                # SPAKE2 short-code PAKE + key confirmation
-│   ├── src/pairing.rs             # Expiring, rate-limited window + per-peer PAKE slots
-│   ├── src/lan.rs                 # Private-IPv4 listener, UDP beacon, framed transport
-│   └── tests/                     # Shared protocol vectors + pairing + LAN tests
+├── Cargo.toml                         # Workspace: protocol + receiver + Tauri app
+├── crates/
+│   ├── ezcall-protocol/               # Standalone v1 wire/PAKE/LAN primitives
+│   └── ezcall-receiver/               # Tauri-free Receiver core, engine, vault, BLE adapter
 ├── src-tauri/
-│   ├── src/lib.rs                 # Async Tauri commands, state, serialized persistence
-│   ├── src/keychain.rs            # OS keychain records, locked public peer index
-│   ├── src/store.rs               # PairStore trait, keychain store, in-memory test store
-│   ├── capabilities/default.json  # Minimal capability allowlist (unchanged)
-│   └── tauri.conf.json            # Restrictive CSP, local-only window (unchanged)
-├── src/                           # Plain HTML/CSS/JS frontend (no npm bundle)
-│   ├── pairing-gate.js            # Generation/sequence guard against stale polls
-│   └── main.js                    # Pairing UI, endpoint/paired-device panels, events
-└── tests/pairing-gate.test.mjs    # Node tests for the frontend stale-response gate
+│   ├── src/lib.rs                     # Tauri commands (receiver_* + retained LAN prototype commands)
+│   ├── src/receiver.rs                # ReceiverHost/Service task, keychain adapter, BLE/reconnect loop
+│   ├── src/receiver_dto.rs            # camelCase DTOs, paginated query helpers, event mapping, tests
+│   ├── src/keychain.rs                # OS keychain pair records, peer index, vault:key, rotation replace
+│   ├── src/store.rs                   # PairStore trait, KeychainStore, in-memory test store
+│   ├── capabilities/default.json      # Minimal capability allowlist (unchanged: core:default)
+│   └── tauri.conf.json                # Strict CSP, local-only window (capability/CSP unchanged)
+├── src/
+│   ├── index.html                     # Receiver UI markup (no inline code)
+│   ├── styles.css                     # External stylesheet
+│   ├── receiver-model.js              # Pure/testable formatting, validation, QR, SIM/call/state helpers
+│   ├── main.js                        # Tauri IPC wiring, rendering and event handling
+│   └── pairing-gate.js                # Retained UMD helper + tests for the old LAN pairing view
+├── tests/
+│   ├── receiver-model.test.mjs        # Node tests for pure receiver helpers
+│   └── pairing-gate.test.mjs          # Retained LAN pairing view gate tests
+└── package.json                       # Tauri CLI and test scripts only (no frontend bundler)
 ```
 
-## Why Tauri v2
+### Runtime wiring
 
-- **Small attack surface**: no Node runtime in the shipped app, no file-system,
-  shell, HTTP or opener plugins. The webview only calls five custom commands
-  and listens to one local `pairing-event` event through `core:default`.
-- **Tiny frontend**: plain HTML/CSS/JS loaded from the app bundle, with
-  `withGlobalTauri` enabled so no npm bundler or `@tauri-apps/api` is needed.
-- **Rust core**: all protocol, LAN transport, limits and tests live in
-  `ezcall-protocol` and run without Tauri or a display server.
-- **Per-platform hardening**: restrictive CSP, a single local capability, and
-  OS keychain access through the `keyring` crate.
+- `ReceiverHost` is managed Tauri state created in `.setup()`. A background
+  service task owns the `ReceiverEngine`, selected device, per-peer vault path
+  and settings. Commands send requests through an unbounded channel with
+  oneshot replies, so the service can keep draining engine events while
+  handling commands and BLE task results.
+- `ReceiverEvent`s are drained continuously and after every engine action,
+  mapped to a camelCase `receiver-event` payload emitted to the webview, and
+  used to refresh a cached summary status behind a mutex. The cached summary
+  omits message/contact/call rows; the UI polls it cheaply and fetches rows
+  only through paginated `receiver_threads`, `receiver_messages`,
+  `receiver_contacts`, `receiver_calls` and `receiver_recordings` queries.
+- The service loop also runs a 100 ms ticker for reconnect deadlines and
+  receives BLE scan/connect results from spawned tasks through a channel.
+  `ring_presented` is issued while refreshing status for an unacknowledged
+  ringing call.
+- On app exit (`RunEvent::Exit`) and explicit `shutdown`, the engine is
+  disconnected, the actor handle/vault/database are dropped and pending
+  connection attempts are cancelled.
 
-## Protocol reuse
+### Storage and keychain
 
-`ezcall-protocol` mirrors `android/shared/src/main/java/app/ezcall/android/Wire.kt`,
-`PairKey.kt`, and `ios/ezcall/RelayWire.swift`:
+- **Vault key:** a random 32-byte key stored in the OS keychain under the
+  dedicated account `vault:key` (`keychain::load_or_create_vault_key`). It is
+  a versioned JSON Base64url value, validated on decode, zeroized while held
+  and never returned in errors. It is **not** in `pairs:index`, so existing
+  peer index parsing/listing ignores it. If the keychain is unavailable,
+  startup reports a readable `storageError`, keeps the app usable, and offers
+  **Retry storage** (`receiver_retry_storage`).
+- **Pairing records:** `ReceiverKeychainPairStore` adapts the core's
+  single-record `PairStore` to the existing keychain record/peer index. The
+  peer account is derived from the selected BLE device
+  (`ble:<address-or-id>`, sanitized/capped to 128 bytes with an FNV hash suffix
+  for long ids). `save`/`replace` maps core secret + rotation `next` keys to
+  the existing `keychain::PairRecord`; rotation uses
+  `keychain::save_replacing`, while the old LAN prototype `pairing_unpair`
+  path keeps the original duplicate-name rejection semantics and tests.
+  `keychain.rs` zeroizes secret-bearing strings/records on drop.
+- **Vault files:** each active peer gets its own encrypted SQLite DB under
+  `<app_data_dir>/peers/<base64url(peer_id)>.db` and recordings directory
+  under `<app_data_dir>/recordings/<base64url(peer_id)>/` (created as needed
+  when downloads begin; cleared on unpair/forget). Sensitive fields are sealed
+  with AES-256-GCM bound by table/column/row AAD; recordings use chunked
+  AES-256-GCM with per-chunk sequence AAD and exact-size verification.
+- **Settings:** `<app_data_dir>/settings.json` stores only non-secret UI state
+  (selected BLE device metadata and last peer id). No secrets are stored in
+  webview storage (no `localStorage`/`sessionStorage` use).
 
-| Primitive | Implementation |
-| --- | --- |
-| Pairing secret / QR | `xcall:v1:<32 bytes unpadded Base64url>`, strict parser matching `PairKey.parseQr` |
-| Handshake | Ephemeral P-256 (`p256`), `01 || c`, `02 || s || HMAC-SHA256(psk, "xcall/v1/android" || c || s)` |
-| Receiver selection tag | `HMAC-SHA256(k, "xcall/v1/receiver" || 01 || c)[..16]`, one or two tags |
-| KDF | `salt = HMAC(psk, "xcall/v1/kdf" || c || s)`, `PRK = HMAC(salt, ECDH)`, HKDF-SHA256 expand for `c2a`, `a2c`, `next` |
-| Control session | `03 || counter(8, BE) || ciphertext || GCM tag`, nonce = 4 zero bytes + counter, AAD = first 9 bytes, strict counter order, session closes on any failure |
-| Audio packets | `05 || sequence(4, BE) || ciphertext || tag`, direction-separated nonces (1 Android→Receiver, 2 Receiver→Android), replay rejection with gaps allowed |
-| Framing | `Wire.frame` 4-byte big-endian length (`1..=65,536`) and incremental `FrameReader` |
+## Tauri command surface
 
-### Desktop-specific differences
+All new commands use serde camelCase DTOs and typed errors
+`{ "code": "...", "message": "..." }`; error messages never include pairing
+secrets, vault keys, message bodies or contact details.
 
-1. **Pairing direction is inverted.** Protocol v1 normally has the Android
-   Sender display the QR while the Receiver scans it and sends `01 || c`. In
-   this desktop prototype the *desktop* displays the QR/6-digit code and holds
-   the PSK, so the desktop plays the v1 responder role (`make_hello`, reply
-   `02 || s || mac`). A future Android "scan desktop" mode acts as the v1
-   central (`CentralHello`) using the same primitives. No Android scan mode
-   exists yet.
-2. **Short-code PAKE is desktop-specific and prototype-only.** Manual 6-digit
-   entry uses SPAKE2 (RustCrypto `spake2` 0.4, Ed25519 group) to bootstrap a
-   fresh 32-byte PSK:
-   - PAKE password = 6 ASCII digits; identities bind the desktop session nonce.
-   - `psk = HKDF-SHA256(salt = nonce, ikm = SPAKE2 key, info = "xcall/v1/desktop-pair")`.
-   - Both sides confirm with `HMAC-SHA256(psk, "xcall/v1/desktop-confirm" || role || nonce)`.
-   - The code is never sent over the network. A wrong code yields a different
-     PAKE key, so confirmation fails and consumes one attempt. Malformed PAKE
-     messages also consume an attempt and end that PAKE handshake.
-   - **Per-peer handshake slots:** `PairingWindow` keeps up to four concurrent
-     PAKE slots (configurable via `LanConfig::max_pake_slots`, transport keys
-     them by peer LAN IPv4). A second `short_code_start` for the same peer is
-     rejected, one peer's bad finish removes only its own slot, and each slot
-     expires after 30 seconds. A connection that disconnects before finishing
-     aborts its slot without consuming an attempt.
-   - Failure paths compute both confirmation MACs before comparing.
-   - **Timing caveat:** `spake2` 0.4 is not audited here for constant-time
-     execution; do not treat this as side-channel hardened. Treat short-code
-     pairing as prototype-only until a reviewed constant-time PAKE replaces it.
-   - The PAKE output becomes a normal v1 PSK for the P-256 link handshake and
-     for the stored pair record; the QR secret is never revealed by code pairing.
-3. **Discovery beacon is desktop-specific.** `LanBeacon` JSON carries only
-   version, device name, actual ephemeral TCP port and session nonce. It never
-   contains the QR secret or the 6-digit code, because UDP broadcast is readable
-   by the whole LAN. The device name is validated by UTF-8 byte length
-   (`1..=64` bytes, no silent truncation) and the port must be nonzero;
-   constructor and parser enforce the same rules.
+- Status/lifecycle: `receiver_status` (cached summary), `receiver_snapshot`
+  (fresh summary), `receiver_retry_storage`
+- Devices: `receiver_scan_start`, `receiver_scan_stop`, `receiver_scan_list`,
+  `receiver_select_device`, `receiver_pair`, `receiver_connect`,
+  `receiver_disconnect`, `receiver_forget`
+- Sync/data queries: `receiver_request_sync`, `receiver_threads`,
+  `receiver_messages`, `receiver_contacts`, `receiver_calls`
+- SMS: `receiver_send_sms`, `receiver_mark_read`, `receiver_delete_sms`
+- Calls: `receiver_dial`, `receiver_answer_call`, `receiver_end_call`,
+  `receiver_call_control`, `receiver_send_dtmf`, `receiver_decline_sms`,
+  `receiver_present_ring`
+- Recordings: `receiver_recordings`, `receiver_request_recordings`,
+  `receiver_fetch_recording`, `receiver_read_recording` (decrypted bytes as a
+  raw IPC `ArrayBuffer` response)
 
-## Implemented LAN transport
-
-`ezcall-protocol::lan` is a desktop responder for private/link-local IPv4 only:
-
-- **Binding** (`lan_interfaces`): enumerates IPv4 interfaces with `if-addrs`
-  and accepts only RFC 1918 (`10/8`, `172.16/12`, `192.168/16`) or link-local
-  (`169.254/16`) addresses, mirroring Android's `isSiteLocalAddress ||
-  isLinkLocalAddress` LAN rule. One TCP listener is bound per accepted
-  interface on the same ephemeral port (`port 0` chosen by the OS). Loopback is
-  allowed only through the explicit test-only `allow_loopback` config flag.
-- **Discovery**: a UDP socket per interface sends the `LanBeacon` JSON to the
-  interface subnet broadcast address on UDP port `8765` every second while the
-  window is `Waiting`. While confirming a short-code link it pauses broadcasts
-  without exiting, and resumes if the link fails back to `Waiting`; it exits on
-  `Authenticated`, `Expired` or `Locked`. The beacon loop sleeps in slices
-  bounded by `BEACON_SLEEP_SLICE` (20 ms), so shutdown/stop latency is about one
-  slice rather than necessarily the full beacon interval, and stopping is
-  cooperative (not an instant interrupt of an in-progress `send_to`).
-- **Framing and limits**: every TCP message is one `Wire.frame` (4-byte
-  big-endian length `1..=65,536`), with a 256-byte cap on handshake bodies.
-  Connection caps: 16 total, 2 per source. Per-source connection rate: 10 per
-  10 s. Handshake failure limit: 3 per source per 60 s, then the source is
-  blocked for 60 s. Per-connection frame rate: 64 per 1 s. Handshake timeout:
-  5 s, enforced as one absolute deadline anchored at accept time across every
-  handshake frame/stage read and write (not reset per frame); idle paired
-  session timeout: 30 s per frame. Per-source limit maps are pruned after a
-  retention window (max configured window/block duration + 60 s) and bounded to
-  1024 tracked sources. All defaults are in `LanConfig` and overridable in
-  tests. Source-failure/attempt accounting includes QR hello/ready send
-  failures, PAKE reply/accept write failures, invalid/malformed messages and
-  ready rejections.
-- **TCP handshake tags** (all inside frames):
-  - `0x01 || c` (66/82/98-byte v1 central hello): desktop replies
-    `0x02 || s || mac` with `make_hello` using the QR secret, then sends its
-    sealed `{"type":"ready"}` session frame and expects the phone's sealed
-    `ready`.
-  - `0x10`: request the public session nonce for manual `IP:port` entry when
-    discovery is blocked. Reply `0x11 || nonce(16)` while waiting. At most one
-    request is allowed per connection; a repeat gets `0x7f` error
-    `repeated-info`, counts as a source failure, and closes the connection.
-  - `0x20 || client_pake(33) || [peer ids utf8 1..=128]` → desktop joins/
-    starts a per-peer PAKE slot and replies `0x21 || server_pake(33)`.
-  - `0x22 || len(1 = 33) || client_pake(33) || client_confirm(32)` → desktop
-    verifies the code confirmation and replies `0x23 || server_confirm(32)`.
-    The window enters the non-terminal confirming stage; the phone then runs
-    the v1 P-256 link handshake on the same connection using the PAKE-derived
-    PSK (`0x01` → `0x02`, then sealed `ready` both ways). Only after mutual
-    `ready` does the desktop mark the window authenticated and emit `Paired`.
-  - `0x7f || reason` (≤128 UTF-8 bytes): readable error before close; the
-    message is truncated only on a UTF-8 character boundary so multibyte text
-    cannot panic.
-- **Session channel**: after mutual `ready`, the connection stays open as an
-  authenticated JSON channel over `Session` sealed frames. `{"type":"ping","id":"…"}`
-  is answered with `{"type":"pong","id":"…"}`; unknown types are ignored and
-  idle connections expire. This proves the framed secure transport but is not
-  a calls/messages/recordings implementation.
-- **Clean shutdown**: `LanServer::shutdown()` stops listener/beacon/connection
-  threads and joins them; connection reads use short timeout slices so shutdown
-  does not wait for the full idle timeout.
-
-### Paired record persistence boundary
-
-The LAN module emits `LanEvent::Paired { peer_id, source, psk }` only after the
-peer's authenticated `ready` frame succeeds and the pairing window transitions
-to `Authenticated` (which also proves the phone received the desktop's
-confirmation / link reply). `src-tauri` handles that event by building a
-`PairRecord` and saving it through the injected `PairStore` trait
-(`KeychainStore` in production, `MemoryPairStore` in tests). Failed PAKE/link/
-ready handshakes emit `PairingFailed` and never emit `Paired` or touch the
-store. Store failures are reported in the UI/event (`saved: false` plus a
-readable message) instead of faking persistence.
-
-Persistence is serialized: `AppState` has a dedicated `store_ops` mutex that
-covers every `PairStore` save/delete plus the runtime-id and tombstone checks.
-A `Paired` event verifies the runtime is still current and that the peer was
-not unpaired inside that serialized section before writing; a begin/cancel/
-unpair cannot mutate the runtime check in between. After a blocking save, the
-runtime is re-checked and a record written while the window expired/dropped is
-deleted. `unpair` marks a per-runtime tombstone and removes/closes the active
-session before/when the store delete runs, so an in-flight save cannot
-re-create the record and the TCP session is still closed even if the delete or
-index repair fails (the command still returns the error honestly). Pairing
-events are also scoped by runtime id so a connection from an old window cannot
-persist after a new code is generated. `LanServer::shutdown()` joins are always
-performed outside the lifecycle/inner/state mutexes to avoid deadlock with LAN
-event threads.
-
-The keychain stores one record per peer under service `app.ezcall.desktop`
-(account `pair:<peer>`) and a public peer-id index under `pairs:index` so
-`paired_devices` can list metadata without exposing secrets in its return
-value. `pairing_unpair` deletes the record and index entry and closes an active
-session for that peer. Save/delete/index read-modify-write is protected by a
-process-local mutex in `keychain.rs` (not a cross-process lock). `save` reads
-any prior credential before overwriting: on index write failure it restores the
-prior record exactly, and for a new peer it only deletes the newly written
-credential. `delete` removes the credential then repairs the index; if index
-repair fails, `load`/`list` still reject/skip mismatched or missing records so
-stale index entries are filtered, and a later delete repairs the index.
-Record load verifies `record.peer == peer_id`, and list skips stale/mismatched/
-corrupt entries. Peer ids are consistently validated across LAN, keychain,
-store and commands as `1..=128` UTF-8 bytes with no control characters.
-Different secrets under the same display peer name are rejected with a readable
-`DuplicatePeer` error instead of silently overwriting the earlier device;
-re-saving the identical secret is idempotent. Because the protocol carries only
-a display name (no stable device id yet), re-pairing a phone under a name that
-already exists requires unpairing it first.
-
-`paired_devices` currently loads each indexed record to verify `record.peer`
-and read `created_at_ms`; at prototype scale (max 256 indexed peers) this is
-acceptable, and storing public metadata directly in the index to avoid loading
-secrets is a future optimization. Keychain I/O and LAN server shutdown in Tauri
-commands run on Tauri's blocking worker pool (`spawn_blocking`) instead of the
-UI/async thread; locks are never held across an `.await`, and capabilities are
-unchanged.
-
-## Pairing UX
-
-1. On app start or **New code**, the desktop creates a fresh window and starts
-   the LAN listener/beacon with an ephemeral TCP port.
-2. The card shows the QR (`xcall:v1:<secret>`), separate 6-digit code,
-   180-second countdown, remaining attempts, session-nonce fingerprint, the
-   actual private `IP:port` endpoint(s) for manual entry, and the UDP discovery
-   status.
-3. Android Sender either discovers the UDP beacon (or enters the endpoint
-   manually for `0x10` nonce), scans the QR (holding the 256-bit secret) or the
-   user enters the 6 digits (SPAKE2 over the LAN connection). Both paths accept
-   **one** peer.
-4. Failed QR/session attempts and wrong/malformed code finishes consume one of
-   five attempts; the fifth failure locks the window. Expiry and lockout both
-   require generating a new window/credential. The current window is cancelled
-   and its secret zeroized when replaced.
-5. QR, code, nonce and beacon data are exposed **only while `Waiting`**. On
-   `Confirming` credentials are hidden but the window is not terminal; on
-   `Authenticated`, `Expired` or `Locked` the protocol window zeroizes secret,
-   code and nonce immediately. Tauri returns terminal fields `None` (confirming
-   also returns no credential fields) and the frontend clears the QR SVG, code
-   and nonce from the DOM. Poll responses are generation/sequence-guarded so
-   stale responses cannot restore credentials or overwrite a newer window.
-   The frontend keeps polling while `confirming`, shows `Confirming secure
-   link…` rather than `Paired`, and only renders `Paired` when the view is
-   `authenticated` with non-empty `pairedPeer` and a `saved` boolean; countdown/
-   label text is explicit for `confirming`/`authenticated`/`locked`/`expired`/
-   `idle`. Expired/locked windows stop and drop the LAN server; an authenticated
-   session stays available for its authenticated ping channel until the next
-   begin/cancel/unpair.
-6. The **Paired devices** card lists keychain-backed peers and provides
-   **Unpair**. Tauri emits `pairing-event` (`paired` with `saved` and message, or
-   `pairing_failed`) and the UI also polls; notices show readable errors such as
-   a missing keychain or listener failure. Pairing is shown as complete only
-   after mutual ready and the persistence attempt reports its outcome.
-
-### Short-code / PAKE security notes
-
-- A 6-digit code is only ~20 bits. Rate limiting (5 attempts), a short TTL
-  (180 s), single-use acceptance and a fresh window per attempt are mandatory.
-- SPAKE2 is a PAKE: a passive LAN observer cannot test code guesses offline
-  from the transcript; an active peer gets one online guess per handshake.
-- **Prototype-only timing limitation:** `spake2` 0.4 and its Curve25519
-  arithmetic are not audited here as constant-time. Do not claim side-channel
-  resistance. Before production, swap in or audit a constant-time PAKE such as
-  SPAKE2+ (RFC 9383) over P-256.
-- The window still has a global 5-attempt lockout shared by all LAN peers, so
-  multiple LAN peers (or a network attacker changing source addresses) could
-  still burn attempts; per-source blocking (3 failures) and per-source
-  connection/frame caps bound a single peer but the transport is not a
-  distributed DoS defense. Per-source attempt budgets would be needed before
-  production.
-- The nonce is public discovery data, not a secret; it binds PAKE identities
-  and prevents cross-session replay.
-- For manual entry, consider 8+ alphanumeric characters if long-lived
-  credentials are ever accepted; QR remains the 256-bit path.
+The original `pairing_begin`, `pairing_status`, `pairing_cancel`,
+`paired_devices`, `pairing_unpair` commands remain for the tested LAN
+prototype/manual tooling; the UI does not call them.
 
 ## Security model
 
-- **No secrets committed.** Pairing secrets exist in memory only while a
-  window is open, are hidden from callers outside `Waiting`, and are zeroized
-  on `Authenticated`/`Expired`/`Locked` and on drop/replacement. While
-  `Confirming` the secret/code/nonce are retained but hidden only so a failed
-  link attempt can return to `Waiting` (expiry still zeroizes them). Discovery
-  packets and the peer index contain no secrets.
-- **Keychain persistence**: `keychain.rs` stores versioned JSON records
-  (Base64url secret, optional `next` rotation key) per peer via `keyring`:
-  Linux Secret Service over D-Bus, macOS Keychain, Windows Credential Manager.
-  Peer ids must be `1..=128` UTF-8 bytes with no control characters;
-  `PairRecord::new`/`encode`/`decode` reject invalid peers or malformed `next`
-  keys; `save` requires `record.peer == peer_id` before touching the OS.
-  Secret-bearing keychain strings and decoded buffers use `Zeroizing`. Unit
-  tests inject `MemoryPairStore`/a fake keychain backend and never access the
-  real OS keychain.
-- **Zeroization coverage and gaps:** `DerivedKeys` derives
-  `Zeroize`/`ZeroizeOnDrop`; `derive_keys` wipes temporary salt/PRK buffers;
-  `Session::from_keys` wipes the `DerivedKeys` struct after copying; session
-  and audio keys wipe on drop; pairing secret/code/nonce clear on terminal
-  states; `PairingWindow` accessors return `Zeroizing<String>` for QR payload,
-  code display and nonce text; `parse_qr` decodes into `Zeroizing<Vec<u8>>` and
-  `verify_qr` wraps its parsed candidate; `PairRecord::encode` zeroizes the
-  temporary Base64url strings in its wire document and `decode` zeroizes its
-  wire copies; keychain raw/encoded values use `Zeroizing`;
-  `LanEvent::Paired` zeroizes its PSK on drop; `PairRecord` zeroizes on drop;
-  Tauri's `PairingView` credential/QR fields (`code`, `nonce`, `qr_svg`) are
-  `Zeroizing<String>` and wipe on backend drop.
-  Remaining gaps we cannot fully control: Tauri IPC JSON serialization copies,
-  the webview's JavaScript strings and DOM nodes/SVG needed to display the QR
-  and code, the `ShortCodeAccepted` PSK copied into the LAN event before the
-  event drops, `spake2::Spake2` (does not implement `Zeroize`; dropped without
-  guaranteed wipe; slot nonces are public), `hkdf` internal HMAC state, serde/
-  JSON parse allocations, `keyring`/OS keychain/Secret Service internals, and
-  compiler copies/registers. Zeroization here is best-effort defense in depth,
-  not a guarantee against heap inspection or a compromised OS.
-- **Monotonic TTL:** `PairingWindow` requires monotonic milliseconds;
-  `SharedPairing` anchors `Instant` at window creation and computes
-  `created_at_ms + elapsed`, so wall-clock changes cannot extend or shorten a
-  window server-side. The frontend countdown uses wall-clock `expiresAtMs` for
-  display only; backend enforcement is monotonic.
-- **CSP** (`tauri.conf.json`, unchanged): `default-src 'self'; script-src
-  'self'; style-src 'self'; img-src 'self' data:; connect-src ipc:
-  http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none';
-  frame-ancestors 'none'`. No inline scripts/styles, no remote content.
-- **Minimal capabilities** (`capabilities/default.json`, unchanged): only the
-  `main` window and `core:default` (window/event plumbing). No fs, shell, HTTP,
-  dialog, opener, updater or remote URL permissions. App commands exposed:
-  `pairing_begin`, `pairing_status`, `pairing_cancel`, `paired_devices`,
-  `pairing_unpair`.
-- **Network hardening**: only private/link-local IPv4 bind/source addresses
-  (loopback only in tests); framed size limits; connection caps and per-source
-  rate/failure blocks with pruned/bounded per-source state; one absolute
-  handshake deadline from accept across all stages and writes; one `0x10`
-  nonce request per connection; UTF-8-safe error truncation; consistent peer-id
-  validation; constant-time proof/MAC/tag comparisons; session closes on any
-  auth/counter failure; stream bytes are bounded and malformed frames reject.
-- **Production signing/packaging is separate.** Bundling is disabled
-  (`bundle.active = false`); code signing, notarization, installer hardening
-  and update signing are out of scope.
+- **Minimal Tauri surface:** only the `main` window and `core:default` are
+  granted; no fs, shell, HTTP, dialog, opener or updater plugins. No new
+  plugins/capabilities were added. Recording bytes cross IPC as a raw
+  `ArrayBuffer` response from a dedicated command instead of exposing a
+  filesystem capability.
+- **CSP unchanged:** `default-src 'self'; script-src 'self'; style-src
+  'self'; img-src 'self' data:; font-src 'self'; connect-src ipc:
+  http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action
+  'none'; frame-ancestors 'none'`. Scripts and styles are external files; no
+  remote content.
+- **No dynamic HTML injection:** the frontend never uses `innerHTML`,
+  `outerHTML`, `insertAdjacentHTML`, `eval` or `new Function`; dynamic
+  content is built with DOM nodes and `textContent`. No inline handlers or
+  scripts.
+- **Input validation:** pairing payload/secret validation happens in both
+  the frontend helper and backend (`xcall:v1:` + strictly canonical 43-char
+  Base64url), phone numbers/message bodies/DTMF are validated before IPC and
+  again by the core, IDs are bounded/checked for control characters, device
+  fields are sanitized, and query limits/offsets are clamped.
+- **Secrets:** pairing secrets live in the keychain only after a verified
+  handshake; the paste field is cleared after pairing starts; vault key and
+  keychain record copies use `Zeroizing`/drop zeroization where the platform
+  APIs allow. Webview strings, IPC serialization, OS keyring internals and
+  compiler copies remain best-effort gaps as with the LAN prototype.
+- **No secret logs:** the desktop host does not log secrets or message
+  contents; event payloads omit SMS bodies/addresses for received SMS
+  notifications and status DTOs omit rows.
+- **Network:** BLE GATT only for control; LAN recording fetch accepts only
+  private/link-local IPv4 endpoints (loopback only via test config).
 
-## Transports
+## Test and check commands
 
-| Transport | Status | Notes |
-| --- | --- | --- |
-| LAN (same Wi-Fi / private network) | **Implemented prototype** | TCP listener on private/link-local IPv4 interfaces with ephemeral port, UDP discovery beacon (version/name/port/nonce), framed v1 P-256 handshake, SPAKE2 short-code handshake with a pending confirmation stage until mutual `ready`, `Session` sealed `ready`/`ping` channel, serialized keychain persistence boundary. |
-| Android hotspot | Same LAN layer | Desktop binds its private interface; Android connects to the desktop endpoint over the hotspot subnet. Manual IP:port fallback uses `0x10`/`0x11` for the nonce. No BLE peripheral assumption. |
-| Internet WebRTC relay | Later | Reuse the same v1 handshake/session over an encrypted DataChannel; signaling room sees only opaque ids/ciphertext. Not implemented. |
-
-There is no common BLE peripheral for desktop, so BLE GATT transport is out of
-scope; calls/audio over BLE are not planned for desktop.
-
-## Run, test, build
-
-Tested from `desktop/` with Rust 1.100.1:
+Run from `desktop/`:
 
 ```sh
-cd desktop
+# All Rust workspace tests: protocol + receiver core + desktop Tauri state/DTOs
+cargo test --locked --workspace
 
-# Protocol crate (no Tauri/webkit needed) — 47 tests
-cargo test -p ezcall-protocol --offline
-
-# Tauri app library tests — 21 tests (state, persistence boundary, views, store/keychain)
-cargo test -p ezcall-desktop --lib --offline
-
-# Frontend state/polling gate tests — 8 tests (no npm install needed)
-node --test tests/pairing-gate.test.mjs
+# Clippy on all targets
+cargo clippy --locked --workspace --all-targets
 
 # Formatting check
 cargo fmt --all -- --check
 
-# Compile-check the Tauri shell (needs webkit2gtk-4.1 / GTK 3 on Linux)
-cargo check -p ezcall-desktop --offline
+# Compile-check the Tauri shell (Linux needs webkit2gtk-4.1 / GTK 3)
+cargo check --locked -p ezcall-desktop
+
+# Desktop library tests only
+cargo test --locked -p ezcall-desktop --lib
+
+# Frontend pure-helper + retained pairing-gate tests (Node 22+, no npm install needed)
+node --test tests/*.test.mjs
 ```
 
 Current environment results:
 
-- `cargo test -p ezcall-protocol --offline`: **47 passed** (2 LAN unit tests
-  + 10 vector tests + 14 pairing tests + 21 LAN integration tests). Vectors read
-  from `../tests/protocol-v1.json` and `../tests/protocol-scenario.json`. LAN
-  tests cover private-IP filtering and non-LAN bind refusal, beacon privacy/no
-  secrets, QR handshake + paired event + ping/pong, wrong-key rejection and
-  attempt consumption, manual-info + SPAKE2 short-code flow, pending
-  confirmation stage, PAKE link/ready failures returning to Waiting with
-  `PairingFailed`, wrong code rejection, busy slot isolation, distinct
-  loopback-source slot isolation, handshake absolute deadline/single-info-request
-  loop prevention, source rate/blocking/recovery, total and per-source
-  connection caps, malformed/oversized frames/unknown tags, expiry and lockout,
-  idle expiry, wrong-QR drop accounting, UTF-8-safe error truncation, and
-  per-connection frame flooding.
-- `cargo test -p ezcall-desktop --lib --offline`: **21 passed** (protocol
-  view gating, monotonic elapsed mapping, keychain record/index validation,
-  failure-injected keychain rollback/delete/mismatch/duplicate tests, concurrent
-  index save/delete, in-memory store round trip/list/delete/duplicate/mismatch,
-  loopback listener start with real endpoint, QR persistence only after
-  authenticated ready, failed handshake no persistence/no paired event, stale
-  runtime-id/tombstone save rejection, concurrent save/unpair serialization,
-  keychain failure reporting, unpair closing an active session even when delete
-  fails, unpair/cancel/replace server).
-- `node --test tests/pairing-gate.test.mjs`: **8 passed** (stale-response gate
-  plus confirming polling, paired-view metadata gating and terminal countdown
-  text mapping).
+- `cargo test --locked --workspace`: **124 passed** total (including 1 doc
+  test), including
+  - `ezcall-desktop` library: **36 passed** (keychain vault-key/replace and
+    persistence tests, old LAN prototype boundary tests, receiver service
+    storage/scan/pair/auto-connect/auto-reconnect/forget/shutdown tests,
+    stale-connect/device-id tests, paginated DTO query tests and event mapping
+    tests).
+  - `ezcall-receiver`: **40 passed** + 1 doc test (core unit/regression tests,
+    engine, model, net, store, transport).
+  - `ezcall-protocol`: **47 passed** (wire/vectors, pairing, LAN).
+- `cargo clippy --locked --workspace --all-targets`: clean (no warnings).
 - `cargo fmt --all -- --check`: clean.
-- `cargo check -p ezcall-desktop`: passed with Tauri 2.13.1 and
-  webkit2gtk 2.52.6 / GTK 3.24.41 present.
-- No `npm install` was attempted. `@tauri-apps/cli` is not installed in this
-  environment, so `tauri dev` / `tauri build` were not run.
+- `cargo check --locked -p ezcall-desktop`: passed with Tauri 2.13.1,
+  webkit2gtk 2.52.6 and GTK 3.24.41 present.
+- `node --test tests/*.test.mjs`: **17 passed** (9 receiver-model helper tests
+  + 8 retained pairing-gate tests).
 
-To run the desktop app locally on a workstation:
+## Manual test checklist
 
-```sh
-cd desktop
-npm install            # installs only @tauri-apps/cli (network required)
-npx tauri dev          # or install cargo-tauri and run `cargo tauri dev`
-```
+Use a disposable test pairing and a phone/computer you can re-pair.
 
-1. Start the app on the computer and phone on the same private Wi-Fi/hotspot.
-2. The desktop card shows one or more private `IP:port` endpoints and the UDP
-   beacon state (default UDP destination port 8765). If AP isolation blocks
-   broadcast, use the shown `IP:port` manually.
-3. Android connects over TCP to the endpoint (manual entry can ask for the
-   nonce with `0x10`), then either sends CentralHello with the scanned QR secret
-   or runs SPAKE2 with the 6-digit code, completes the link handshake, and
-   exchanges sealed `ready` JSON.
-4. On success the paired device appears in **Paired devices** and the record is
-   in the OS keychain. **Unpair** deletes it. Treat test pairings as disposable.
+1. **Startup / storage:** launch via `npx tauri dev` (or `cargo tauri dev`).
+   Confirm no storage banner; if the OS keychain/Secret Service is unavailable,
+   confirm a readable "Storage unavailable" banner and that **Retry storage**
+   recovers after unlocking the keychain.
+2. **Scan / permissions:** open Devices & Settings, press **Scan for Senders**.
+   Confirm adapter-off or denied-permission errors are readable, and that a
+   normal scan lists the Android Sender. Press **Stop scan** and confirm the
+   spinner/state stops.
+3. **Pair:** select the Sender, paste its `xcall:v1:` payload, pair. Confirm
+   the Sender shows the receiving side and the desktop status reaches
+   **Connected** after the handshake. Confirm the pairing appears in Saved
+   pairings and survives an app restart with auto-connect.
+4. **Security checks:** inspect the paste field is cleared after pairing; check
+   the app logs contain no secret/QR payload; confirm the webview has no
+   filesystem/shell permissions (capability file unchanged).
+5. **Sync/data:** complete an initial sync. Verify messages thread grouping,
+   search, open conversation, mark read/unread, mark all read, delete, and
+   send SMS from a conversation/new recipient (including a SIM selector if the
+   Sender exposes routes). Verify contacts search and Call/Message actions.
+6. **Calls:** place a call from the dialer (exercise SIM selection if
+   required), receive an incoming call and test ring panel/Answer/Decline/
+   Decline with SMS, End, Hold/Resume, Take control and DTMF on a managed
+   call. Confirm the "Call audio is not available on desktop yet" notice is
+   visible and no audio is played locally.
+7. **Recordings:** with a Sender recording available and both devices on the
+   same private LAN, load recordings, download one, confirm it plays or report
+   webview codec failure, and test Save copy.
+8. **Reconnect/forget:** turn phone Bluetooth off/on or walk out of range and
+   back. Confirm disconnect banner and bounded reconnect attempts; test manual
+   **Connect** and **Disconnect**. Use **Forget device** (two-step confirm) and
+   confirm both keychain pairing and local vault/recordings are gone.
+9. **Shutdown:** close the app while connected; confirm it exits cleanly and
+   the Sender sees disconnect; relaunch and confirm no stale lock/DB error.
 
-System prerequisites for Linux: Rust toolchain, `pkg-config`,
-`libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev` (or
-equivalent Tauri v2 deps), plus a running Secret Service (GNOME Keyring/KWallet)
-for keychain storage. On a headless session with no keychain, pairing still
-works in memory and reports a readable keychain save error instead of faking
-persistence.
+## Local setup notes
 
-## Limitations and blockers
-
-- **Android integration is not implemented in this change.** The Android Sender
-  still displays a QR for Receivers to scan; it does not yet:
-  - listen for/validate the desktop UDP discovery beacon or offer manual
-    endpoint entry with the `0x10` nonce request;
-  - act as the v1 central for "scan desktop" (use `CentralHello` with the
-    scanned QR secret over the framed TCP stream, verify the desktop's
-    `0x02 || s || mac`, send sealed `ready`);
-  - implement the desktop short-code client flow (SPAKE2 A-side with the
-    beacon/manual nonce, send `0x20` start, `0x22` finish with confirmation,
-    verify `0x23`, then run `CentralHello` with the derived PSK);
-  - send `"peer"` in its ready JSON so the desktop stores a friendly name
-    (without it the desktop falls back to `android-<ip>`);
-  - handle the desktop error frame `0x7f` and the secure ping channel.
-- **Paired reconnect is not wired yet.** App-paired records are persisted and
-  listed, but a future connection does not yet authenticate against the stored
-  keychain secret (QR/tag selection, rotation/rekey, stored-device handshake).
-  Because the ready frame carries only a display name, saving a different
-  secret under an existing peer name is rejected; unpair the old record first
-  to re-pair under the same name (or use distinct display names).
-- **Short-code PAKE is not constant-time audited** (SPAKE2 0.4 + Ed25519) and
-  the window has a global 5-attempt lockout; see the security notes above.
-- **Discovery is periodic UDP broadcast only.** There is no query responder or
-  mDNS; clients wanting automatic discovery must listen on UDP 8765 for beacon
-  JSON while a pairing window is open. Manual `IP:port` entry works without
-  discovery but still needs the nonce request for code pairing.
-- **Keychain runtime not exercised headlessly.** `KeychainStore` is wired into
-  the production state path, while unit tests use `MemoryPairStore` and an
-  injectable keychain backend for failure injection; a session without Secret
-  Service/D-Bus reports a readable save error. The index mutex is process-local
-  (not a cross-process lock), `delete` repairs the index but can leave a stale
-  filtered entry on index write failure until a later delete, and
-  `paired_devices` still loads each indexed record to verify metadata rather
-  than storing all metadata in the index. Zeroization is best-effort (Tauri IPC/
-  webview copies and OS keyring internals are outside our control); see the
-  security model gaps above.
-- **Secure message channel is ping/pong only.** Calls, messages, recordings,
-  sync, audio LAN/WebRTC, and their UI panels are still placeholders. The
-  existing `Session`/`AudioSeal` primitives can seal/open frames and match all
-  shared vectors, ready for the real event layer.
-- **Tauri CLI and packaging not verified.** No npm install/CLI in this
-  environment; bundle disabled; icon is a placeholder generated for config
-  validity. No signed installers.
-
-## Next steps
-
-1. Add the Android Sender flow: UDP beacon listener + manual IP:port nonce
-   request, "scan desktop" QR using `CentralHello`, SPAKE2 client from
-   `pake::ShortCodeClient`, ready `peer` field, and `0x7f` error handling/tests.
-2. Wire paired reconnect using stored keychain records (`matches_receiver_hello`
-   tags or explicit device selection), rotation (`Session::rotation_key`,
-   `"rekey":"1"`) and automatic disconnect on unpair.
-3. Add authenticated message envelopes/tests (sync, SMS/contact pages, calls)
-   on the existing ping channel and then build the calls/messages/recordings
-   panels; keep them clearly non-functional until implemented.
-4. Replace/audit SPAKE2 0.4 with a constant-time PAKE (e.g. SPAKE2+ over P-256),
-   add per-source attempt budgets outside the global lockout, and evaluate
-   WebRTC DataChannel transport for internet relay.
+- Linux prerequisites: Rust toolchain, `pkg-config`, `libwebkit2gtk-4.1-dev`,
+  `libgtk-3-dev`, plus a running Secret Service (GNOME Keyring/KWallet) and
+  BlueZ/Bluetooth permissions for real BLE.
+- `@tauri-apps/cli` is pinned in `package.json`/`package-lock.json`; network is
+  required for `npm ci`. No frontend bundler/build step is needed.
+- `bundle.active` remains false; packaging/signing is out of scope.

@@ -11,7 +11,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal class PairKey(context: Context) {
+class PairKey(context: Context) {
     private val preferences = context.getSharedPreferences("pair", Context.MODE_PRIVATE)
     private val store by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
 

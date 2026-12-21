@@ -102,7 +102,6 @@ enum RelayPasscodeStore {
         let now = Date()
         guard let file, let bytes = try? Data(contentsOf: file),
               let entries = try? JSONDecoder().decode([RelayPasscode].self, from: bytes) else { return [] }
-        excludeFromBackup(file)
         return RelayPasscode.latestBySource(entries.filter { now < $0.expiresAt })
     }
 

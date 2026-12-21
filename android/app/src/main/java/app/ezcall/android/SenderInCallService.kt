@@ -22,6 +22,7 @@ import android.telecom.VideoProfile
 import android.telephony.PhoneNumberUtils
 import android.telephony.TelephonyManager
 import java.util.UUID
+import app.ezcall.shared.R as SharedR
 
 @SuppressLint("MissingPermission")
 internal class SenderInCallService : InCallService() {
@@ -125,13 +126,13 @@ internal class SenderInCallService : InCallService() {
         val status = getString(if (ringing != null) R.string.s_native_incoming else R.string.s_native_ongoing)
         // A secure lock screen shows this version, without the caller's name or number.
         val lockScreen = Notification.Builder(this, channel)
-            .setSmallIcon(R.drawable.ic_call)
+            .setSmallIcon(SharedR.drawable.ic_call)
             .setContentTitle(getString(R.string.s_native_calls))
             .setContentText(status)
             .setCategory(Notification.CATEGORY_CALL)
             .build()
         val notice = Notification.Builder(this, channel)
-            .setSmallIcon(R.drawable.ic_call)
+            .setSmallIcon(SharedR.drawable.ic_call)
             .setContentTitle(callerName(this, call))
             .setContentText(status)
             .setCategory(Notification.CATEGORY_CALL)

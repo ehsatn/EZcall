@@ -7,7 +7,10 @@ use ezcall_guard::scoring::ScoringParams;
 use ezcall_guard::snapshot::{
     decode_snapshot, sha256_hex, verify_manifest_and_snapshot, SnapshotManifest,
 };
-use ezcall_guard::{build_app, unix_now, AppConfig, LogSink, RuntimeConfig, TrustedProxies};
+use ezcall_guard::{
+    build_app, unix_now, AppConfig, Db, LogSink, ReportInput, ReportKind, RuntimeConfig,
+    TrustedProxies,
+};
 use futures_util::future::join_all;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
@@ -1480,6 +1483,215 @@ async fn custom_method_is_logged_as_other_without_phone_like_token() {
         .expect("request log present");
     assert_eq!(request_log["method"], "OTHER");
     assert_eq!(request_log["path"], "/health");
+}
+
+#[tokio::test]
+async fn report_bearer_auth_is_optional_and_checked_before_body() {
+    let open = server();
+    let (status, _, _) = send(
+        &open.app,
+        report_req(
+            "+989120000020",
+            "spam",
+            Some("open-report-key"),
+            json!({}),
+            "203.0.113.60",
+        ),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "unset token keeps existing open behavior"
+    );
+
+    let token = "report-token-secret";
+    let secure = build_server_with_report_token(token);
+    let bearer = format!("Bearer {token}");
+
+    let missing = request(
+        "POST",
+        "/v1/report",
+        Some(json_body(
+            &json!({ "number": "+989120000021", "kind": "spam", "note": "private note" }),
+        )),
+        &[
+            ("content-type", "application/json"),
+            ("idempotency-key", "secure-1"),
+            ("x-forwarded-for", "203.0.113.61"),
+        ],
+    );
+    let (status, headers, body) = send(&secure.app, missing).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(headers.get("www-authenticate").unwrap(), "Bearer");
+    assert_eq!(parse(&body)["error"], "unauthorized");
+    assert!(!String::from_utf8_lossy(&body).contains("private note"));
+
+    // Invalid auth is rejected before JSON extraction or the body-size limit.
+    let oversized = json_body(&json!({
+        "number": "+989120000022",
+        "kind": "spam",
+        "note": "x".repeat(70 * 1024),
+    }));
+    let wrong = request(
+        "POST",
+        "/v1/report",
+        Some(oversized.clone()),
+        &[
+            ("content-type", "application/json"),
+            ("idempotency-key", "secure-2"),
+            ("authorization", "Bearer wrong"),
+            ("x-forwarded-for", "203.0.113.62"),
+        ],
+    );
+    let (status, _, _) = send(&secure.app, wrong).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let oversized_authed = request(
+        "POST",
+        "/v1/report",
+        Some(oversized),
+        &[
+            ("content-type", "application/json"),
+            ("idempotency-key", "secure-3"),
+            ("authorization", bearer.as_str()),
+            ("x-forwarded-for", "203.0.113.63"),
+        ],
+    );
+    let (status, _, _) = send(&secure.app, oversized_authed).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+
+    let valid = request(
+        "POST",
+        "/v1/report",
+        Some(json_body(
+            &json!({ "number": "+989120000023", "kind": "spam" }),
+        )),
+        &[
+            ("content-type", "application/json"),
+            ("idempotency-key", "secure-4"),
+            ("authorization", bearer.as_str()),
+            ("x-forwarded-for", "203.0.113.64"),
+        ],
+    );
+    let (status, _, body) = send(&secure.app, valid).await;
+    assert_eq!(status, StatusCode::OK);
+    let parsed = parse(&body);
+    assert_eq!(parsed["ok"], true);
+    assert_eq!(parsed["duplicate"], false);
+}
+
+#[tokio::test]
+async fn configured_startup_retention_prunes_old_reports_but_keeps_recent() {
+    let path = unique_path("api-retention");
+    let now = unix_now();
+    let scoring = ScoringParams::default();
+    {
+        let db = Db::open(&path, 2, now).unwrap();
+        let old = ReportInput {
+            report_key: "old-report".into(),
+            number: "+989120000030".into(),
+            kind: ReportKind::Spam,
+            label: None,
+            category: None,
+            note: Some("old private note".into()),
+        };
+        let recent = ReportInput {
+            report_key: "recent-report".into(),
+            number: "+989120000031".into(),
+            kind: ReportKind::NotSpam,
+            label: None,
+            category: None,
+            note: Some("recent private note".into()),
+        };
+        db.submit_report(&old, now - 40 * 86_400, &scoring).unwrap();
+        db.submit_report(&recent, now - 86_400, &scoring).unwrap();
+    }
+    let app_config = AppConfig::new(
+        Some(ADMIN),
+        Some(SEED_HEX),
+        scoring,
+        TokenBucketLimiter::new(100.0, 1.0, 1_000),
+        TokenBucketLimiter::new(100.0, 1.0, 1_000),
+        TokenBucketLimiter::new(100.0, 1.0, 1_000),
+        TokenBucketLimiter::new(100.0, 1.0, 1_000),
+        true,
+        Duration::from_secs(15),
+    )
+    .unwrap()
+    .with_report_retention(30 * 86_400, 3_600);
+    let runtime = RuntimeConfig {
+        host: "127.0.0.1".into(),
+        port: 0,
+        db_path: path.clone(),
+        pool_size: 4,
+        max_connections: 1024,
+        header_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(15),
+        shutdown_timeout: Duration::from_secs(10),
+        db_checkout_timeout: Duration::from_millis(5_000),
+        app: app_config,
+    };
+    let app = build_app(&runtime, now).unwrap();
+    drop(app);
+    let db = Db::open(&path, 1, now).unwrap();
+    let conn = db.checkout().unwrap();
+    let count: i64 = conn
+        .query_row("SELECT count(*) FROM reports", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+    let old_count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM reports WHERE report_key = 'old-report'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(old_count, 0);
+    let kept_note: String = conn
+        .query_row(
+            "SELECT note FROM reports WHERE report_key = 'recent-report'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept_note, "recent private note");
+    drop(conn);
+    drop(db);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+}
+
+fn build_server_with_report_token(report_token: &str) -> TestServer {
+    let path = unique_path("api-report-auth");
+    let app_config = AppConfig::new(
+        Some(ADMIN),
+        Some(SEED_HEX),
+        ScoringParams::default(),
+        TokenBucketLimiter::new(10_000.0, 10_000.0, 10_000),
+        TokenBucketLimiter::new(10_000.0, 10_000.0, 10_000),
+        TokenBucketLimiter::new(10_000.0, 10_000.0, 10_000),
+        TokenBucketLimiter::new(10_000.0, 10_000.0, 10_000),
+        true,
+        Duration::from_secs(15),
+    )
+    .unwrap()
+    .with_report_token(Some(report_token));
+    let runtime = RuntimeConfig {
+        host: "127.0.0.1".into(),
+        port: 0,
+        db_path: path.clone(),
+        pool_size: 4,
+        max_connections: 1024,
+        header_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(15),
+        shutdown_timeout: Duration::from_secs(10),
+        db_checkout_timeout: Duration::from_millis(5_000),
+        app: app_config,
+    };
+    let app = build_app(&runtime, unix_now()).unwrap();
+    TestServer { app, path }
 }
 
 #[tokio::test]

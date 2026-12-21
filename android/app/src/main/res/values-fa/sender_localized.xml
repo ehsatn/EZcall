@@ -185,4 +185,8 @@
     <string name="s_recording_busy">تماس دیگری در حال ضبط است. ابتدا آن را متوقف کنید.</string>
     <string name="s_recording_missing">این ضبط دیگر روی گوشی نیست.</string>
     <string name="s_recording_need_wifi">برای انتقال این ضبط، هر دو گوشی را به یک Wi-Fi وصل کنید.</string>
+    <string name="s_recordings_loading">در حال بارگذاری ضبط‌ها…</string>
+    <string name="s_recordings_load_failed">ضبط‌های ذخیره‌شده روی این گوشی باز نشد.</string>
+    <string name="s_recordings_retry">تلاش دوباره</string>
+    <string name="s_recording_delete_failed">حذف این ضبط انجام نشد.</string>
 </resources>

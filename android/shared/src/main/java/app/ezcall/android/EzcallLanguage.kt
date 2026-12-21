@@ -34,25 +34,25 @@ class EzcallApplication : Application() {
     }
 }
 
-internal fun Context.ezcallContext(): Context {
+fun Context.ezcallContext(): Context {
     val locales = if (Build.VERSION.SDK_INT < 33) AppCompatDelegate.getApplicationLocales()
         else LocaleManagerCompat.getApplicationLocales(this)
     val locale = locales[0]?.takeIf { it.language in languages } ?: Locale.ENGLISH
     return createConfigurationContext(Configuration(resources.configuration).apply { setLocale(locale) })
 }
 
-internal fun Context.phoneClockContext(): Context {
+fun Context.phoneClockContext(): Context {
     val systemLocale = LocaleManagerCompat.getSystemLocales(this)[0] ?: return this
     val current = resources.configuration
     if (current.locales[0] == systemLocale) return this
     return createConfigurationContext(Configuration(current).apply { setLocale(systemLocale) })
 }
 
-internal fun AppCompatActivity.languageName() =
+fun AppCompatActivity.languageName() =
     languages.getValue(resources.configuration.locales[0].language
         .takeIf { it in languages } ?: "en")
 
-internal fun AppCompatActivity.showEzcallLanguage(title: String) {
+fun AppCompatActivity.showEzcallLanguage(title: String) {
     val tags = languages.keys.toList()
     val labels = tags.map(languages::getValue).toTypedArray()
     val current = tags.indexOf(resources.configuration.locales[0].language).coerceAtLeast(0)

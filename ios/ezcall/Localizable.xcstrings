@@ -5027,7 +5027,12 @@
     "Unknown caller": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "تماس‌گیرندهٔ ناشناس"}}}},
     "Incoming": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "ورودی"}}}},
     "SIM %d": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "سیم‌کارت %d"}}}},
-    "Recordings stay on the Sending phone until downloaded over the same Wi-Fi.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "ضبط‌ها تا زمانی که روی همان Wi-Fi دانلود نشوند، روی گوشی فرستنده باقی می‌مانند."}}}}
+    "Recordings stay on the Sending phone until downloaded over the same Wi-Fi.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "ضبط‌ها تا زمانی که روی همان Wi-Fi دانلود نشوند، روی گوشی فرستنده باقی می‌مانند."}}}},
+    "Connection": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Connection"}},"fa":{"stringUnit":{"state":"translated","value":"اتصال"}}}},
+    "Sharing": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Sharing"}},"fa":{"stringUnit":{"state":"translated","value":"اشتراک‌گذاری"}}}},
+    "Advanced": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Advanced"}},"fa":{"stringUnit":{"state":"translated","value":"پیشرفته"}}}},
+    "Privacy Policy": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Privacy Policy"}},"fa":{"stringUnit":{"state":"translated","value":"حریم خصوصی"}}}},
+    "About": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"About"}},"fa":{"stringUnit":{"state":"translated","value":"درباره برنامه"}}}}
   },
   "version": "1.0"
 }

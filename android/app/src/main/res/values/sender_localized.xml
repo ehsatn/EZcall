@@ -185,4 +185,8 @@
     <string name="s_recording_busy">Another call is being recorded. Stop it first.</string>
     <string name="s_recording_missing">That recording is no longer on this phone.</string>
     <string name="s_recording_need_wifi">Connect both phones to the same Wi-Fi to transfer this recording.</string>
+    <string name="s_recordings_loading">Loading recordings…</string>
+    <string name="s_recordings_load_failed">Could not open saved recordings on this phone.</string>
+    <string name="s_recordings_retry">Try again</string>
+    <string name="s_recording_delete_failed">Could not delete this recording.</string>
 </resources>

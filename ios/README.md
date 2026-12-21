@@ -2,7 +2,7 @@
 
 [Download EZcall on the App Store](https://apps.apple.com/app/id6839342016).
 
-Source builds target iOS and iPadOS 16 or later. Calls and Messages each use the full app window. Liquid Glass is available on iOS and iPadOS 26 or later. Use Xcode 26 or later on macOS to build. Open `ezcall.xcodeproj` and select the same signing team for ezcall and ezcallWidgets. Set the project’s `EZCALL_BUNDLE_IDENTIFIER` build setting to a bundle ID belonging to that team. The widget target uses that ID with the `.widgets` suffix. Register the App Group with the `group.` prefix followed by `EZCALL_BUNDLE_IDENTIFIER` and enable it in both targets’ provisioning profiles. Select a physical iPhone or iPad to try Bluetooth and QR scanning. If the live scanner is unavailable, choose a saved image of the Sender’s QR code.
+Source builds target iOS and iPadOS 16 or later. Calls and Messages each use the full app window. Liquid Glass is available on iOS and iPadOS 26 or later. Use Xcode 27 or later on macOS to build (CI verifies the iOS 27 SDK). Open `ezcall.xcodeproj` and select the same signing team for ezcall and ezcallWidgets. Set the project’s `EZCALL_BUNDLE_IDENTIFIER` build setting to a bundle ID belonging to that team. The widget target uses that ID with the `.widgets` suffix. Register the App Group with the `group.` prefix followed by `EZCALL_BUNDLE_IDENTIFIER` and enable it in both targets’ provisioning profiles. Select a physical iPhone or iPad to try Bluetooth and QR scanning. If the live scanner is unavailable, choose a saved image of the Sender’s QR code.
 
 From the repository root, check that the app builds without device signing.
 

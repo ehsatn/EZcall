@@ -2,14 +2,20 @@
   "name": "ezcall-desktop",
   "private": true,
   "version": "0.1.0",
-  "description": "EZcall desktop pairing prototype (Tauri v2)",
+  "description": "EZcall desktop Receiver (Tauri v2)",
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
-    "test:protocol": "cargo test -p ezcall-protocol",
-    "test:frontend": "node --test tests/pairing-gate.test.mjs"
+    "test:protocol": "cargo test --locked -p ezcall-protocol",
+    "test:receiver": "cargo test --locked -p ezcall-receiver",
+    "test:desktop": "cargo test --locked -p ezcall-desktop --lib",
+    "test:frontend": "node --test tests/*.test.mjs",
+    "test": "node --test tests/*.test.mjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.0.0"
+    "@tauri-apps/cli": "2.13.1"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

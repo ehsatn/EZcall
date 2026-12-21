@@ -14,6 +14,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   MAVEN_CENTRAL_MIRROR: https://maven-central.storage-download.googleapis.com/maven2/
 
@@ -21,7 +25,7 @@ jobs:
   verify:
     name: Android verification
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: android
@@ -45,11 +49,17 @@ jobs:
           packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
           log-accepted-android-sdk-licenses: false
 
-      - name: Build, test and lint Android apps
+      - name: Build, test and lint Android apps and shared library
         run: |
           bash ./gradlew --no-daemon \
             :app:assembleDebug :app:testDebugUnitTest :app:lintDebug \
-            :receiver:assembleDebug :receiver:testDebugUnitTest :receiver:lintDebug :receiver:lintPlayRelease
+            :receiver:assembleDebug :receiver:testDebugUnitTest :receiver:lintDebug :receiver:lintPlayRelease \
+            :shared:assembleDebug :shared:testDebugUnitTest :shared:lintDebug :shared:compileDebugAndroidTestKotlin
+
+      - name: Dry-run unsigned release builds
+        run: |
+          bash ./gradlew --no-daemon \
+            :app:assembleRelease :receiver:assembleRelease :receiver:bundlePlayRelease
 
       - name: Report lint errors
         if: failure()
@@ -72,7 +82,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [30, 31, 36]
+        api: [30, 31, 33, 34, 35, 36]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -102,7 +112,7 @@ jobs:
           disable-animations: true
           working-directory: android
           script: >-
-            bash ./gradlew --no-daemon --max-workers=1 :app:connectedDebugAndroidTest :receiver:connectedDebugAndroidTest
+            bash ./gradlew --no-daemon --max-workers=1 :app:connectedDebugAndroidTest :receiver:connectedDebugAndroidTest :shared:connectedDebugAndroidTest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

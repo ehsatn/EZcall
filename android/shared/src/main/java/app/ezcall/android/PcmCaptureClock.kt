@@ -5,7 +5,7 @@ import android.media.AudioTimestamp
 import android.os.SystemClock
 
 /** Maps the end of each PCM read onto elapsed realtime, before encoding and transport queues. */
-internal class PcmCaptureClock(private val sampleRate: Int = Opus.SAMPLE_RATE) {
+class PcmCaptureClock(private val sampleRate: Int = Opus.SAMPLE_RATE) {
     private val timestamp by lazy { AudioTimestamp() }
     private var nextPoll = 0L
     private var position = 0L

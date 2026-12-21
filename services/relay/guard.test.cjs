@@ -34,11 +34,31 @@ test('challenge and signed socket ticket each work once and only for the chosen 
   const {nonce}=g.challenge(id,ip)
   const {ticket}=await g.issue({id,nonce,auth},ip)
   await assert.rejects(g.issue({id,nonce,auth},ip))
-  assert.equal(await g.redeem(ticket,'EZ r '+room),null)
-  assert.equal(await g.redeem(ticket,'EZ s '+'0'.repeat(64)),null)
-  assert.ok(await g.redeem(ticket,auth))
-  assert.equal(await g.redeem(ticket,auth),null)
+  assert.deepEqual(await g.redeem(ticket,'EZ r '+room),{status:401})
+  assert.deepEqual(await g.redeem(ticket,'EZ s '+'0'.repeat(64)),{status:401})
+  assert.ok((await g.redeem(ticket,auth)).device)
+  assert.deepEqual(await g.redeem(ticket,auth),{status:401})
   assert.equal(await verifyTicket(ticket,auth),null)
+})
+test('redeem rate limits before consuming the ticket replay marker',async t=>{
+  const g=fixture(t)
+  const tickets=[]
+  for(let i=0;i<21;i++){
+    const {ticket}=await g.issue({id,nonce:g.challenge(id,ip).nonce,auth},ip)
+    tickets.push(ticket)
+  }
+  let device
+  for(let i=0;i<20;i++){
+    const result=await g.redeem(tickets[i],auth)
+    assert.ok(result.device)
+    device ??= result.device
+    assert.equal(result.device,device)
+  }
+  assert.deepEqual(await g.redeem(tickets[20],auth),{status:429})
+  // The rate-limited call did not burn the ticket: after the window resets it redeems once.
+  g.run('UPDATE limits SET expires=0')
+  assert.equal((await g.redeem(tickets[20],auth)).device,device)
+  assert.deepEqual(await g.redeem(tickets[20],auth),{status:401})
 })
 test('unverified installation, incorrect role and stale nonce get no ticket',async t=>{
   const g=fixture(t,true)
@@ -74,7 +94,7 @@ for(const platform of ['android','ios'])test(platform+' receiver signs a fresh c
   }
   const receive='EZ r '+room
   const {ticket}=await request(receive,1)
-  assert.ok(await g.redeem(ticket,receive))
+  assert.ok((await g.redeem(ticket,receive)).device)
   if(apple)await assert.rejects(request(receive,1))
   await assert.rejects(request(auth,2))
   await assert.rejects(request('sample '+'e'.repeat(32)+' turn',3))

@@ -3,7 +3,7 @@ package app.ezcall.android
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal object DiagnosticReportWire {
+object DiagnosticReportWire {
     const val REQUEST = "diagnostic_request"
     const val REPLY = "diagnostic_report"
     const val AUDIO_PROBE = "audio_probe"

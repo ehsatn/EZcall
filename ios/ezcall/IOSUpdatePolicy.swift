@@ -6,6 +6,8 @@ import FoundationNetworking
 struct IOSUpdatePolicy: Decodable {
     static let appStoreURL = URL(string: "https://apps.apple.com/app/id6839342016")!
     private static let policyURL = URL(string: "https://ehsatn.github.io/EZcall/ios-update.json")!
+    /// Reject implausible policy values instead of bricking clients with a malformed or hostile policy file.
+    static let maximumSupportedBuild = 1_000_000_000
     static let installedBuild = (Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap { Int($0) }
     static let minimumBuildKey = "ezcall.minimumSupportedBuild"
     private static let updatedAtKey = "ezcall.minimumSupportedBuildCheckedAt"
@@ -13,19 +15,21 @@ struct IOSUpdatePolicy: Decodable {
     let minimumSupportedBuild: Int
 
     static func requiresUpdate(installedBuild: Int?, minimumSupportedBuild: Int) -> Bool {
-        guard let installedBuild, installedBuild > 0 else { return false }
+        guard let installedBuild, installedBuild > 0,
+              (0...maximumSupportedBuild).contains(minimumSupportedBuild) else { return false }
         return installedBuild < minimumSupportedBuild
     }
 
     static func decodeMinimumSupportedBuild(from data: Data) -> Int? {
         guard let policy = try? JSONDecoder().decode(Self.self, from: data),
-              policy.minimumSupportedBuild >= 0 else { return nil }
+              (0...maximumSupportedBuild).contains(policy.minimumSupportedBuild) else { return nil }
         return policy.minimumSupportedBuild
     }
 
     @MainActor static var requiresCachedUpdate: Bool {
-        requiresUpdate(installedBuild: installedBuild,
-                       minimumSupportedBuild: UserDefaults.standard.integer(forKey: minimumBuildKey))
+        let cached = UserDefaults.standard.integer(forKey: minimumBuildKey)
+        return requiresUpdate(installedBuild: installedBuild,
+                              minimumSupportedBuild: (0...maximumSupportedBuild).contains(cached) ? cached : 0)
     }
 
     @MainActor static func requiresUpdateForExternalAction() async -> Bool {

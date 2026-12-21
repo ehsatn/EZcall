@@ -20,7 +20,7 @@ import androidx.lifecycle.Lifecycle
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 
-internal class Support(private val activity: AppCompatActivity) {
+class Support(private val activity: AppCompatActivity) {
     private val prefs = activity.getSharedPreferences("support", Context.MODE_PRIVATE)
     private val firstOpened = prefs.getLong("firstOpened", 0).takeIf { it > 0 }
         ?: System.currentTimeMillis().also { prefs.edit { putLong("firstOpened", it) } }
@@ -57,14 +57,14 @@ internal class Support(private val activity: AppCompatActivity) {
     }
 
     companion object {
-        internal const val REMINDER_DELAY = 48 * 60 * 60 * 1000L
+        const val REMINDER_DELAY = 48 * 60 * 60 * 1000L
 
-        internal fun reminderDue(now: Long, firstOpened: Long, seen: Boolean) =
+        fun reminderDue(now: Long, firstOpened: Long, seen: Boolean) =
             !seen && firstOpened > 0 && now - firstOpened >= REMINDER_DELAY
     }
 }
 
-internal open class SupportActivity : AppCompatActivity() {
+open class SupportActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -101,7 +101,7 @@ internal open class SupportActivity : AppCompatActivity() {
     protected open fun customize(screen: View, feedback: MaterialButton, star: MaterialButton) = Unit
 }
 
-internal class SupportCopyButton(context: Context, attrs: AttributeSet) : MaterialButton(context, attrs) {
+class SupportCopyButton(context: Context, attrs: AttributeSet) : MaterialButton(context, attrs) {
     init {
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         setOnClickListener {

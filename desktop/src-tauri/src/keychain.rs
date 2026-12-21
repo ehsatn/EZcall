@@ -55,6 +55,51 @@ struct PairIndexWire {
 const INDEX_VERSION: u8 = 1;
 const INDEX_ACCOUNT: &str = "pairs:index";
 const MAX_INDEX_PEERS: usize = 256;
+/// Dedicated keychain account for the 32-byte AES vault key. It is not listed
+/// in `pairs:index`, so peer listing/parsing never treats it as a pairing.
+pub const VAULT_KEY_ACCOUNT: &str = "vault:key";
+const VAULT_KEY_VERSION: u8 = 1;
+
+#[derive(Serialize, Deserialize)]
+struct VaultKeyWire {
+    v: u8,
+    key: String,
+}
+
+fn encode_vault_key(key: &[u8; 32]) -> Result<Zeroizing<String>, StoreError> {
+    let mut wire = VaultKeyWire {
+        v: VAULT_KEY_VERSION,
+        key: URL_SAFE_NO_PAD.encode(key),
+    };
+    let raw = serde_json::to_string(&wire).map_err(|_| StoreError::InvalidRecord);
+    wire.key.zeroize();
+    raw.map(Zeroizing::new)
+}
+
+fn decode_vault_key(raw: &str) -> Result<Zeroizing<[u8; 32]>, StoreError> {
+    let mut wire: VaultKeyWire =
+        serde_json::from_str(raw).map_err(|_| StoreError::InvalidRecord)?;
+    let result = (|| -> Result<Zeroizing<[u8; 32]>, StoreError> {
+        if wire.v != VAULT_KEY_VERSION || wire.key.len() != 43 {
+            return Err(StoreError::InvalidRecord);
+        }
+        let decoded = Zeroizing::new(
+            URL_SAFE_NO_PAD
+                .decode(wire.key.as_bytes())
+                .map_err(|_| StoreError::InvalidRecord)?,
+        );
+        let key: [u8; 32] = decoded
+            .as_slice()
+            .try_into()
+            .map_err(|_| StoreError::InvalidRecord)?;
+        if URL_SAFE_NO_PAD.encode(key) != wire.key {
+            return Err(StoreError::InvalidRecord);
+        }
+        Ok(Zeroizing::new(key))
+    })();
+    wire.key.zeroize();
+    result
+}
 
 impl PairIndexWire {
     fn decode(raw: &str) -> Result<Vec<String>, StoreError> {
@@ -256,6 +301,9 @@ impl KeychainBackend for RealBackend {
 /// check-then-write sequence in `save`.
 static INDEX_LOCK: Mutex<()> = Mutex::new(());
 
+/// Process-local lock guarding first-use creation of the vault key.
+static VAULT_KEY_LOCK: Mutex<()> = Mutex::new(());
+
 fn lock_index() -> std::sync::MutexGuard<'static, ()> {
     INDEX_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -294,6 +342,23 @@ fn save_with(
     peer_id: &str,
     record: &PairRecord,
 ) -> Result<(), StoreError> {
+    save_with_options(backend, peer_id, record, false)
+}
+
+fn save_replacing_with(
+    backend: &dyn KeychainBackend,
+    peer_id: &str,
+    record: &PairRecord,
+) -> Result<(), StoreError> {
+    save_with_options(backend, peer_id, record, true)
+}
+
+fn save_with_options(
+    backend: &dyn KeychainBackend,
+    peer_id: &str,
+    record: &PairRecord,
+    allow_replace: bool,
+) -> Result<(), StoreError> {
     validate_peer(peer_id)?;
     record.validate()?;
     if record.peer != peer_id {
@@ -304,7 +369,9 @@ fn save_with(
     // Read any existing credential before overwriting so an index failure can
     // restore the previous secret instead of deleting a valid pre-existing
     // record. Also reject a different pairing that only collides by display
-    // name; re-saving the identical secret is idempotent.
+    // name; re-saving the identical secret is idempotent. The receiver adapter
+    // uses `save_replacing` because protocol rekeying legitimately rotates the
+    // secret and pending `next` key under the same device account.
     let existing = match backend.get(&peer_account(peer_id))? {
         Some(raw) => {
             let raw = Zeroizing::new(raw);
@@ -312,7 +379,7 @@ fn save_with(
             if decoded.peer != peer_id {
                 return Err(StoreError::InvalidRecord);
             }
-            if decoded.secret != record.secret || decoded.next != record.next {
+            if !allow_replace && (decoded.secret != record.secret || decoded.next != record.next) {
                 return Err(StoreError::DuplicatePeer);
             }
             Some(raw)
@@ -384,6 +451,35 @@ fn list_with(backend: &dyn KeychainBackend) -> Result<Vec<PairedDevice>, StoreEr
 /// name, and updates the public peer index atomically under the process lock.
 pub fn save(peer_id: &str, record: &PairRecord) -> Result<(), StoreError> {
     save_with(&RealBackend, peer_id, record)
+}
+
+/// Replace an existing receiver pairing record (or create it when absent).
+/// Used by the BLE receiver core because protocol rekeying rotates the secret
+/// and pending `next` key under the same device account. The peer id must
+/// still match `record.peer`.
+pub fn save_replacing(peer_id: &str, record: &PairRecord) -> Result<(), StoreError> {
+    save_replacing_with(&RealBackend, peer_id, record)
+}
+
+fn load_vault_key_with(
+    backend: &dyn KeychainBackend,
+    generate: impl FnOnce() -> [u8; 32],
+) -> Result<Zeroizing<[u8; 32]>, StoreError> {
+    let _guard = VAULT_KEY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(raw) = backend.get(VAULT_KEY_ACCOUNT)? {
+        let raw = Zeroizing::new(raw);
+        return decode_vault_key(raw.as_str());
+    }
+    let key = Zeroizing::new(generate());
+    let encoded = encode_vault_key(&key)?;
+    backend.set(VAULT_KEY_ACCOUNT, encoded.as_str())?;
+    Ok(key)
+}
+
+/// Load the vault key from the OS keychain, creating and storing a fresh
+/// random 32-byte key on first use. The key is never returned in errors.
+pub fn load_or_create_vault_key() -> Result<Zeroizing<[u8; 32]>, StoreError> {
+    load_vault_key_with(&RealBackend, ezcall_protocol::pair::random_secret)
 }
 
 /// Load a pairing record from the OS keychain, rejecting mismatched peer data.
@@ -710,5 +806,83 @@ mod tests {
                 && !device.peer.starts_with("Peer 2")
                 && !device.peer.starts_with("Peer 3")));
         assert_eq!(read_index_with(fake.as_ref()).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn vault_key_is_created_once_validated_and_ignored_by_peer_index() {
+        let fake = FakeBackend::default();
+        let first = load_vault_key_with(&fake, || [0x5a; 32]).unwrap();
+        assert_eq!(*first, [0x5a; 32]);
+        let stored = fake.get_raw(VAULT_KEY_ACCOUNT).expect("vault key stored");
+        assert!(stored.contains("\"v\":1"));
+        assert!(!stored.contains("5a5a"));
+
+        // A second load returns the stored key rather than generating another.
+        let second = load_vault_key_with(&fake, || [0x77; 32]).unwrap();
+        assert_eq!(*second, [0x5a; 32]);
+
+        // The vault key is not a peer and does not appear in the peer index.
+        let record = PairRecord::new("Pixel 9", [7u8; 32], 1234).unwrap();
+        save_with(&fake, "Pixel 9", &record).unwrap();
+        let listed = list_with(&fake).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].peer, "Pixel 9");
+        assert_eq!(read_index_with(&fake).unwrap(), vec!["Pixel 9".to_owned()]);
+        assert!(matches!(load_with(&fake, VAULT_KEY_ACCOUNT), Ok(None)));
+
+        // Corrupt/wrong-version vault key entries are rejected, never replaced.
+        fake.set_raw(VAULT_KEY_ACCOUNT, "not json");
+        assert!(matches!(
+            load_vault_key_with(&fake, || [0x88; 32]),
+            Err(StoreError::InvalidRecord)
+        ));
+        fake.set_raw(VAULT_KEY_ACCOUNT, r#"{"v":1,"key":"AAAA"}"#);
+        assert!(matches!(
+            load_vault_key_with(&fake, || [0x88; 32]),
+            Err(StoreError::InvalidRecord)
+        ));
+
+        // Keychain availability failures surface as readable errors.
+        struct Offline;
+        impl KeychainBackend for Offline {
+            fn get(&self, _account: &str) -> Result<Option<String>, StoreError> {
+                Err(StoreError::Unavailable("secret service offline".to_owned()))
+            }
+            fn set(&self, _account: &str, _value: &str) -> Result<(), StoreError> {
+                Err(StoreError::Unavailable("secret service offline".to_owned()))
+            }
+            fn delete(&self, _account: &str) -> Result<(), StoreError> {
+                Err(StoreError::Unavailable("secret service offline".to_owned()))
+            }
+        }
+        let error = load_vault_key_with(&Offline, || [1u8; 32]).unwrap_err();
+        assert!(error.to_string().contains("secret service offline"));
+    }
+
+    #[test]
+    fn replace_updates_rotation_keys_without_changing_duplicate_save_rules() {
+        let fake = FakeBackend::default();
+        let initial = PairRecord::new("Pixel 9", [1u8; 32], 10).unwrap();
+        save_with(&fake, "Pixel 9", &initial).unwrap();
+        let rotated = PairRecord::new("Pixel 9", [2u8; 32], 20).unwrap();
+        // Plain save still rejects a different secret under the same name.
+        assert!(matches!(
+            save_with(&fake, "Pixel 9", &rotated),
+            Err(StoreError::DuplicatePeer)
+        ));
+        save_replacing_with(&fake, "Pixel 9", &rotated).unwrap();
+        let loaded = load_with(&fake, "Pixel 9").unwrap().unwrap();
+        assert_eq!(loaded.secret, [2u8; 32]);
+        assert_eq!(loaded.created_at_ms, 20);
+        assert_eq!(read_index_with(&fake).unwrap(), vec!["Pixel 9".to_owned()]);
+        // Replace still requires matching peer metadata and creates missing records.
+        let mismatch = PairRecord::new("Other", [3u8; 32], 30).unwrap();
+        assert!(matches!(
+            save_replacing_with(&fake, "Pixel 9", &mismatch),
+            Err(StoreError::InvalidRecord)
+        ));
+        let fresh = PairRecord::new("New Peer", [4u8; 32], 40).unwrap();
+        save_replacing_with(&fake, "New Peer", &fresh).unwrap();
+        assert_eq!(list_with(&fake).unwrap().len(), 2);
     }
 }

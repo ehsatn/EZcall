@@ -9,6 +9,10 @@ struct ContactRulesChecks {
         assert(!ContactRules.canCopy(id: "42", simulated: true))
         assert(ContactRules.canCopy(id: "42", simulated: nil))
 
+        assert(ContactRules.contactsAccessAvailable(authorized: true, limited: false))
+        assert(ContactRules.contactsAccessAvailable(authorized: false, limited: true))
+        assert(!ContactRules.contactsAccessAvailable(authorized: false, limited: false))
+
         assert(ContactRules.copyAccess(enabled: true, verifiedSnapshot: false, fullAccess: true, hasManaged: true) == .wait)
         assert(ContactRules.copyAccess(enabled: true, verifiedSnapshot: true, fullAccess: false, hasManaged: true) == .permission)
         assert(ContactRules.copyAccess(enabled: false, verifiedSnapshot: false, fullAccess: false, hasManaged: true) == .permission)

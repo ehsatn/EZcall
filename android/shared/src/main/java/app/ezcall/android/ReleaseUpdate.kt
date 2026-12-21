@@ -11,18 +11,18 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
-internal enum class UpdateRole(val assetPrefix: String) {
+enum class UpdateRole(val assetPrefix: String) {
     SENDER("ezcall-sender"), RECEIVER("ezcall-receiver")
 }
 
-internal class ReleaseUpdate(val version: String, val url: URI, val size: Long, val sha256: ByteArray)
+class ReleaseUpdate(val version: String, val url: URI, val size: Long, val sha256: ByteArray)
 
-internal enum class UpdateMessage {
+enum class UpdateMessage {
     TITLE, CHECKING, CURRENT, AVAILABLE, DOWNLOAD, DOWNLOADING, UNAVAILABLE, NETWORK,
     INVALID, SIGNATURE, INCOMPATIBLE, PERMISSION, SETTINGS, INSTALL, READY, INSTALL_FAILED
 }
 
-internal object UpdateReleases {
+object UpdateReleases {
     private const val REPO = "ehsatn/EZcall"
     private const val MAX_APK = 128L * 1024 * 1024
     private const val MAX_METADATA = 1024 * 1024
@@ -150,7 +150,7 @@ internal object UpdateReleases {
         url.userInfo == null && (url.port == -1 || url.port == 443)
 }
 
-internal class UpdateProblem(val reason: UpdateMessage) : IOException()
+class UpdateProblem(val reason: UpdateMessage) : IOException()
 
-internal fun updateIsCompatible(minSdk: Int, deviceSdk: Int, apkAbis: Set<String>, deviceAbis: Set<String>): Boolean =
+fun updateIsCompatible(minSdk: Int, deviceSdk: Int, apkAbis: Set<String>, deviceAbis: Set<String>): Boolean =
     minSdk in 1..deviceSdk && (apkAbis.isEmpty() || apkAbis.any { it in deviceAbis })

@@ -5,8 +5,8 @@ const assert=require('node:assert/strict')
 const WebSocket=require('ws')
 const {createHmac}=require('node:crypto')
 const room='e'.repeat(64), other='f'.repeat(64)
-async function setup(t, config) {
-  const access={redeem:async(t,auth)=>t==='fixture'?auth[3]:null,count(){},
+async function setup(t, config={}) {
+  const access=config.access ?? {redeem:async(t,auth)=>t==='fixture'?auth[3]:null,count(){},
     lease:key=>config.full?0:config.allow?.(key)?(config.expiry ?? Math.floor(Date.now()/1000)+7200):null}
   const {server,wss}=createHub({...config,access})
   server.listen(0,'127.0.0.1')
@@ -96,4 +96,41 @@ for (const allowed of [true,false]) test('two-key match and restricted credentia
   } else assert.equal(a.username,undefined)
   receiver.send('a'.repeat(44))
   assert.equal((await once(receiver,'close'))[0],1008)
+})
+test('a receiver must wait for the sender before signaling',async t=>{
+  const open=await setup(t)
+  const receiverFirst=open('EZ r '+room)
+  const senderFirst=open('EZ s '+room)
+  await Promise.all([once(receiverFirst,'message'),once(senderFirst,'message')])
+  receiverFirst.send('b'.repeat(44))
+  assert.equal((await once(receiverFirst,'close'))[0],1008)
+  const sender2=open('EZ s '+other)
+  const receiver2=open('EZ r '+other)
+  await Promise.all([once(receiver2,'message'),once(sender2,'message')])
+  sender2.send('a'.repeat(44))
+  assert.equal((await once(receiver2,'message'))[0].toString(),'a'.repeat(44))
+  receiver2.send('b'.repeat(44))
+  assert.equal((await once(sender2,'message'))[0].toString(),'b'.repeat(44))
+})
+test('ticket redemption distinguishes rate limiting from an invalid ticket',async t=>{
+  for(const [status,expected] of [[429,429],[401,401]]){
+    const open=await setup(t,{access:{redeem:async()=>({status}),count(){},lease:()=>null}})
+    const ws=open('EZ s '+room)
+    const [,res]=await once(ws,'unexpected-response')
+    res.resume()
+    assert.equal(res.statusCode,expected)
+  }
+})
+test('unmatched and matched sockets expire at the hub deadline',async t=>{
+  const open=await setup(t,{timeout:150})
+  const within=(ws,ms)=>Promise.race([
+    once(ws,'close').then(()=>true),
+    new Promise(resolve=>setTimeout(()=>resolve(false),ms))
+  ])
+  const unmatched=open('EZ s '+room)
+  await once(unmatched,'open')
+  assert.equal(await within(unmatched,600),true)
+  const peers=['s','r'].map(role=>open('EZ '+role+' '+other))
+  await Promise.all(peers.map(ws=>once(ws,'message')))
+  assert.deepEqual(await Promise.all(peers.map(ws=>within(ws,600))),[true,true])
 })

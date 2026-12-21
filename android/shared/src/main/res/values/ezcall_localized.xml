@@ -19,4 +19,5 @@
     <string name="ez_sms_checking">Checking SMS status on the sending phone…</string>
     <string name="ez_sms_older">Older messages</string>
     <string name="ez_sms_newer">Newer messages</string>
+    <string name="ez_recording_unknown_caller">Unknown caller</string>
 </resources>

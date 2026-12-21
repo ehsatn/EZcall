@@ -52,13 +52,19 @@ expectOrder(historySync, "SMSImportCheckpoint.canDefer", "LocalVault.prepareSync
 expect(method(relay, "private func finishSync("), "flushSMSImportCheckpoint()")
 
 let restoreVault = method(relay, "private func restoreVault()")
-expectOrder(restoreVault, "try LocalVault.loadData(using: key)", "vaultRead = true")
-expectOrder(restoreVault, "vaultRead = true", "persist()")
+expectOrder(restoreVault, "Task.detached", "try LocalVault.loadSnapshot(using: key)")
+expectOrder(restoreVault, "try LocalVault.loadSnapshot(using: key)", "restored.contactDirectory")
+expect(restoreVault, "applyRestoredVault(result")
+let applyRestoredVault = method(relay, "private func applyRestoredVault(")
+expectOrder(applyRestoredVault, "data = loaded.data", "vaultRead = true")
+expectOrder(applyRestoredVault, "vaultRead = true", "persist()")
 expect(method(relay, "private func persist()"), "guard vaultRead, let key")
 let vault = try read("LocalData")
 expectOrder(method(vault, "static func loadPairing("), "if try !exists(dataFile()) && !exists(archiveFile())",
             "try removePairing()")
-expect(method(vault, "static func loadData(using key: Data?)"), "guard try !exists(dataFile()) else { throw Failure.corrupt }")
+expect(method(vault, "static func loadSnapshot(using key: Data?)"),
+       "guard try !exists(dataFile()) else { throw Failure.corrupt }")
+expect(method(vault, "static func loadData(using key: Data?)"), "try loadSnapshot(using: key)")
 
 let reconnectAndroid = method(relay, "func reconnectAndroid()")
 expectOrder(reconnectAndroid, "guard isPaired, !connectionPaused, status.inProgress", "stopBluetooth(allowCallRecovery: true)")

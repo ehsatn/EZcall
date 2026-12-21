@@ -1,6 +1,6 @@
 # GATT audio benchmark
 
-Use the in-app simulated call to compare 20 ms and 40 ms downlink packets on the same pair of devices. For iPhone, save the call audio report alongside the Sender's log. For Android Receiver, capture both devices.
+Use the in-app simulated audio test to compare 20 ms and 40 ms downlink packets on the same pair of devices. For iPhone, save the call audio report alongside the Sender's log. For Android Receiver, capture both devices.
 
 ```powershell
 ./tests/ble-media-benchmark.ps1 -SenderSerial SENDER_SERIAL -ReceiverSerial RECEIVER_SERIAL > gatt.log

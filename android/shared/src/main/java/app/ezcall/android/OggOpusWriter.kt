@@ -11,7 +11,7 @@ import java.nio.ByteOrder
  * up to [MAX_PAGE_PACKETS] packets or [MAX_PAGE_BYTES], limiting Ogg header overhead while keeping a
  * crash loss window below one second. The stream can be decoded by standard Ogg/Opus tools.
  */
-internal class OggOpusWriter(
+class OggOpusWriter(
     private val sink: OutputStream,
     serial: Int,
     private val preSkip: Int = Opus.PRE_SKIP,
@@ -154,7 +154,7 @@ internal class OggOpusWriter(
 
         private fun lacingFor(length: Int): Int = length / 255 + 1
 
-        internal fun oggCrc(bytes: ByteArray, from: Int = 0, until: Int = bytes.size): Int {
+        fun oggCrc(bytes: ByteArray, from: Int = 0, until: Int = bytes.size): Int {
             var crc = 0
             for (i in from until until) {
                 crc = (crc shl 8) xor crcTable[((crc ushr 24) xor (bytes[i].toInt() and 0xff)) and 0xff]
@@ -163,6 +163,6 @@ internal class OggOpusWriter(
         }
 
         /** Standard non-reflected CRC-32/MPEG-2 check value, also used by Ogg. Test-only helper. */
-        internal fun oggCrcForTest(bytes: ByteArray): Int = oggCrc(bytes)
+        fun oggCrcForTest(bytes: ByteArray): Int = oggCrc(bytes)
     }
 }

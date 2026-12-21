@@ -1,7 +1,7 @@
 package app.ezcall.android
 
 /** Mixes two 48 kHz mono PCM16 call directions into one recording frame without clipping. */
-internal object CallRecordingPcm {
+object CallRecordingPcm {
     const val FRAME_BYTES = Opus.FRAME_BYTES
     val SILENCE = ByteArray(FRAME_BYTES)
 

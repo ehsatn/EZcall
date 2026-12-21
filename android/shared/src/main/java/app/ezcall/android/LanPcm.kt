@@ -1,7 +1,7 @@
 package app.ezcall.android
 
 /** Negotiated Wi-Fi profile: one 10 ms block of 48 kHz mono PCM16 per authenticated datagram. */
-internal object LanPcm {
+object LanPcm {
     const val CAPABILITY = "lan_pcm_10"
     const val FRAME_BYTES = Opus.FRAME_BYTES / 2
     const val QUEUE_MS = 30L

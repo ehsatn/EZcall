@@ -11,7 +11,7 @@ Sender 0.1.9 uses the new application ID `app.ezcall.android`. Android installs 
 Open this directory in Android Studio with Android SDK 36 and JDK 21. The checked-in Gradle wrapper can also build and check the app from PowerShell.
 
 ```powershell
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug :shared:testDebugUnitTest :shared:lintDebug :shared:compileDebugAndroidTestKotlin
 adb install -r .\app\build\outputs\apk\debug\app-debug.apk
 ```
 
@@ -25,9 +25,9 @@ python tests/ble_connection_log.py --serial SERIAL > connection.log
 
 The collector includes the vendor firmware property or Qualcomm's reported initialization version fields when available. For HCI and LMP version fields, append `--hci-capture bugreport.zip` or pass an Android H4 `btsnoop_hci.log` from the same phone. Enable Bluetooth HCI snoop in Developer options and restart Bluetooth before capturing the bug report so it includes controller initialization. The collector reads the capture locally and prints only the local controller's version response. HCI and LMP subversions are vendor-specific and may lack a public mapping to a firmware build or part number. [Android Bluetooth debugging](https://source.android.com/docs/core/connect/bluetooth/verifying_debugging)
 
-On a dedicated test emulator running Android 12 or later, run `./gradlew :app:connectedDebugAndroidTest :receiver:connectedDebugAndroidTest`. The update UI tests use synthetic releases. The Receiver JVM suite replays the shared [Wire scenario](../tests/protocol-scenario.json) with test contacts, a simulated call and a synthetic SMS.
+On a dedicated test emulator running Android 12 or later, run `./gradlew :app:connectedDebugAndroidTest :receiver:connectedDebugAndroidTest :shared:connectedDebugAndroidTest`. The update UI tests use synthetic releases. The Receiver JVM suite replays the shared [Wire scenario](../tests/protocol-scenario.json) with test contacts, a simulated call and a synthetic SMS.
 
-The **Android CI** workflow builds unsigned release APKs on manual runs. Enable the optional `provenance` input on the default branch to attest the exact unsigned files. Use `gh attestation verify <apk> --repo ehsatn/EZcall` with an APK from that run. Signing an APK changes which file the attestation covers.
+The **Android CI** workflow builds, tests and lints the Sender, Receiver and shared library debug builds on pull requests and pushes to `main`, and dry-runs the unsigned release APKs and Play bundle to catch R8/ProGuard/manifest issues. It builds unsigned release APKs on manual runs. Enable the optional `provenance` input on the default branch to attest the exact unsigned files. Use `gh attestation verify <apk> --repo ehsatn/EZcall` with an APK from that run. Signing an APK changes which file the attestation covers.
 
 ### Standalone APKs
 

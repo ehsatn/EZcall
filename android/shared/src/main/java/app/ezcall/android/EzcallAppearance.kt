@@ -17,11 +17,11 @@ private fun Context.appearancePreferences() = getSharedPreferences("appearance",
 private fun Context.appearance() =
     Appearance.entries.getOrElse(appearancePreferences().getInt("mode", 0)) { Appearance.SYSTEM }
 
-internal fun Context.applyEzcallAppearance() = AppCompatDelegate.setDefaultNightMode(appearance().nightMode)
+fun Context.applyEzcallAppearance() = AppCompatDelegate.setDefaultNightMode(appearance().nightMode)
 
-internal fun Context.appearanceName(@ArrayRes options: Int) = resources.getStringArray(options)[appearance().ordinal]
+fun Context.appearanceName(@ArrayRes options: Int) = resources.getStringArray(options)[appearance().ordinal]
 
-internal fun AppCompatActivity.showEzcallAppearance(
+fun AppCompatActivity.showEzcallAppearance(
     @StringRes title: Int, @ArrayRes options: Int, onChanged: () -> Unit
 ) {
     val current = appearance()

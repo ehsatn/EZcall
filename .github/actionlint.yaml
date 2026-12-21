@@ -1,0 +1,4 @@
+# Custom self-hosted runner labels used by the iOS workflow.
+self-hosted-runner:
+  labels:
+    - xcode-27

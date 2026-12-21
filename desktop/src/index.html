@@ -4,130 +4,304 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light">
-  <title>EZcall Desktop</title>
+  <title>EZcall Desktop Receiver</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="topbar">
+  <header class="app-bar">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="22" height="22" role="img" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" focusable="false" aria-hidden="true">
           <path d="M6.6 3.5h4.2v5.1H6.6a2.55 2.55 0 0 1 0-5.1Zm0 6.1h4.2v5.1H6.6a2.55 2.55 0 0 1 0-5.1Zm0 6.1h4.2v2.7a2.55 2.55 0 0 1-4.2-2.7Zm5.2-12.2h6.1v5.1h-6.1V3.5Zm0 6.1h6.1v5.1h-6.1V9.6Z" fill="currentColor"/>
         </svg>
       </span>
       <span class="brand-text">
         <span class="brand-name">EZcall</span>
-        <span class="brand-sub">Desktop</span>
+        <span class="brand-sub">Desktop Receiver</span>
       </span>
     </div>
-    <span class="chip chip-quiet">Local prototype</span>
+    <div class="app-bar-status">
+      <span id="battery-chip" class="chip chip-quiet" hidden>Battery —</span>
+      <span id="connection-chip" class="chip" data-tone="idle" role="status" aria-live="polite">Starting…</span>
+      <button id="sync-button" class="btn btn-tonal btn-small" type="button" disabled>Sync now</button>
+    </div>
   </header>
 
-  <main class="shell">
-    <section class="intro" aria-labelledby="page-title">
-      <p class="eyebrow">Pair your Android Sender</p>
-      <h1 id="page-title">Link this computer to your phone</h1>
-      <p class="lede">
-        Scan the QR code with EZcall on Android, or enter the 6-digit code.
-        The pairing window is single-use, expires after three minutes, and locks after five failed attempts.
-      </p>
-    </section>
+  <div id="storage-banner" class="banner banner-error" role="alert" hidden>
+    <span id="storage-message"></span>
+    <button id="retry-storage" class="btn btn-small btn-tonal" type="button">Retry storage</button>
+  </div>
+  <div id="connection-banner" class="banner banner-warn" role="status" hidden>
+    <span id="connection-banner-text"></span>
+  </div>
 
-    <div class="grid">
-      <section class="card pair-card" aria-labelledby="pair-title">
-        <div class="pair-head">
-          <div>
-            <h2 id="pair-title">Pairing code</h2>
-            <p class="hint" id="pair-hint">Generating a fresh one-time credential…</p>
-          </div>
-          <span class="chip" id="phase-chip" data-phase="idle">Starting</span>
-        </div>
+  <div class="shell">
+    <nav class="sidebar" aria-label="Sections">
+      <div class="tabs" role="tablist" aria-orientation="vertical" aria-label="Receiver sections">
+        <button class="tab" id="tab-messages" role="tab" type="button" data-tab="messages" aria-controls="panel-messages" aria-selected="true" tabindex="0">
+          <span>Messages</span>
+          <span id="unread-badge" class="badge" hidden>0</span>
+        </button>
+        <button class="tab" id="tab-contacts" role="tab" type="button" data-tab="contacts" aria-controls="panel-contacts" aria-selected="false" tabindex="-1">
+          <span>Contacts</span>
+          <span id="contact-count" class="badge badge-quiet" hidden>0</span>
+        </button>
+        <button class="tab" id="tab-calls" role="tab" type="button" data-tab="calls" aria-controls="panel-calls" aria-selected="false" tabindex="-1">
+          <span>Calls</span>
+          <span id="ring-indicator" class="ring-dot" hidden aria-label="Incoming call"></span>
+        </button>
+        <button class="tab" id="tab-devices" role="tab" type="button" data-tab="devices" aria-controls="panel-devices" aria-selected="false" tabindex="-1">
+          <span>Devices &amp; Settings</span>
+        </button>
+      </div>
+      <p class="sidebar-foot">Local-only receiver · protocol v1<br>No remote content or plugins</p>
+    </nav>
 
-        <div class="qr-frame" id="qr-frame" aria-live="polite">
-          <div class="qr-placeholder" id="qr-placeholder">QR code appears here</div>
-          <div class="qr-host" id="qr-host"></div>
-        </div>
+    <main class="content">
+      <section id="panel-messages" class="panel" role="tabpanel" aria-labelledby="tab-messages" tabindex="0">
+        <div class="split">
+          <section class="pane threads-pane" aria-label="Conversations">
+            <div class="pane-head">
+              <h2>Messages</h2>
+              <p class="hint">Synced from the paired Sender over BLE.</p>
+            </div>
+            <form id="thread-search-form" class="search-row" role="search">
+              <label class="sr-only" for="thread-search">Search conversations</label>
+              <input id="thread-search" type="search" placeholder="Search conversations" autocomplete="off">
+            </form>
+            <p id="thread-status" class="list-status" role="status"></p>
+            <ul id="thread-list" class="item-list" aria-label="Conversations"></ul>
+            <button id="thread-load-more" class="btn btn-tonal btn-small load-more" type="button" hidden>Load more conversations</button>
+          </section>
 
-        <div class="code-block">
-          <span class="code-label">Or enter this 6-digit code on Android</span>
-          <output class="code" id="pair-code" aria-live="polite">••• •••</output>
-        </div>
+          <section class="pane conversation-pane" aria-labelledby="conversation-title">
+            <header class="conversation-head">
+              <div class="conversation-title-wrap">
+                <h2 id="conversation-title">Select a conversation</h2>
+                <p id="conversation-subtitle" class="hint">Choose a thread to read or compose a message.</p>
+              </div>
+              <div class="conversation-actions">
+                <button id="mark-all-read" class="btn btn-tonal btn-small" type="button" hidden>Mark all read</button>
+              </div>
+            </header>
 
-        <div class="meter" aria-hidden="true"><span id="countdown-bar"></span></div>
-        <div class="pair-meta">
-          <span id="countdown-text">Waiting for a phone</span>
-          <span id="attempts-text">5 attempts left</span>
-        </div>
+            <button id="load-older-messages" class="btn btn-tonal btn-small load-more" type="button" hidden>Load older messages</button>
+            <div id="conversation-messages" class="message-list" role="log" aria-live="polite" aria-relevant="additions text"></div>
+            <p id="conversation-status" class="list-status" role="status"></p>
+            <p id="pending-sms-status" class="notice notice-info" hidden></p>
 
-        <div class="actions">
-          <button type="button" class="btn btn-filled" id="new-code">New code</button>
-          <button type="button" class="btn btn-tonal" id="cancel-code">Cancel</button>
+            <form id="compose-form" class="compose-form" novalidate>
+              <div class="form-grid">
+                <div class="field">
+                  <label for="compose-address">To</label>
+                  <input id="compose-address" type="tel" autocomplete="off" inputmode="tel" placeholder="Phone number">
+                </div>
+                <div class="field" id="compose-sim-field" hidden>
+                  <label for="compose-sim">Send with SIM</label>
+                  <select id="compose-sim"></select>
+                </div>
+              </div>
+              <div class="field">
+                <label for="compose-body">Message</label>
+                <textarea id="compose-body" rows="2" placeholder="Write a message…"></textarea>
+                <div class="field-meta">
+                  <span id="compose-counter">0 / 1,024 bytes</span>
+                  <span id="compose-capability" class="hint"></span>
+                </div>
+                <p id="compose-error" class="field-error" role="alert" hidden></p>
+              </div>
+              <button id="compose-send" class="btn btn-filled" type="submit">Send message</button>
+            </form>
+          </section>
         </div>
       </section>
 
-      <div class="side">
-        <section class="card status-card" aria-labelledby="status-title">
-          <div class="status-head">
-            <span class="pulse" id="status-pulse" aria-hidden="true"></span>
-            <div>
-              <h2 id="status-title">Waiting for Android</h2>
-              <p class="status-copy" id="status-copy" aria-live="polite">Keep this window open while you pair.</p>
+      <section id="panel-contacts" class="panel" role="tabpanel" aria-labelledby="tab-contacts" tabindex="0" hidden>
+        <div class="pane-head">
+          <h2>Contacts</h2>
+          <p class="hint">Call or message a contact using the paired Sender’s SIM.</p>
+        </div>
+        <form id="contact-search-form" class="search-row" role="search">
+          <label class="sr-only" for="contact-search">Search contacts</label>
+          <input id="contact-search" type="search" placeholder="Search by name or number" autocomplete="off">
+        </form>
+        <p id="contact-status" class="list-status" role="status"></p>
+        <ul id="contact-list" class="card-list" aria-label="Contacts"></ul>
+        <button id="contact-load-more" class="btn btn-tonal btn-small load-more" type="button" hidden>Load more contacts</button>
+      </section>
+
+      <section id="panel-calls" class="panel" role="tabpanel" aria-labelledby="tab-calls" tabindex="0" hidden>
+        <div class="pane-head">
+          <h2>Calls</h2>
+          <p class="hint">Control calls on the Sender. Call audio is not available on desktop yet.</p>
+        </div>
+
+        <section class="card dialer-card" aria-labelledby="dialer-title">
+          <h3 id="dialer-title">Dialer</h3>
+          <form id="dialer-form" class="dialer-form" novalidate>
+            <div class="form-grid">
+              <div class="field">
+                <label for="dialer-address">Number</label>
+                <input id="dialer-address" type="tel" autocomplete="off" inputmode="tel" placeholder="Phone number" maxlength="128">
+              </div>
+              <div class="field" id="dialer-sim-field" hidden>
+                <label for="dialer-sim">Call with SIM</label>
+                <select id="dialer-sim"></select>
+              </div>
             </div>
-          </div>
+            <p id="dialer-error" class="field-error" role="alert" hidden></p>
+            <div class="actions-row">
+              <button id="dialer-submit" class="btn btn-filled" type="submit">Call</button>
+            </div>
+            <p id="dialer-hint" class="hint"></p>
+          </form>
+        </section>
+
+        <section class="history-section" aria-labelledby="call-history-title">
+          <h3 id="call-history-title">Call history</h3>
+          <form id="call-search-form" class="search-row" role="search">
+            <label class="sr-only" for="call-search">Search call history</label>
+            <input id="call-search" type="search" placeholder="Search calls" autocomplete="off">
+          </form>
+          <p id="call-status" class="list-status" role="status"></p>
+          <ul id="call-list" class="item-list" aria-label="Call history"></ul>
+          <button id="call-load-more" class="btn btn-tonal btn-small load-more" type="button" hidden>Load more calls</button>
+        </section>
+      </section>
+
+      <section id="panel-devices" class="panel" role="tabpanel" aria-labelledby="tab-devices" tabindex="0" hidden>
+        <div class="pane-head">
+          <h2>Devices &amp; Settings</h2>
+          <p class="hint">Pair this desktop Receiver with the EZcall Sender app on Android over Bluetooth LE.</p>
+        </div>
+
+        <div class="card-grid">
+          <section class="card" aria-labelledby="connection-title">
+            <h3 id="connection-title">Connection</h3>
+            <dl class="facts">
+              <div><dt>Encrypted vault</dt><dd id="storage-state">—</dd></div>
+              <div><dt>Link</dt><dd id="connection-state">—</dd></div>
+              <div><dt>Pairing</dt><dd id="paired-state">—</dd></div>
+              <div><dt>Selected Sender</dt><dd id="selected-device-state">—</dd></div>
+              <div><dt>Active pairing account</dt><dd id="active-peer-state">—</dd></div>
+              <div><dt>Last sync</dt><dd id="last-sync-state">—</dd></div>
+            </dl>
+            <p id="device-message" class="inline-message" role="status"></p>
+            <div class="actions-row">
+              <button id="device-connect" class="btn btn-filled btn-small" type="button">Connect</button>
+              <button id="device-disconnect" class="btn btn-tonal btn-small" type="button">Disconnect</button>
+              <button id="device-forget" class="btn btn-danger btn-small" type="button">Forget device</button>
+            </div>
+          </section>
+
+          <section class="card" aria-labelledby="sender-title">
+            <h3 id="sender-title">Sender status</h3>
+            <dl class="facts">
+              <div><dt>Battery</dt><dd id="battery-state">—</dd></div>
+              <div><dt>Network</dt><dd id="network-state">—</dd></div>
+              <div><dt>Cellular signal</dt><dd id="signal-state">—</dd></div>
+              <div><dt>SIM lines</dt><dd id="sim-state">—</dd></div>
+            </dl>
+            <div id="capability-chips" class="chip-row" aria-label="Sender capabilities"></div>
+            <p id="sender-status-hint" class="hint"></p>
+          </section>
+        </div>
+
+        <section class="card" aria-labelledby="scan-title">
+          <h3 id="scan-title">Pair with Android Sender</h3>
           <ol class="steps">
-            <li><span class="step-num">1</span><span>Open <strong>EZcall</strong> on Android and choose <strong>Sender</strong>.</span></li>
-            <li><span class="step-num">2</span><span>Connect the phone and computer to the same Wi-Fi or hotspot. Scan the QR or enter the 6-digit code; if discovery is blocked, enter the desktop IP:port manually.</span></li>
-            <li><span class="step-num">3</span><span>Grant only the data categories you want to share. Permissions stay controlled on the phone.</span></li>
+            <li>Keep the Android Sender nearby, Bluetooth on, and open its pairing QR screen.</li>
+            <li>Scan for Senders and select the matching device below.</li>
+            <li>Copy/paste the QR payload (<code>xcall:v1:…</code>) or 43-character secret, then pair. The phone and desktop finish an encrypted BLE handshake.</li>
           </ol>
-          <div class="notice" id="backend-notice" hidden></div>
-          <dl class="facts">
-            <div><dt>Transport</dt><dd id="transport-state">LAN listener starting</dd></div>
-            <div><dt>Port</dt><dd id="lan-port">—</dd></div>
-            <div><dt>Discovery</dt><dd id="discovery-state">—</dd></div>
-          </dl>
-          <div class="endpoints">
-            <span class="code-label">Manual Android endpoint (private/link-local IPv4 only)</span>
-            <div id="endpoint-list" class="endpoint-list mono">—</div>
+          <div class="actions-row">
+            <button id="scan-start" class="btn btn-filled btn-small" type="button">Scan for Senders</button>
+            <button id="scan-stop" class="btn btn-tonal btn-small" type="button">Stop scan</button>
           </div>
+          <p id="scan-state" class="hint" role="status">Not scanning.</p>
+          <ul id="scan-list" class="item-list" aria-label="Discovered Sender devices"></ul>
+
+          <form id="pair-form" class="pair-form" novalidate>
+            <div class="field">
+              <label for="pair-payload">Pairing QR payload or secret</label>
+              <textarea id="pair-payload" rows="2" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="xcall:v1:…"></textarea>
+              <p class="hint">The secret stays in this input only until pairing starts. It is stored in the OS keychain only after the encrypted handshake succeeds.</p>
+            </div>
+            <p id="pair-error" class="field-error" role="alert" hidden></p>
+            <button id="pair-submit" class="btn btn-filled" type="submit">Pair and connect</button>
+          </form>
         </section>
 
-        <section class="card paired-card" aria-labelledby="paired-title">
-          <h2 id="paired-title">Paired devices</h2>
-          <p class="hint">Saved in the OS keychain only after both sides confirm pairing. Secret keys stay in the keychain.</p>
-          <ul class="paired-list" id="paired-list" aria-live="polite"></ul>
-          <p class="hint" id="paired-empty">No paired devices yet.</p>
+        <section class="card" aria-labelledby="saved-title">
+          <h3 id="saved-title">Saved pairings</h3>
+          <p class="hint">Metadata only from the OS keychain. Secret keys and rotation keys never leave the keychain.</p>
+          <ul id="saved-list" class="item-list" aria-label="Saved pairings"></ul>
+          <p id="saved-empty" class="hint">No saved pairings.</p>
         </section>
 
-        <section class="card placeholders" aria-labelledby="next-title">
-          <h2 id="next-title">Coming next</h2>
-          <div class="tiles">
-            <article class="tile">
-              <h3>Calls</h3>
-              <p>Ring, answer and dial over an authenticated link.</p>
-              <span class="chip chip-quiet">Later</span>
-            </article>
-            <article class="tile">
-              <h3>Messages</h3>
-              <p>Read and send SMS with Android as the relay.</p>
-              <span class="chip chip-quiet">Later</span>
-            </article>
-            <article class="tile">
-              <h3>Recordings</h3>
-              <p>List and fetch encrypted call recordings on LAN.</p>
-              <span class="chip chip-quiet">Later</span>
-            </article>
+        <section class="card" aria-labelledby="recordings-title">
+          <div class="card-head">
+            <div>
+              <h3 id="recordings-title">Call recordings</h3>
+              <p class="hint">Recordings stay on the Sender until you request a direct LAN transfer to this computer. They are stored encrypted in the app data directory.</p>
+            </div>
+            <button id="recordings-refresh" class="btn btn-tonal btn-small" type="button">Load recordings</button>
           </div>
+          <p id="recordings-status" class="list-status" role="status"></p>
+          <ul id="recordings-list" class="item-list" aria-label="Recordings"></ul>
         </section>
+
+        <section class="card" aria-labelledby="about-title">
+          <h3 id="about-title">About &amp; limitations</h3>
+          <ul class="limitations">
+            <li><strong>No desktop call audio yet.</strong> Call control, ringing UI and history work, but audio media (BLE/LAN/Opus/PCM and WebRTC) is not implemented in this desktop receiver.</li>
+            <li><strong>No internet relay, WebRTC or attestation.</strong> Pairing and control use the encrypted BLE GATT link directly.</li>
+            <li><strong>No LAN SMS sync or contact writes.</strong> These Sender features are not advertised or implemented here.</li>
+            <li><strong>Local data only.</strong> Messages, contacts, calls and downloaded recordings are stored in an encrypted SQLite vault and chunked recording files under the app data directory. The vault key lives in the OS keychain.</li>
+            <li><strong>Hardware verification pending.</strong> Real-device BLE scanning/reconnect behavior and OS Bluetooth permissions still need verification on each platform.</li>
+            <li><strong>Recordings playback depends on the platform webview.</strong> Downloaded Ogg Opus recordings are decrypted in memory for playback or saving a copy; if the webview cannot decode them, playback reports an error.</li>
+          </ul>
+        </section>
+      </section>
+    </main>
+  </div>
+
+  <section id="call-panel" class="call-panel" aria-labelledby="call-title" aria-live="polite" hidden>
+    <div class="call-panel-head">
+      <div class="call-title-wrap">
+        <span class="pulse" id="call-pulse" aria-hidden="true"></span>
+        <div>
+          <h2 id="call-title">Call</h2>
+          <p id="call-address" class="hint"></p>
+        </div>
       </div>
+      <span id="call-state-chip" class="chip" data-tone="warn">Ringing</span>
     </div>
-  </main>
+    <p class="notice notice-warn" id="call-audio-note">Call audio is not available on desktop yet. Audio stays on the Sender phone; this panel controls the call and shows its state.</p>
+    <p id="call-error" class="notice notice-error" role="alert" hidden></p>
+    <p id="call-recovery" class="notice notice-info" hidden></p>
+    <div id="call-actions" class="call-actions"></div>
+    <form id="decline-sms-form" class="inline-form" novalidate hidden>
+      <label for="decline-sms-input">Decline with an SMS reply</label>
+      <div class="inline-row">
+        <input id="decline-sms-input" type="text" autocomplete="off" placeholder="Reply message…">
+        <button class="btn btn-tonal btn-small" type="submit">Send &amp; decline</button>
+      </div>
+      <p id="decline-sms-error" class="field-error" role="alert" hidden></p>
+    </form>
+    <fieldset id="dtmf-pad" class="dtmf-pad" hidden>
+      <legend>Keypad tones</legend>
+      <div id="dtmf-grid" class="dtmf-grid"></div>
+    </fieldset>
+    <div id="call-other-wrap" hidden>
+      <h3 class="small-heading">Other managed calls</h3>
+      <ul id="call-other-list" class="item-list compact"></ul>
+    </div>
+  </section>
 
-  <footer class="footer">
-    <span>Prototype · protocol v1 · LAN pairing + OS keychain persistence</span>
-    <span id="nonce-text" class="mono"></span>
-  </footer>
+  <div id="toasts" class="toasts" aria-live="polite" aria-atomic="false"></div>
 
-  <script src="pairing-gate.js"></script>
+  <script src="receiver-model.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

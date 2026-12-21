@@ -3,7 +3,7 @@ package app.ezcall.android
 import kotlin.math.abs
 import kotlin.math.sqrt
 
-internal data class PcmLevel(val peak: Int, val rms: Int) {
+data class PcmLevel(val peak: Int, val rms: Int) {
     companion object {
         fun read(pcm: ByteArray): PcmLevel {
             var peak = 0

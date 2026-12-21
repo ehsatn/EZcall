@@ -1,10 +1,38 @@
 import {configure,rollover,admission,charge,fits,reserve,active,observe} from './pool.mjs'
 
 import {verifyTicket} from './ticket.mjs'
+import {createSignalingEngine,parseLinkAuth} from './signaling.mjs'
 const fail = status => new Response(null, {status})
 const json = value => Response.json(value, {headers:{'Cache-Control':'no-store'}})
 const encoder = new TextEncoder()
 const hex = data => Array.from(new Uint8Array(data), b => b.toString(16).padStart(2,'0')).join('')
+async function boundedText(request, limit) {
+  const reader = request.body?.getReader()
+  if (!reader) return ''
+  const chunks = []
+  let size = 0
+  try {
+    for (;;) {
+      const {done, value} = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > limit) {
+        await reader.cancel().catch(() => {})
+        throw Error('Body too large')
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock?.()
+  }
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder().decode(bytes)
+}
 async function sign(secret, text) {
   if (!secret || secret.length < 40) throw Error('Missing relay authentication')
   const k = await crypto.subtle.importKey('raw', encoder.encode(secret),{name:'HMAC', hash:'SHA-256'},false,['sign'])
@@ -99,9 +127,7 @@ export default {
       if (!env.ADMIN || env.ADMIN.length<40 || !same(req.headers.get('Authorization'),'Bearer '+env.ADMIN)) return fail(403)
     } else if (path === '/v1/link') {
       if (req.method!=='GET'|| req.headers.get('Upgrade')?.toLowerCase()!=='websocket' ||
-          !/^EZ [sr] [a-f0-9]{64}( [a-f0-9]{64})?$/.test(req.headers.get('Authorization')||'')) return fail(400)
-      const keys=req.headers.get('Authorization').split(' ').slice(2)
-      if (new Set(keys).size !== keys.length) return fail(400)
+          !parseLinkAuth(req.headers.get('Authorization')||'')) return fail(400)
       if (!req.headers.has('X-EZ-Ticket')) return fail(401)
       if (!env.LIMITER || !(await env.LIMITER.limit({key:limitKey(req.headers)})).success)
         return fail(429)
@@ -112,12 +138,53 @@ export default {
 }
 
 export class Hub {
-  constructor(ctx, env) {
+  constructor(ctx, env, options = {}) {
     this.ctx=ctx
     this.env=env
+    this.clock=options.clock || (()=>Date.now())
+    this.engine=createSignalingEngine({
+      now: () => this.clock(),
+      list: () => ctx?.getWebSockets?.() || [],
+      listTag: tag => ctx?.getWebSockets?.(tag) || [],
+      isOpen: socket => socket?.readyState === 1,
+      meta: socket => socket?.deserializeAttachment?.() || {},
+      setMeta: (socket, meta) => socket.serializeAttachment(meta),
+      attach: (socket, tags) => ctx?.acceptWebSocket?.(socket, tags),
+      send: (socket, data) => socket.send(data),
+      close: (socket, code, reason) => socket.close(code, reason),
+      uuid: () => crypto.randomUUID(),
+      setExpiry: async at => {
+        const storage=ctx?.storage
+        if (typeof storage?.setAlarm !== 'function') return
+        if (at == null) {
+          if (typeof storage.deleteAlarm === 'function') await storage.deleteAlarm()
+          return
+        }
+        await storage.setAlarm(at)
+      }
+    }, options)
     this.pool=configure(env.POOL)
     if (!turnReady(env))
       this.pool.servers = this.pool.servers.filter(s => s.origin !== 'local')
+    const sql=ctx?.storage?.sql
+    if (sql) {
+      const init=()=>{
+        sql.exec('CREATE TABLE IF NOT EXISTS redeemed (id TEXT PRIMARY KEY, expires INTEGER)')
+        sql.exec('CREATE INDEX IF NOT EXISTS expiry ON redeemed(expires)')
+      }
+      if (typeof ctx.blockConcurrencyWhile === 'function')
+        ctx.blockConcurrencyWhile(async () => { init() })
+      else init()
+    }
+  }
+  verifyRequest(ticket, auth) {
+    return verifyTicket(ticket, auth)
+  }
+  async scheduleAlarm() {
+    await this.engine.scheduleExpiry()
+  }
+  async alarm() {
+    await this.engine.expire()
   }
   change(fn) {
     const store=this.ctx.storage
@@ -131,9 +198,9 @@ export class Hub {
   async fetch(req) {
     const path = new URL(req.url).pathname
     if (path==='/v1/usage') {
-      if (req.method!=='POST' || !(Number(req.headers.get('Content-Length'))<=1024)) return fail(400)
+      if (req.method!=='POST') return fail(400)
       try {
-        const report=await req.json()
+        const report=JSON.parse(await boundedText(req,1024))
         this.change(state=>observe(this.pool,state,report))
         return fail(204)
       } catch { return fail(400) }
@@ -150,19 +217,19 @@ export class Hub {
       return json({...state,pending,accepting,active:accepting?active(this.pool,state,now).map(s=>s.name):[]})
     }
     const auth=req.headers.get('Authorization')
-    const proof=await verifyTicket(req.headers.get('X-EZ-Ticket'),auth)
+    const proof=await this.verifyRequest(req.headers.get('X-EZ-Ticket'),auth)
     if (!proof) return fail(401)
-    const [_,role,...keys]=auth.split(' ')
+    const link=parseLinkAuth(auth)
+    if (!link) return fail(400)
+    const {role, keys}=link
     const sql=this.ctx.storage.sql
-    sql.exec('CREATE TABLE IF NOT EXISTS redeemed (id TEXT PRIMARY KEY, expires INTEGER)')
-    sql.exec('CREATE INDEX IF NOT EXISTS expiry ON redeemed(expires)')
-    const nowSec=Math.floor(Date.now()/1000)
+    const nowSec=Math.floor(this.clock()/1000)
     if (!this.lastClean || nowSec-this.lastClean>180) {
       sql.exec('DELETE FROM redeemed WHERE expires <= ?',nowSec)
       this.lastClean=nowSec
     }
-    const tag='d'+proof.device
-    if (this.ctx.getWebSockets(tag).length>=8 || this.ctx.getWebSockets().length>=800) return fail(429)
+    const source=limitKey(req.headers)
+    if (this.engine.capacityStatus({device:proof.device, source})) return fail(429)
     const permitted=this.change(state=>{
       if (!fits(this.pool,state,this.pool.hub,admission)) return false
       // Commit the replay marker and its budget reservation together.
@@ -177,26 +244,9 @@ export class Hub {
       'Retry-After':String(Math.ceil((86400000-Date.now()%86400000)/1000))
     }})
     const [client,socket]=Object.values(new WebSocketPair())
-    for (const key of keys) {
-      for (const prev of this.ctx.getWebSockets(role+key)) prev.close(1000,'renewed')
-    }
-    this.ctx.acceptWebSocket(socket,[tag,...keys.map(key=>role+key)])
-    socket.serializeAttachment({role,keys,verified:true})
-    const opposite=role==='s'?'r':'s'
-    for (const key of keys) {
-      const mate=this.ctx.getWebSockets(opposite+key).find(w=>{
-        if (w.readyState!==1) return false
-        const a=w.deserializeAttachment()
-        if (!a?.verified) { w.close(1008,'update required'); return false }
-        return !a.id
-      })
-      if (!mate) continue
-      const id=crypto.randomUUID()
-      const sockets=role==='s'?[socket,mate]:[mate,socket]
-      sockets.forEach((w,i)=>w.serializeAttachment({role:i?'r':'s',id,key,at:Date.now(),verified:true}))
-      this.ctx.waitUntil(this.start(sockets,id,key))
-      break
-    }
+    const matched=this.engine.register({socket, role, keys, device:proof.device, source})
+    if (matched) this.ctx.waitUntil(this.start([matched.sender, matched.receiver], matched.id, matched.key))
+    await this.scheduleAlarm()
     return new Response(null,{status:101,webSocket:client})
   }
   async syncUsage() {
@@ -244,19 +294,10 @@ export class Hub {
     })
   }
   webSocketMessage(ws,data) {
-    const a=ws.deserializeAttachment()
-    if (!a?.verified || !a.id || a.sent || Date.now()-a.at>60000 || typeof data!=='string' || !/^[a-zA-Z0-9+/=]{40,48000}$/.test(data))
-      return ws.close(1008,'invalid signal')
-    const other=this.ctx.getWebSockets((a.role==='s'?'r':'s')+a.key).find(w=>w.deserializeAttachment().id===a.id)
-    if (!other || other.readyState!==1) return ws.close(1000,'gone')
-    ws.serializeAttachment({...a,sent:true})
-    other.send(data)
-    if (a.role==='r') {other.close(1000,'done');ws.close(1000,'done')}
+    this.engine.signal(ws,data)
   }
-  webSocketClose(ws,code,reason) {
-    const a=ws.deserializeAttachment()
-    if (a.id && !a.sent) for (const w of this.ctx.getWebSockets((a.role==='s'?'r':'s')+a.key))
-      if (w.deserializeAttachment().id===a.id) w.close(1000,'gone')
+  webSocketClose(ws) {
+    this.engine.close(ws)
     if (ws.readyState<2) ws.close(1000)
   }
   webSocketError(ws) {this.webSocketClose(ws)}

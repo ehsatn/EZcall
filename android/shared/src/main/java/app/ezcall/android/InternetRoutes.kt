@@ -23,7 +23,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-internal enum class LinkPreference(val delayMs: Long) {
+enum class LinkPreference(val delayMs: Long) {
     AUTO(8000), BLUETOOTH(16000), INTERNET(100);
     companion object {
         fun read(context: Context) = entries.getOrNull(context.getSharedPreferences("internetRoute", 0)
@@ -31,14 +31,14 @@ internal enum class LinkPreference(val delayMs: Long) {
     }
 }
 
-internal enum class RouteState(val label: Int) {
+enum class RouteState(val label: Int) {
     ONLINE(4), LOCAL(5), WAITING(6), CONNECTING(7), LIMITED(8), UNREACHABLE(9),
     ICE_FAILED(10), IDLE(11), INACTIVE(17), BUSY(18), MIXED(22), WIFI(25)
 }
 
 // Never persist room identifiers or carry a relay preference to a different
 // Android network. A fresh direct path immediately retires the hint.
-internal class RelayHints {
+class RelayHints {
     private data class Hint(val network: Long, val until: Long)
     private val hints = mutableMapOf<String, Hint>()
 
@@ -53,7 +53,7 @@ internal class RelayHints {
         hints[room]?.let { it.network == network && it.until > now } == true
 }
 
-internal object InternetRoutes {
+object InternetRoutes {
     fun waitForNetwork(sdp: String, deadline: Boolean) =
         !deadline && sdp.lineSequence().none { it.startsWith("a=candidate:") }
     fun preferVpn(retry: Boolean, available: Boolean) = retry && available
@@ -166,7 +166,7 @@ internal object InternetRoutes {
     }
 }
 
-internal fun View.watchRoute(refresh: () -> Unit) {
+fun View.watchRoute(refresh: () -> Unit) {
     val update = object : Runnable {
         override fun run() {
             if (!isAttachedToWindow) return
@@ -181,7 +181,7 @@ internal fun View.watchRoute(refresh: () -> Unit) {
     if (isAttachedToWindow) post(update)
 }
 
-internal fun AppCompatActivity.internetOptions(
+fun AppCompatActivity.internetOptions(
     strings: Int, state: () -> RouteState, retry: () -> RouteState, path: () -> CallPath.Info?
 ) {
     val labels = resources.getStringArray(strings)

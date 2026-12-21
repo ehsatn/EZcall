@@ -21,7 +21,7 @@ import com.google.android.material.color.MaterialColors
 import com.google.android.material.radiobutton.MaterialRadioButton
 import com.google.android.material.textview.MaterialTextView
 
-internal class ModalSheetDialog(owner: Context) : BottomSheetDialog(owner) {
+class ModalSheetDialog(owner: Context) : BottomSheetDialog(owner) {
     private val host = generateSequence(owner) { wrapper ->
         (wrapper as? ContextWrapper)?.baseContext?.takeUnless { it === wrapper }
     }.filterIsInstance<Activity>().firstOrNull()
@@ -179,7 +179,7 @@ internal class ModalSheetDialog(owner: Context) : BottomSheetDialog(owner) {
     private fun color(attr: Int) = MaterialColors.getColor(root, attr)
 }
 
-internal class ModalSheetBuilder(private val owner: Context) {
+class ModalSheetBuilder(private val owner: Context) {
     private val dialog = ModalSheetDialog(owner)
 
     fun setTitle(id: Int) = setTitle(owner.getText(id))

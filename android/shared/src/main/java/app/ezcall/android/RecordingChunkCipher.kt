@@ -18,7 +18,7 @@ import javax.crypto.spec.GCMParameterSpec
  * chunk index. Chunk sizes are explicit so the player can seek to any chunk without decrypting the
  * whole recording. The same format is used for sender storage and later receiver transfers.
  */
-internal object RecordingChunkCipher {
+object RecordingChunkCipher {
     const val MAGIC = "EZREC1"
     const val SALT_BYTES = 8
     const val NONCE_BYTES = 12
@@ -63,7 +63,7 @@ internal object RecordingChunkCipher {
 }
 
 /** Streams [OggOpusWriter] output into the chunked encrypted recording format. */
-internal class EncryptedRecordingOutputStream(
+class EncryptedRecordingOutputStream(
     private val sink: OutputStream,
     private val key: SecretKey,
     private val random: SecureRandom = SecureRandom(),
@@ -126,7 +126,7 @@ internal class EncryptedRecordingOutputStream(
 }
 
 /** Random-access reader for a finished or crash-recovered recording file. Not thread-safe. */
-internal class EncryptedRecordingFile(
+class EncryptedRecordingFile(
     private val file: RandomAccessFile,
     private val key: SecretKey,
 ) : Closeable {

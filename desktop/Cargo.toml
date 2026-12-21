@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/ezcall-protocol", "src-tauri"]
+members = ["crates/ezcall-protocol", "crates/ezcall-receiver", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"

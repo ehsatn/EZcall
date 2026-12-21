@@ -22,6 +22,7 @@ import androidx.lifecycle.Lifecycle
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
 import java.util.concurrent.Executors
+import app.ezcall.shared.R as SharedR
 
 internal class PairingScannerActivity : AppCompatActivity() {
     private val frames = Executors.newSingleThreadExecutor()
@@ -42,7 +43,7 @@ internal class PairingScannerActivity : AppCompatActivity() {
         val status = TextView(this).apply {
             setText(R.string.r_scan_camera_hint)
             gravity = Gravity.CENTER
-            setTextAppearance(R.style.TextAppearance_ezcall_BodyMedium)
+            setTextAppearance(SharedR.style.TextAppearance_ezcall_BodyMedium)
             val padding = (16 * resources.displayMetrics.density).toInt()
             setPadding(padding, padding, padding, padding)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE

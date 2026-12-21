@@ -4,15 +4,31 @@
   <meta charset="utf-8">
   <meta name="theme-color" content="#0b1b5e">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Install Sender on the Android phone with your SIM, pair an iPhone or a second Android phone, and use your calls, texts and contacts on the receiving phone.">
+  <meta name="description" content="Install Sender on the Android phone with your SIM, pair an iPhone, iPad or a second Android phone, and use your calls, texts and contacts on the receiving phone.">
   <title>The EZcall visual guide | EZcall</title>
   <link rel="canonical" href="https://ehsatn.github.io/EZcall/guide-en.html">
-  <link rel="alternate" hreflang="fa" href="https://ehsatn.github.io/EZcall/guide.html">
   <link rel="alternate" hreflang="en" href="https://ehsatn.github.io/EZcall/guide-en.html">
-  <link rel="icon" href="assets/ezcall-app-icon.png">
-  <link rel="stylesheet" href="site.css?v=20261213.2">
-  <link rel="stylesheet" href="guide.css?v=20261213.1">
-  <script src="site-header.js?v=20261213" defer></script>
+  <link rel="alternate" hreflang="fa" href="https://ehsatn.github.io/EZcall/guide.html">
+  <link rel="alternate" hreflang="x-default" href="https://ehsatn.github.io/EZcall/guide-en.html">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="EZcall">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:title" content="The EZcall visual guide">
+  <meta property="og:description" content="Pair your phones and use your SIM’s calls, texts and contacts on an iPhone, iPad or second Android phone.">
+  <meta property="og:url" content="https://ehsatn.github.io/EZcall/guide-en.html">
+  <meta property="og:image" content="https://ehsatn.github.io/EZcall/assets/og-card.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="EZcall — Android calls and texts on a second phone">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="The EZcall visual guide">
+  <meta name="twitter:description" content="Pair your phones and use your SIM’s calls, texts and contacts on an iPhone, iPad or second Android phone.">
+  <meta name="twitter:image" content="https://ehsatn.github.io/EZcall/assets/og-card.jpg">
+  <link rel="icon" href="assets/ezcall-app-icon.svg" sizes="any" type="image/svg+xml">
+  <link rel="preload" href="assets/dm-sans.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="site.css?v=20261222">
+  <link rel="stylesheet" href="guide.css?v=20261222">
+  <script src="site-header.js?v=20261222" defer></script>
 </head>
 <body>
   <!-- Inline symbols from assets/guide-art.svg for offline previews. Outline icons from IconMCP. -->
@@ -45,6 +61,7 @@
         <a href="en.html#how">How it works</a>
         <a href="guide-en.html" aria-current="page">Guide</a>
         <a href="faq-en.html">FAQ</a>
+        <a href="privacy.html">Privacy</a>
         <a href="en.html#support">Support the project</a>
       </nav>
       <div class="header-actions">
@@ -58,7 +75,7 @@
       <div class="wrap">
         <div>
           <h1>The EZcall visual guide</h1>
-          <p>Pair your phones and use your SIM’s calls, texts and contacts on your second phone.</p>
+          <p>Pair your phones and use your SIM’s calls, texts and contacts on your second phone. Free and open source, with no account, ads or tracking.</p>
           <div class="actions">
             <a class="button primary" href="#install">Start setup</a>
             <a class="button secondary" href="#audio">Set up call audio</a>
@@ -141,11 +158,12 @@
               <p>Pair over Bluetooth first. Keep the Sender service running and get both phones online. In newer builds, open <strong>Settings → Internet connection</strong> on Android or <strong>Settings → Android → Internet connection</strong> on iPhone. Some released versions do not yet show this option.</p>
               <p>Under <strong>Connection preference</strong>, leave Automatic selected to let the app choose, or select Prefer Bluetooth or Prefer Internet. The change applies to the next connection and leaves the current call alone.</p>
               <p>When <strong>Try Internet now</strong> is available, tap it outside a call. Look for Connected via Internet and send a test text. This route uses internet data.</p>
+              <p>Self-built or unsigned builds cannot use the internet relay because they fail installation verification; Bluetooth, Wi-Fi and LAN features still work.</p>
             </div>
             <div class="guide-shots">
               <figure class="guide-shot">
                 <a class="guide-screen" href="assets/guide/internet-route.png" aria-label="View full size · Direct WebRTC connection using a VPN on Sender">
-                  <img src="assets/guide/internet-route.png" width="1080" height="2340" loading="lazy" decoding="async" alt="Direct WebRTC connection using a VPN on Sender">
+                  <img src="assets/guide/internet-route.webp" width="1080" height="2340" loading="lazy" decoding="async" alt="Direct WebRTC connection using a VPN on Sender">
                 </a>
                 <figcaption>Direct WebRTC connection using a VPN on Sender</figcaption>
               </figure>
@@ -161,7 +179,7 @@
             <div class="guide-shots">
               <figure class="guide-shot">
                 <a class="guide-screen" href="assets/guide/internet-servers.png" aria-label="View full size · Results for the primary and two backup servers">
-                  <img src="assets/guide/internet-servers.png" width="1080" height="2340" loading="lazy" decoding="async" alt="Results for the primary and two backup servers">
+                  <img src="assets/guide/internet-servers.webp" width="1080" height="2340" loading="lazy" decoding="async" alt="Results for the primary and two backup servers">
                 </a>
                 <figcaption>Results for the primary and two backup servers</figcaption>
               </figure>
@@ -259,11 +277,11 @@
           </article>
         </section>
         <section class="guide-chapter" id="iphone" aria-labelledby="iphone-title">
-          <h2 id="iphone-title">Receive on iPhone</h2>
+          <h2 id="iphone-title">Receive on iPhone and iPad</h2>
           <article class="guide-row">
             <div class="guide-row-text">
               <h3>Calls, messages and contacts</h3>
-              <p>Install from <a href="en.html#download">Downloads</a> on iOS 16 or later. After pairing, use <strong>Calls</strong> or <strong>Keypad</strong> to dial from the Sender SIM. Open <strong>Messages</strong> and <strong>Contacts</strong> from their tabs. Enable <strong>Send SMS</strong> on Sender to send from iPhone.</p>
+              <p>Install from <a href="en.html#download">Downloads</a> on iOS or iPadOS 16 or later; the installed app appears as EasyCall. After pairing, use <strong>Calls</strong> or <strong>Keypad</strong> to dial from the Sender SIM. Open <strong>Messages</strong> and <strong>Contacts</strong> from their tabs. Enable <strong>Send SMS</strong> on Sender to send from iPhone or iPad.</p>
               <p>Open the gear in Calls and choose <strong>Android → Test Connection</strong> to check the link. If you swipe EasyCall out of the app switcher, reopen it to resume background delivery.</p>
             </div>
             <div class="guide-shots">
@@ -337,6 +355,11 @@
       <a class="brand" href="en.html"><img src="assets/ezcall-app-icon.svg" width="44" height="44" alt=""><span>EZcall</span></a>
       <nav class="footer-nav" aria-label="Guide links">
         <a href="en.html#download">Download</a>
+        <a href="faq-en.html">FAQ</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="support.html">Support</a>
+        <a href="support.html#contact">Contact</a>
+        <a href="https://github.com/ehsatn/EZcall/blob/main/docs/security.md">Security</a>
         <a href="#top">Back to top</a>
       </nav>
     </div>

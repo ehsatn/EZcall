@@ -3,8 +3,13 @@
 const assert = require('node:assert/strict');
 const {createHash, generateKeyPairSync, randomBytes, randomUUID} = require('node:crypto');
 const {once} = require('node:events');
+const {spawn} = require('node:child_process');
+const fs = require('node:fs');
 const http = require('node:http');
 const http2 = require('node:http2');
+const net = require('node:net');
+const os = require('node:os');
+const path = require('node:path');
 const {DatabaseSync} = require('node:sqlite');
 const {test} = require('node:test');
 const {apnsSender, pushServer} = require('./server.cjs');
@@ -454,6 +459,22 @@ test('a ring whose APNs outcome is unknown is attempted again on retry', async t
     assert.equal(sends, 2);
 });
 
+test('retries after an unknown APNs outcome respect the per-route ring budget', async t => {
+    let sends = 0;
+    const client = await fixture(t, async () => {
+        sends++;
+        throw Object.assign(new Error('socket hang up'), {code: 'ECONNRESET'});
+    }, undefined, undefined, undefined, {apnsBurst: 100, apnsPerSecond: 100});
+    assert.equal(await client.register(client.token), 204);
+    const id = randomUUID();
+    for (let attempt = 0; attempt < 8; attempt++) assert.equal(await client.ring(id), 502);
+    assert.equal(await client.ring(id), 429);
+    assert.equal(sends, 8, 'a retry must not bypass the eight-per-minute route budget');
+    client.advance(60_000);
+    assert.equal(await client.ring(id), 502);
+    assert.equal(sends, 9);
+});
+
 test('a ring outside the clock window reports the server time', async t => {
     const client = await fixture(t, () => assert.fail('Unexpected call delivery'));
     assert.equal(await client.register(client.token), 204);
@@ -601,6 +622,68 @@ test('health checks the database', async t => {
     assert.equal((await health()).status, 200);
     database.close();
     assert.equal((await health()).status, 503);
+});
+
+test('SIGTERM stops cleanly, checkpoints WAL and closes the database', async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ezcall-push-shutdown-'));
+    const database = path.join(dir, 'push.sqlite');
+    const keyFile = path.join(dir, 'AuthKey.p8');
+    const {privateKey} = generateKeyPairSync('ec', {namedCurve: 'prime256v1'});
+    fs.writeFileSync(keyFile, privateKey.export({type: 'pkcs8', format: 'pem'}), {mode: 0o600});
+    const port = await new Promise((resolve, reject) => {
+        const probe = net.createServer();
+        probe.once('error', reject);
+        probe.listen(0, '127.0.0.1', () => {
+            const selected = probe.address().port;
+            probe.close(() => resolve(selected));
+        });
+    });
+    let child;
+    t.after(() => {
+        if (child && child.exitCode === null) child.kill('SIGKILL');
+        fs.rmSync(dir, {recursive: true, force: true});
+    });
+    let stdout = '', stderr = '';
+    child = spawn(process.execPath, ['server.cjs'], {
+        cwd: __dirname,
+        env: {
+            ...process.env,
+            HOST: '127.0.0.1', PORT: String(port), TRUST_PROXY: '0',
+            EZCALL_PUSH_DATABASE: database,
+            APNS_TEAM: 'TESTTEAM', APNS_KEY_ID: 'TESTKEY', APNS_KEY_FILE: keyFile,
+        },
+        stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.stderr.on('data', chunk => { stderr += chunk; });
+    const exited = new Promise((resolve, reject) => {
+        child.once('error', reject);
+        child.once('exit', (code, signal) => resolve({code, signal}));
+    });
+    const deadline = Date.now() + 5_000;
+    for (;;) {
+        if (child.exitCode !== null) assert.fail(`service exited during startup: ${stderr}`);
+        try {
+            const response = await fetch(`http://127.0.0.1:${port}/health`);
+            const text = await response.text();
+            if (response.status === 200 && text === 'ok') break;
+        } catch {}
+        if (Date.now() > deadline) assert.fail(`service did not become healthy: ${stderr}`);
+        await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    child.kill('SIGTERM');
+    const result = await Promise.race([
+        exited,
+        new Promise((_, reject) => setTimeout(() => reject(Error('SIGTERM shutdown timed out')), 5_000)),
+    ]);
+    assert.deepEqual(result, {code: 0, signal: null}, stderr);
+    assert.match(stdout, /"event":"shutdown","signal":"SIGTERM"/);
+    const db = new DatabaseSync(database);
+    const integrity = db.prepare('PRAGMA integrity_check').get();
+    assert.equal(Object.values(integrity)[0], 'ok');
+    db.close();
+    const wal = database + '-wal';
+    assert.ok(!fs.existsSync(wal) || fs.statSync(wal).size === 0, 'WAL should be checkpointed/truncated');
 });
 
 test('by default only a reverse proxy on the same host may name the client address', async t => {

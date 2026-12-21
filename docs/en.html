@@ -4,22 +4,35 @@
 <head>
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1" name="viewport"/>
-<meta content="Make calls and send texts from your Android SIM on an iPhone or second Android. Learn how to pair over Bluetooth, reconnect online and test call audio." name="description"/>
+<meta content="Free and open source, no account, no ads or tracking. Use your Android SIM for calls and texts on an iPhone, iPad or second Android over Bluetooth or internet." name="description"/>
 <meta content="#0b1b5e" name="theme-color"/>
+<meta content="EZcall" property="og:site_name"/>
+<meta content="en_US" property="og:locale"/>
 <meta content="website" property="og:type"/>
-<meta content="ezcall | Android calls and SMS on a second phone" property="og:title"/>
-<meta content="Make calls and send texts from your Android SIM on an iPhone or second Android. Learn how to pair over Bluetooth, reconnect online and test call audio." property="og:description"/>
+<meta content="EZcall | Android calls and SMS on a second phone" property="og:title"/>
+<meta content="Free and open source, no account, no ads or tracking. Use your Android SIM for calls and texts on an iPhone, iPad or second Android over Bluetooth or internet." property="og:description"/>
 <meta content="https://ehsatn.github.io/EZcall/en.html" property="og:url"/>
-<meta content="https://ehsatn.github.io/EZcall/assets/ezcall-app-icon.png?v=vector" property="og:image"/>
-<link href="https://ehsatn.github.io/EZcall/" hreflang="fa" rel="alternate"/>
+<meta content="https://ehsatn.github.io/EZcall/assets/og-card.jpg" property="og:image"/>
+<meta content="1200" property="og:image:width"/>
+<meta content="630" property="og:image:height"/>
+<meta content="EZcall — Android calls and texts on a second phone" property="og:image:alt"/>
+<meta content="summary_large_image" name="twitter:card"/>
+<meta content="EZcall | Android calls and SMS on a second phone" name="twitter:title"/>
+<meta content="Free and open source, no account, no ads or tracking. Use your Android SIM for calls and texts on an iPhone, iPad or second Android over Bluetooth or internet." name="twitter:description"/>
+<meta content="https://ehsatn.github.io/EZcall/assets/og-card.jpg" name="twitter:image"/>
 <link href="https://ehsatn.github.io/EZcall/en.html" hreflang="en" rel="alternate"/>
+<link href="https://ehsatn.github.io/EZcall/" hreflang="fa" rel="alternate"/>
+<link href="https://ehsatn.github.io/EZcall/en.html" hreflang="x-default" rel="alternate"/>
 <link href="https://ehsatn.github.io/EZcall/en.html" rel="canonical"/>
-<title>ezcall | Android calls and SMS on a second phone</title>
+<title>EZcall | Android calls and SMS on a second phone</title>
 <link href="assets/ezcall-app-icon.svg" rel="icon" sizes="any" type="image/svg+xml"/>
-<link href="assets/ezcall-app-icon.png?v=vector" rel="apple-touch-icon"/>
-<link href="site.css?v=20261215" rel="stylesheet"/>
-<script src="landing.js?v=20261213" defer></script>
-  <script src="site-header.js?v=20261213" defer></script>
+<link href="assets/ezcall-app-icon.png?v=20261222" rel="apple-touch-icon"/>
+<link rel="preload" href="assets/ezcall-landing-phones.webp" as="image" type="image/webp" fetchpriority="high"/>
+<link rel="preload" href="assets/dm-sans.woff2" as="font" type="font/woff2" crossorigin/>
+<link href="site.css?v=20261222" rel="stylesheet"/>
+<script src="landing.js?v=20261222" defer></script>
+  <script src="site-header.js?v=20261222" defer></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","name":"EZcall","alternateName":"EasyCall","operatingSystem":"Android 8+ (Sender), Android 10+ (Receiver), iOS 16+, iPadOS 16+","applicationCategory":"CommunicationApplication","applicationSubCategory":"Calls and SMS","url":"https://ehsatn.github.io/EZcall/en.html","downloadUrl":"https://github.com/ehsatn/EZcall/releases/latest","softwareVersion":"0.1.81 / 0.1.58","license":"https://opensource.org/license/mit","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"description":"Free and open source. Use your Android SIM for calls and texts on an iPhone, iPad or second Android phone with no account, ads or tracking.","screenshot":"https://ehsatn.github.io/EZcall/assets/og-card.jpg","publisher":{"@type":"Organization","name":"EZcall","url":"https://github.com/ehsatn/EZcall"}}</script>
 </head>
 <body class="landing" id="top">
   <!-- Inline symbols from assets/guide-art.svg for offline previews. Outline icons from IconMCP. -->
@@ -258,6 +271,7 @@
         <a href="#how">How it works</a>
         <a href="guide-en.html">Guide</a>
         <a href="faq-en.html">FAQ</a>
+        <a href="privacy.html">Privacy</a>
         <a href="#support">Support the project</a>
       </nav>
       <div class="header-actions">
@@ -271,13 +285,20 @@
 <div class="hero-layout wrap">
 <div class="hero-copy">
 <h1 id="title">Your Android calls and texts <span>on a second phone</span></h1>
-<p class="hero-description">Use your Android SIM on an iPhone or second Android phone to make and answer calls. Send and receive SMS there too.</p>
+<p class="hero-description">Use your Android SIM on an iPhone, iPad or second Android phone to make and answer calls. Send and receive SMS there too.</p>
+<ul class="hero-facts" role="list">
+  <li>Free</li>
+  <li>Open source</li>
+  <li>No account</li>
+  <li>No ads or tracking</li>
+</ul>
+<p class="hero-requirements">Requires Android Sender 8+ · Android Receiver 10+ · iPhone &amp; iPad iOS/iPadOS 16+. The iPhone app appears as EasyCall.</p>
 <div class="actions">
 <a class="button primary" href="#download"><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="#art-download"/></svg>Download</a>
 <a class="button secondary" href="#how"><svg class="icon forward-icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="#art-arrow-right"/></svg>Pair your phones</a>
 </div>
 </div>
-<img class="hero-art" src="assets/ezcall-landing-phones.webp" width="1024" height="1024" alt="" fetchpriority="high">
+<img class="hero-art" src="assets/ezcall-landing-phones.webp" width="1024" height="1024" alt="EZcall on three glass phones connected by a glowing blue link" fetchpriority="high">
 </div>
 </section>
 <section aria-labelledby="features-title" class="features wrap" id="features">
@@ -289,35 +310,35 @@
 <p>See <strong>incoming calls</strong> on your second phone. Enable Call control on the Sender to answer or decline them.</p>
 <p>With the same setting, make <strong>outgoing calls</strong> from your second phone using the Sender’s SIM. <a href="#audio-guides">Set up call audio</a> to hear calls on your second phone.</p>
 </div>
-<img alt="" height="500" loading="lazy" src="assets/ezcall-feature-call.webp" width="500"/>
+<img alt="EZcall iPhone call screen with sample call history" height="500" loading="lazy" src="assets/ezcall-feature-call.webp" width="500"/>
 </article>
 <article class="feature-card feature-message">
 <div>
 <h3>Text messages</h3>
 <p>Sync up to 5,000 recent texts. Enable Send SMS on Sender to reply using your SIM. In supported versions you can also <a href="guide-en.html#sms">schedule a message</a>.</p>
 </div>
-<img alt="" height="500" loading="lazy" src="assets/ezcall-feature-message.webp" width="500"/>
+<img alt="EZcall iPhone text conversation synced from Android" height="500" loading="lazy" src="assets/ezcall-feature-message.webp" width="500"/>
 </article>
 <article class="feature-card feature-contacts">
 <div>
 <h3>Contacts</h3>
 <p>With your permission, ezcall copies names and phone numbers from the Sender into the receiving app.</p>
 </div>
-<img alt="" height="500" loading="lazy" src="assets/ezcall-feature-contacts.webp" width="500"/>
+<img alt="EZcall contact list shared from the Android phone" height="500" loading="lazy" src="assets/ezcall-feature-contacts.webp" width="500"/>
 </article>
 <article class="feature-card feature-internet">
 <div>
 <h3>Hotspot and Phone Tools</h3>
 <p>Enable Internet under Sharing on Sender. Turn on its hotspot from the receiver, then join it over Wi-Fi. With Phone Tools enabled, you can also <a href="guide-en.html#sender">ring a misplaced Sender</a>.</p>
 </div>
-<img alt="" height="500" loading="lazy" src="assets/ezcall-feature-internet.webp" width="500"/>
+<img alt="Homescreen with the EZcall hotspot connection and Phone Tools shortcut" height="500" loading="lazy" src="assets/ezcall-feature-internet.webp" width="500"/>
 </article>
 <article class="feature-card feature-privacy">
   <div>
     <h3>Privacy</h3>
     <p>Choose whether to share caller ID, texts and contacts on Sender. Your phones encrypt data over the internet too. <a href="faq-en.html#server-use">What can the servers see?</a></p>
   </div>
-  <img src="assets/ezcall-feature-privacy.webp" width="500" height="500" alt="" loading="lazy">
+  <img src="assets/ezcall-feature-privacy.webp" width="500" height="500" alt="EZcall privacy illustration showing encrypted local storage" loading="lazy">
 </article>
 </div>
 </section>
@@ -328,15 +349,15 @@
 </header>
 <ol class="steps" role="list">
 <li>
-<img class="step-art" src="assets/ezcall-setup-install.webp" width="900" height="600" alt="" loading="lazy">
-<div><h3>Install the apps</h3><p>Install Sender on the Android phone with the SIM. On the second phone, install Receiver for Android 10+ or use ezcall for iPhone with iOS 16+.</p></div>
+<img class="step-art" src="assets/ezcall-setup-install.webp" width="900" height="600" alt="Downloading and installing the EZcall Sender and Receiver apps" loading="lazy">
+<div><h3>Install the apps</h3><p>Install Sender on the Android phone with the SIM. On the second phone, install Receiver for Android 10+ or use EasyCall for iPhone or iPad with iOS/iPadOS 16+.</p></div>
 </li>
 <li>
-<img class="step-art" src="assets/ezcall-setup-pair.webp" width="900" height="600" alt="" loading="lazy">
+<img class="step-art" src="assets/ezcall-setup-pair.webp" width="900" height="600" alt="Scanning the pairing QR code between Sender and Receiver" loading="lazy">
 <div><h3>Scan the pairing QR</h3><p>Turn on Bluetooth on both phones. In Sender, choose Connection → Add receiving device. Tap Scan QR code in the receiving app. Keep both apps open until paired.</p></div>
 </li>
 <li>
-<img class="step-art" src="assets/ezcall-setup-test.webp" width="900" height="600" alt="" loading="lazy">
+<img class="step-art" src="assets/ezcall-setup-test.webp" width="900" height="600" alt="Testing the connection between the paired phones in Sender" loading="lazy">
 <div><h3>Test the connection</h3><p>In Sender’s Connection screen, tap Test beside the receiver. Grant the permissions you need in Sharing, then send a test text to the SIM from another line.</p></div>
 </li>
 </ol>
@@ -345,21 +366,22 @@
             <h2 id="remote-title">When your phones are apart</h2>
             <p>Pair nearby over Bluetooth once. When both phones are online, compatible versions can carry calls and texts over the internet. The SIM still needs service on Sender.</p>
             <p>If your version shows Internet connection in Settings, you can see the current route and choose which connection to try first next time.</p>
+            <p>Self-built or unsigned builds cannot use the internet relay because they fail installation verification; Bluetooth, Wi-Fi and LAN features still work.</p>
             <div class="actions">
               <a class="button primary" href="guide-en.html#internet">Internet setup</a>
               <a class="button secondary" href="faq-en.html#internet">Troubleshoot</a>
             </div>
           </div>
-          <img src="assets/guide/internet-route.png" width="1080" height="2340" loading="lazy" alt="Direct WebRTC route and round-trip time in Sender settings">
+          <img src="assets/guide/internet-route.webp" width="1080" height="2340" loading="lazy" alt="Direct WebRTC route and round-trip time in Sender settings">
         </section>
         <section class="audio-guides" id="audio-guides" aria-labelledby="audio-guides-title">
   <div class="guide-intro">
     <h3 id="audio-guides-title">Set up call audio</h3>
-    <p>Choose a setup method on a compatible Android 13+ Sender. Allow microphone access to speak from the receiver. Then <a href="guide-en.html#pezhvak">test both directions</a>.</p>
+    <p>Choose a setup method on a compatible Android 13+ Sender. Allow microphone access to speak from the receiver. Then <a href="guide-en.html#pezhvak">test both directions</a>. Pezhvak is EZcall’s guided audio test: a third phone calls the Sender’s SIM and reads two Persian digits while you enter them on the receiver.</p>
   </div>
   <div class="guide-cards">
     <a class="guide-card guide-card-shizuku" href="#shizuku">
-      <span class="guide-icon"><img class="guide-app-icon" src="assets/shizuku-icon.png" width="144" height="144" alt=""></span>
+      <span class="guide-icon"><img class="guide-app-icon" src="assets/shizuku-icon.png" width="144" height="144" alt="Shizuku app icon"></span>
       <span class="guide-card-copy"><strong>Shizuku</strong><span class="guide-recommended">Recommended</span><small>Use Shizuku on the Sender</small></span>
       <svg class="icon guide-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="#art-arrow-right"/></svg>
     </a>
@@ -436,7 +458,7 @@
 <div class="download wrap">
 <header class="section-intro">
 <h2 id="download-title">Download ezcall</h2>
-  <img src="assets/ezcall-landing-download.webp" width="440" height="440" alt="" loading="lazy">
+  <img src="assets/ezcall-landing-download.webp" width="440" height="440" alt="EZcall app icon" loading="lazy">
 </header>
 <div class="platforms">
 <article class="platform platform-sender">
@@ -463,11 +485,11 @@
 <article class="platform">
   <header class="platform-header">
     <span aria-hidden="true" class="platform-icon"><svg class="icon" viewBox="0 0 17 20" aria-hidden="true" focusable="false"><use href="#art-mark-apple"/></svg></span>
-    <div><h3>iPhone Receiver</h3><p>iOS 16 or later</p></div>
+    <div><h3>iPhone &amp; iPad Receiver</h3><p>iOS / iPadOS 16 or later · appears as EasyCall</p></div>
   </header>
   <a class="platform-action" href="https://apps.apple.com/app/id6839342016">
     <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><use href="#art-notch-display-phone"/></svg>
-    <span>Get it on App Store<small>EZcall – Calls & SMS</small></span><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="#art-arrow-up-right"/></svg>
+    <span>Get it on App Store<small>EZcall – Calls &amp; SMS (EasyCall)</small></span><svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="#art-arrow-up-right"/></svg>
   </a>
   <a class="platform-release" href="https://github.com/ehsatn/EZcall/blob/main/ios/README.md" id="ios-download">Build with Xcode<svg class="icon" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><use href="#art-arrow-up-right"/></svg></a>
 </article>
@@ -560,8 +582,12 @@
 <a href="#how">Setup</a>
 <a href="#download">Download</a>
 <a href="#opensource">Source code</a>
-<a href="#support">Support</a>
+<a href="#support">Support the project</a>
 <a href="faq-en.html">FAQ</a>
+<a href="privacy.html">Privacy</a>
+<a href="support.html">Support</a>
+<a href="support.html#contact">Contact</a>
+<a href="https://github.com/ehsatn/EZcall/blob/main/docs/security.md">Security</a>
 </nav>
 <div class="footer-socials">
   <a class="footer-channel" href="https://t.me/ezcallapp">

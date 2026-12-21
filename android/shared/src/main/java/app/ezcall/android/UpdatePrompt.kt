@@ -1,6 +1,5 @@
 package app.ezcall.android
 
-import android.annotation.SuppressLint
 import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -17,22 +16,37 @@ import androidx.core.text.TextDirectionHeuristicsCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
+import app.ezcall.shared.R
 import java.io.File
 import java.net.URI
 import java.nio.file.Files
-import java.util.Locale
 import java.util.zip.ZipFile
 
-// The shared Android sources are compiled against two different app resource namespaces.
-@SuppressLint("DiscouragedApi")
 private fun UpdateMessage.text(activity: AppCompatActivity, vararg args: Any): String {
-    val resource = "ez_update_${name.lowercase(Locale.ROOT)}"
-    return activity.getString(activity.resources.getIdentifier(resource, "string", activity.packageName), *args)
+    val resource = when (this) {
+        UpdateMessage.TITLE -> R.string.ez_update_title
+        UpdateMessage.CHECKING -> R.string.ez_update_checking
+        UpdateMessage.CURRENT -> R.string.ez_update_current
+        UpdateMessage.AVAILABLE -> R.string.ez_update_available
+        UpdateMessage.DOWNLOAD -> R.string.ez_update_download
+        UpdateMessage.DOWNLOADING -> R.string.ez_update_downloading
+        UpdateMessage.UNAVAILABLE -> R.string.ez_update_unavailable
+        UpdateMessage.NETWORK -> R.string.ez_update_network
+        UpdateMessage.INVALID -> R.string.ez_update_invalid
+        UpdateMessage.SIGNATURE -> R.string.ez_update_signature
+        UpdateMessage.INCOMPATIBLE -> R.string.ez_update_incompatible
+        UpdateMessage.PERMISSION -> R.string.ez_update_permission
+        UpdateMessage.SETTINGS -> R.string.ez_update_settings
+        UpdateMessage.INSTALL -> R.string.ez_update_install
+        UpdateMessage.READY -> R.string.ez_update_ready
+        UpdateMessage.INSTALL_FAILED -> R.string.ez_update_install_failed
+    }
+    return activity.getString(resource, *args)
 }
 
-internal class UpdateFileProvider : FileProvider()
+class UpdateFileProvider : FileProvider()
 
-internal class UpdatePrompt(
+class UpdatePrompt(
     private val activity: AppCompatActivity,
     private val role: UpdateRole,
     private val latest: (UpdateRole, String) -> ReleaseUpdate? = UpdateReleases::latest
@@ -267,7 +281,7 @@ private fun PackageInfo.updateSigners() = if (Build.VERSION.SDK_INT >= Build.VER
     signatures?.toSet().orEmpty()
 }
 
-internal fun validateUpdateIdentity(apk: PackageInfo, current: PackageInfo, version: String) {
+fun validateUpdateIdentity(apk: PackageInfo, current: PackageInfo, version: String) {
     if (apk.packageName != current.packageName || apk.versionName != version ||
         PackageInfoCompat.getLongVersionCode(apk) <= PackageInfoCompat.getLongVersionCode(current)) {
         throw UpdateProblem(UpdateMessage.INVALID)

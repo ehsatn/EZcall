@@ -81,6 +81,75 @@ struct SMSInbox: Sendable {
     }
 }
 
+/// An immutable grouping of messages by conversation key, built once per message revision.
+/// Lookups return a thread's messages without scanning the whole inbox; memory is bounded by one
+/// copy of the message array reference and one index array per message.
+struct SMSThreadIndex: Sendable {
+    struct Thread: Sendable {
+        let key: String
+        let indices: [Int]
+        let latest: RelaySMS
+        let unreadCount: Int
+    }
+
+    private let messages: [RelaySMS]
+    let threads: [String: Thread]
+
+    init(messages: [RelaySMS], settings: SMSLocal?) {
+        self.messages = messages
+        var local = settings ?? SMSLocal()
+        local.normalizeThreadSettings()
+        let country = settings?.senderCountry
+        let ids = Set(messages.map(\.id))
+        var keys: [String: String] = [:]
+        var grouped: [String: [Int]] = [:]
+        var latest: [String: RelaySMS] = [:]
+        var unread: [String: Int] = [:]
+        for (index, sms) in messages.enumerated() {
+            let key: String
+            if let cached = keys[sms.address] {
+                key = cached
+            } else {
+                key = smsThreadKey(sms.address, country: country)
+                keys[sms.address] = key
+            }
+            grouped[key, default: []].append(index)
+            if let target = sms.reactionTargetID, ids.contains(target) { continue }
+            if let current = latest[key] {
+                if sms.date > current.date { latest[key] = sms }
+            } else {
+                latest[key] = sms
+            }
+            if local.unread(sms) { unread[key, default: 0] += 1 }
+        }
+        var threads: [String: Thread] = [:]
+        for (key, indices) in grouped {
+            let sorted = indices.sorted { left, right in
+                let first = messages[left]
+                let second = messages[right]
+                return first.date == second.date ? first.id < second.id : first.date < second.date
+            }
+            guard let last = sorted.last else { continue }
+            threads[key] = Thread(key: key, indices: sorted, latest: latest[key] ?? messages[last],
+                                  unreadCount: unread[key, default: 0])
+        }
+        self.threads = threads
+    }
+
+    func indices(forKey key: String) -> [Int] {
+        threads[key]?.indices ?? []
+    }
+
+    func messages(forKey key: String) -> [RelaySMS] {
+        guard let indices = threads[key]?.indices else { return [] }
+        return indices.map { messages[$0] }
+    }
+
+    func unreadCount(forKey key: String) -> Int {
+        threads[key]?.unreadCount ?? 0
+    }
+}
+
 /// Reuse one immutable conversation across draft edits, keyboard events and unrelated relay updates.
 struct SMSConversation: Sendable {
     struct Row: Identifiable, Sendable {
@@ -105,8 +174,12 @@ struct SMSConversation: Sendable {
             keys[sms.address] = normalized
             return normalized == key
         }
-        ids = Set(thread.map(\.id))
         let candidate = outgoing.flatMap { data.threadKey($0.address) == key ? $0 : nil }
+        self.init(thread: thread, key: key, messageID: messageID, candidate: candidate, canStore: canStore)
+    }
+
+    init(thread: [RelaySMS], key: String, messageID: String?, candidate: RelaySMS?, canStore: Bool) {
+        ids = Set(thread.map(\.id))
         let pending = candidate.flatMap { sms -> RelaySMS? in
             guard sms.reactionTargetID == nil else { return nil }
             if !canStore && thread.contains(where: {
@@ -262,33 +335,374 @@ struct DeletedCallMatch: Codable, Sendable {
     }
 }
 
+/// A revision-scoped index of visible contacts, normalized number lookups, favorites and sections.
+struct ContactDirectory: Sendable {
+    struct Label: Sendable, Equatable {
+        let name: String
+        let photo: String?
+    }
+
+    struct Section: Sendable, Identifiable {
+        let id: String
+        let contacts: [RelayContact]
+    }
+
+    private struct CrossMatch: Sendable {
+        let order: Int
+        let contact: RelayContact
+    }
+
+    let contacts: [RelayContact]
+    let favorites: [RelayContact]
+    let sections: [Section]
+    let favoriteKeys: Set<String>
+    let byID: [String: RelayContact]
+    let byFavoriteKey: [String: RelayContact]
+    let namedByNumber: [String: Label]
+    let namedAcrossFormats: [String: Label]
+    let contactByNumber: [String: RelayContact]
+    private let crossMatches: [String: CrossMatch]
+    let importedIDs: Set<String>
+
+    init(contacts: [RelayContact], keptContacts: [RelayContact]?, favoriteContacts: Set<String>?,
+         country: String?) {
+        var visible = contacts
+        if let keptContacts, !keptContacts.isEmpty {
+            let active = Set(contacts.map(RelayData.keptContactID))
+            visible += keptContacts.filter { !active.contains($0.id) }
+        }
+
+        let favoriteSet = favoriteContacts ?? []
+        let hasKept = !(keptContacts ?? []).isEmpty
+        var favoriteKeys = Set<String>()
+        var favorites: [RelayContact] = []
+        if !favoriteSet.isEmpty {
+            for contact in visible {
+                if favoriteSet.contains(contact.favoriteKey) ||
+                    (hasKept && favoriteSet.contains(RelayData.keptContactID(contact))) {
+                    favoriteKeys.insert(contact.favoriteKey)
+                    favorites.append(contact)
+                }
+            }
+        }
+
+        var groups: [String: [RelayContact]] = [:]
+        for contact in visible where !favoriteKeys.contains(contact.favoriteKey) {
+            let trimmed = contact.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let initial: String
+            if let first = trimmed.folding(options: .diacriticInsensitive, locale: .current).first, first.isLetter {
+                initial = String(first).uppercased(with: .current)
+            } else {
+                initial = "#"
+            }
+            groups[initial, default: []].append(contact)
+        }
+        let initials = groups.keys.sorted { left, right in
+            if left == "#" { return false }
+            if right == "#" { return true }
+            return left.localizedStandardCompare(right) == .orderedAscending
+        }
+
+        var byID: [String: RelayContact] = [:]
+        var byFavoriteKey: [String: RelayContact] = [:]
+        for contact in visible {
+            if byID[contact.id] == nil { byID[contact.id] = contact }
+            if byFavoriteKey[contact.favoriteKey] == nil { byFavoriteKey[contact.favoriteKey] = contact }
+        }
+
+        var namedByNumber: [String: Label] = [:]
+        var namedAcrossFormats: [String: Label] = [:]
+        var contactByNumber: [String: RelayContact] = [:]
+        var crossMatches: [String: CrossMatch] = [:]
+        for (order, contact) in visible.enumerated() {
+            let kept = contact.id.hasPrefix(RelayData.keptIDPrefix)
+            if !contact.name.isEmpty {
+                let label = Label(name: contact.name, photo: contact.photo)
+                for phone in contact.numbers where !phone.isEmpty {
+                    let key = DialLink.addressKey(phone, country: country)
+                    if !kept || namedByNumber[key] == nil { namedByNumber[key] = label }
+                    for cross in DialLink.crossFormKeys(phone).own where !kept || namedAcrossFormats[cross] == nil {
+                        namedAcrossFormats[cross] = label
+                    }
+                }
+            }
+            for phone in contact.numbers where !phone.isEmpty {
+                let key = DialLink.addressKey(phone, country: country)
+                if contactByNumber[key] == nil { contactByNumber[key] = contact }
+                for cross in DialLink.crossFormKeys(phone).own where crossMatches[cross] == nil {
+                    crossMatches[cross] = CrossMatch(order: order, contact: contact)
+                }
+            }
+        }
+
+        self.contacts = visible
+        self.favorites = favorites
+        self.sections = initials.map { Section(id: $0, contacts: groups[$0] ?? []) }
+        self.favoriteKeys = favoriteKeys
+        self.byID = byID
+        self.byFavoriteKey = byFavoriteKey
+        self.namedByNumber = namedByNumber
+        self.namedAcrossFormats = namedAcrossFormats
+        self.contactByNumber = contactByNumber
+        self.crossMatches = crossMatches
+        self.importedIDs = Set((keptContacts ?? []).map(\.id))
+    }
+
+    func name(for address: String, country: String?) -> String? {
+        let key = DialLink.addressKey(address, country: country)
+        if let label = namedByNumber[key] { return label.name }
+        for other in DialLink.crossFormKeys(address).other {
+            if let label = namedAcrossFormats[other] { return label.name }
+        }
+        return nil
+    }
+
+    func photo(for address: String, country: String?) -> String? {
+        let key = DialLink.addressKey(address, country: country)
+        if let label = namedByNumber[key] { return label.photo }
+        for other in DialLink.crossFormKeys(address).other {
+            if let label = namedAcrossFormats[other] { return label.photo }
+        }
+        return nil
+    }
+
+    func contact(for address: String, country: String?) -> RelayContact? {
+        let key = DialLink.addressKey(address, country: country)
+        if let match = contactByNumber[key] { return match }
+        var best: CrossMatch?
+        for other in DialLink.crossFormKeys(address).other {
+            guard let match = crossMatches[other] else { continue }
+            if best == nil || match.order < best!.order { best = match }
+        }
+        return best?.contact
+    }
+}
+
 struct RelayData: Codable, Sendable {
     static let keptIDPrefix = "local-kept:"
+
+    private struct CacheKey: Equatable, Sendable {
+        let instance: UUID
+        let first: UInt64
+        let second: UInt64
+        let third: UInt64
+        let tag: String?
+
+        init(_ instance: UUID, _ first: UInt64, _ second: UInt64 = 0, _ third: UInt64 = 0,
+             tag: String? = nil) {
+            self.instance = instance
+            self.first = first
+            self.second = second
+            self.third = third
+            self.tag = tag
+        }
+    }
+
+    private final class DerivedCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var contactKey: CacheKey?
+        private var contactValue: ContactDirectory?
+        private var unreadKey: CacheKey?
+        private var unreadValue = 0
+        private var recentCallsKey: CacheKey?
+        private var recentCallsValue: [RelayCall] = []
+        private var newCallsKey: CacheKey?
+        private var newCallsValue: [RelayCall] = []
+
+        func contactDirectory(key: CacheKey, build: () -> ContactDirectory) -> ContactDirectory {
+            lock.lock()
+            if contactKey == key, let contactValue {
+                lock.unlock()
+                return contactValue
+            }
+            lock.unlock()
+            let value = build()
+            lock.lock()
+            contactKey = key
+            contactValue = value
+            lock.unlock()
+            return value
+        }
+
+        func unreadCount(key: CacheKey, build: () -> Int) -> Int {
+            lock.lock()
+            if unreadKey == key {
+                let value = unreadValue
+                lock.unlock()
+                return value
+            }
+            lock.unlock()
+            let value = build()
+            lock.lock()
+            unreadKey = key
+            unreadValue = value
+            lock.unlock()
+            return value
+        }
+
+        func recentCalls(key: CacheKey, build: () -> [RelayCall]) -> [RelayCall] {
+            lock.lock()
+            if recentCallsKey == key {
+                let value = recentCallsValue
+                lock.unlock()
+                return value
+            }
+            lock.unlock()
+            let value = build()
+            lock.lock()
+            recentCallsKey = key
+            recentCallsValue = value
+            lock.unlock()
+            return value
+        }
+
+        func newIncomingCalls(key: CacheKey, build: () -> [RelayCall]) -> [RelayCall] {
+            lock.lock()
+            if newCallsKey == key {
+                let value = newCallsValue
+                lock.unlock()
+                return value
+            }
+            lock.unlock()
+            let value = build()
+            lock.lock()
+            newCallsKey = key
+            newCallsValue = value
+            lock.unlock()
+            return value
+        }
+    }
+
+    /// Copies of RelayData share `cache` and `instanceID`, so a per-copy counter could give two diverged
+    /// copies the same revision number. Draw every revision from one atomic sequence instead.
+    private final class RevisionSource: @unchecked Sendable {
+        private let lock = NSLock()
+        private var last: UInt64 = 0
+
+        func next() -> UInt64 {
+            lock.lock()
+            defer { lock.unlock() }
+            last &+= 1
+            return last
+        }
+    }
+
+    private static let revisions = RevisionSource()
 
     func threadKey(_ address: String) -> String {
         smsThreadKey(address, country: smsLocal?.senderCountry)
     }
 
-    var messages: [RelaySMS] = []
-    var calls: [RelayCall] = []
+    let instanceID = UUID()
+    private let cache = DerivedCache()
+    private(set) var messagesRevision: UInt64 = 0
+    private(set) var callsRevision: UInt64 = 0
+    private(set) var callsViewedRevision: UInt64 = 0
+    private(set) var contactsRevision: UInt64 = 0
+    private(set) var smsLocalRevision: UInt64 = 0
+
+    var messages: [RelaySMS] = [] { didSet { messagesRevision = Self.revisions.next() } }
+    var calls: [RelayCall] = [] { didSet { callsRevision = Self.revisions.next() } }
     var callJournalGeneration: UUID? = nil
-    var importedCalls: [RelayCall]? = nil
+    var importedCalls: [RelayCall]? = nil { didSet { callsRevision = Self.revisions.next() } }
     var callHistoryVersion: String? = nil
-    var contacts: [RelayContact] = []
+    var contacts: [RelayContact] = [] { didSet { contactsRevision = Self.revisions.next() } }
     var smsCursor: String? = nil
     var smsImportComplete: Bool? = nil
     var contactsVersion: String? = nil
     var smsWorkflow: Bool? = nil
-    var smsLocal: SMSLocal? = nil
-    var favoriteContacts: Set<String>? = nil
-    var callsViewedAt: Date? = nil
-    private(set) var deletedCallIDs: Set<String>? = nil
-    private(set) var deletedCallsAwaitingHistory: [DeletedCallMatch]? = nil
-    private(set) var deletedContactKeys: Set<String>? = nil
-    private(set) var keptCalls: [RelayCall]? = nil
-    private(set) var keptContacts: [RelayContact]? = nil
+    var smsLocal: SMSLocal? = nil { didSet { smsLocalRevision = Self.revisions.next() } }
+    var favoriteContacts: Set<String>? = nil { didSet { contactsRevision = Self.revisions.next() } }
+    var callsViewedAt: Date? = nil { didSet { callsViewedRevision = Self.revisions.next() } }
+    private(set) var deletedCallIDs: Set<String>? = nil { didSet { callsRevision = Self.revisions.next() } }
+    private(set) var deletedCallsAwaitingHistory: [DeletedCallMatch]? = nil { didSet { callsRevision = Self.revisions.next() } }
+    private(set) var deletedContactKeys: Set<String>? = nil { didSet { contactsRevision = Self.revisions.next() } }
+    private(set) var keptCalls: [RelayCall]? = nil { didSet { callsRevision = Self.revisions.next() } }
+    private(set) var keptContacts: [RelayContact]? = nil { didSet { contactsRevision = Self.revisions.next() } }
     private(set) var keptMessageIDs: Set<String>? = nil
     private static let deviceContactPrefix = keptIDPrefix + "iphone:"
+
+    private enum CodingKeys: String, CodingKey {
+        case messages, calls, callJournalGeneration, importedCalls, callHistoryVersion, contacts,
+             smsCursor, smsImportComplete, contactsVersion, smsWorkflow, smsLocal, favoriteContacts,
+             callsViewedAt, deletedCallIDs, deletedCallsAwaitingHistory, deletedContactKeys,
+             keptCalls, keptContacts, keptMessageIDs
+    }
+
+    init(messages: [RelaySMS] = [], calls: [RelayCall] = [], callJournalGeneration: UUID? = nil,
+         importedCalls: [RelayCall]? = nil, callHistoryVersion: String? = nil,
+         contacts: [RelayContact] = [], smsCursor: String? = nil, smsImportComplete: Bool? = nil,
+         contactsVersion: String? = nil, smsWorkflow: Bool? = nil, smsLocal: SMSLocal? = nil,
+         favoriteContacts: Set<String>? = nil, callsViewedAt: Date? = nil,
+         deletedCallIDs: Set<String>? = nil, deletedCallsAwaitingHistory: [DeletedCallMatch]? = nil,
+         deletedContactKeys: Set<String>? = nil, keptCalls: [RelayCall]? = nil,
+         keptContacts: [RelayContact]? = nil, keptMessageIDs: Set<String>? = nil) {
+        self.messages = messages
+        self.calls = calls
+        self.callJournalGeneration = callJournalGeneration
+        self.importedCalls = importedCalls
+        self.callHistoryVersion = callHistoryVersion
+        self.contacts = contacts
+        self.smsCursor = smsCursor
+        self.smsImportComplete = smsImportComplete
+        self.contactsVersion = contactsVersion
+        self.smsWorkflow = smsWorkflow
+        self.smsLocal = smsLocal
+        self.favoriteContacts = favoriteContacts
+        self.callsViewedAt = callsViewedAt
+        self.deletedCallIDs = deletedCallIDs
+        self.deletedCallsAwaitingHistory = deletedCallsAwaitingHistory
+        self.deletedContactKeys = deletedContactKeys
+        self.keptCalls = keptCalls
+        self.keptContacts = keptContacts
+        self.keptMessageIDs = keptMessageIDs
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        messages = try container.decode([RelaySMS].self, forKey: .messages)
+        calls = try container.decode([RelayCall].self, forKey: .calls)
+        callJournalGeneration = try container.decodeIfPresent(UUID.self, forKey: .callJournalGeneration)
+        importedCalls = try container.decodeIfPresent([RelayCall].self, forKey: .importedCalls)
+        callHistoryVersion = try container.decodeIfPresent(String.self, forKey: .callHistoryVersion)
+        contacts = try container.decode([RelayContact].self, forKey: .contacts)
+        smsCursor = try container.decodeIfPresent(String.self, forKey: .smsCursor)
+        smsImportComplete = try container.decodeIfPresent(Bool.self, forKey: .smsImportComplete)
+        contactsVersion = try container.decodeIfPresent(String.self, forKey: .contactsVersion)
+        smsWorkflow = try container.decodeIfPresent(Bool.self, forKey: .smsWorkflow)
+        smsLocal = try container.decodeIfPresent(SMSLocal.self, forKey: .smsLocal)
+        favoriteContacts = try container.decodeIfPresent(Set<String>.self, forKey: .favoriteContacts)
+        callsViewedAt = try container.decodeIfPresent(Date.self, forKey: .callsViewedAt)
+        deletedCallIDs = try container.decodeIfPresent(Set<String>.self, forKey: .deletedCallIDs)
+        deletedCallsAwaitingHistory = try container.decodeIfPresent([DeletedCallMatch].self, forKey: .deletedCallsAwaitingHistory)
+        deletedContactKeys = try container.decodeIfPresent(Set<String>.self, forKey: .deletedContactKeys)
+        keptCalls = try container.decodeIfPresent([RelayCall].self, forKey: .keptCalls)
+        keptContacts = try container.decodeIfPresent([RelayContact].self, forKey: .keptContacts)
+        keptMessageIDs = try container.decodeIfPresent(Set<String>.self, forKey: .keptMessageIDs)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(messages, forKey: .messages)
+        try container.encode(calls, forKey: .calls)
+        try container.encodeIfPresent(callJournalGeneration, forKey: .callJournalGeneration)
+        try container.encodeIfPresent(importedCalls, forKey: .importedCalls)
+        try container.encodeIfPresent(callHistoryVersion, forKey: .callHistoryVersion)
+        try container.encode(contacts, forKey: .contacts)
+        try container.encodeIfPresent(smsCursor, forKey: .smsCursor)
+        try container.encodeIfPresent(smsImportComplete, forKey: .smsImportComplete)
+        try container.encodeIfPresent(contactsVersion, forKey: .contactsVersion)
+        try container.encodeIfPresent(smsWorkflow, forKey: .smsWorkflow)
+        try container.encodeIfPresent(smsLocal, forKey: .smsLocal)
+        try container.encodeIfPresent(favoriteContacts, forKey: .favoriteContacts)
+        try container.encodeIfPresent(callsViewedAt, forKey: .callsViewedAt)
+        try container.encodeIfPresent(deletedCallIDs, forKey: .deletedCallIDs)
+        try container.encodeIfPresent(deletedCallsAwaitingHistory, forKey: .deletedCallsAwaitingHistory)
+        try container.encodeIfPresent(deletedContactKeys, forKey: .deletedContactKeys)
+        try container.encodeIfPresent(keptCalls, forKey: .keptCalls)
+        try container.encodeIfPresent(keptContacts, forKey: .keptContacts)
+        try container.encodeIfPresent(keptMessageIDs, forKey: .keptMessageIDs)
+    }
 
     var hasDeviceContacts: Bool {
         keptContacts?.contains { $0.id.hasPrefix(Self.deviceContactPrefix) } == true
@@ -309,14 +723,20 @@ struct RelayData: Codable, Sendable {
     }
 
     func contactsIncludingDeviceSuggestions(_ suggestions: [RelayContact]) -> [RelayContact] {
-        let imported = Set((keptContacts ?? []).map(\.id))
-        return suggestions.filter { !imported.contains(Self.keptIDPrefix + $0.id) } + visibleContacts
+        let directory = contactDirectory
+        return suggestions.filter { !directory.importedIDs.contains(Self.keptIDPrefix + $0.id) } + directory.contacts
+    }
+
+    var contactDirectory: ContactDirectory {
+        let key = CacheKey(instanceID, contactsRevision, tag: smsLocal?.senderCountry)
+        return cache.contactDirectory(key: key) {
+            ContactDirectory(contacts: contacts, keptContacts: keptContacts, favoriteContacts: favoriteContacts,
+                             country: smsLocal?.senderCountry)
+        }
     }
 
     var visibleContacts: [RelayContact] {
-        guard let keptContacts, !keptContacts.isEmpty else { return contacts }
-        let active = Set(contacts.map(Self.keptContactID))
-        return contacts + keptContacts.filter { !active.contains($0.id) }
+        contactDirectory.contacts
     }
 
     private static func keptID(_ fields: [String]) -> String {
@@ -329,12 +749,27 @@ struct RelayData: Codable, Sendable {
         return keptID([call.id, call.address, String(call.date)])
     }
 
-    private static func keptContactID(_ contact: RelayContact) -> String {
+    private static let contactIDCache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 2_048
+        return cache
+    }()
+
+    static func keptContactID(_ contact: RelayContact) -> String {
         if contact.id.hasPrefix(keptIDPrefix) { return contact.id }
-        return keptID([contact.favoriteKey, contact.name] + Set(contact.numbers).sorted())
+        let fields = [contact.favoriteKey, contact.name] + Set(contact.numbers).sorted()
+        let cacheKey = fields.map { "\($0.utf8.count):\($0)" }.joined() as NSString
+        if let cached = contactIDCache.object(forKey: cacheKey) { return cached as String }
+        let id = keptID(fields)
+        contactIDCache.setObject(id as NSString, forKey: cacheKey)
+        return id
     }
 
     func isFavorite(_ contact: RelayContact) -> Bool {
+        let directory = contactDirectory
+        if directory.byID[contact.id] != nil || directory.byFavoriteKey[contact.favoriteKey] != nil {
+            return directory.favoriteKeys.contains(contact.favoriteKey)
+        }
         guard let favoriteContacts else { return false }
         return favoriteContacts.contains(contact.favoriteKey) ||
             (keptContacts?.isEmpty == false && favoriteContacts.contains(Self.keptContactID(contact)))
@@ -360,7 +795,13 @@ struct RelayData: Codable, Sendable {
     func unread(_ sms: RelaySMS) -> Bool { (smsLocal ?? SMSLocal()).unread(sms) }
 
     var unreadIncomingMessageCount: Int {
-        messages.filter { $0.direction == "in" && unread($0) }.count
+        let key = CacheKey(instanceID, messagesRevision, smsLocalRevision)
+        return cache.unreadCount(key: key) {
+            let local = smsLocal ?? SMSLocal()
+            return messages.reduce(into: 0) { count, sms in
+                if sms.direction == "in" && local.unread(sms) { count += 1 }
+            }
+        }
     }
 
     @discardableResult
@@ -406,9 +847,10 @@ struct RelayData: Codable, Sendable {
             }).min(by: { abs(messages[$0].date - copy.date) < abs(messages[$1].date - copy.date) }) else { continue }
             messages[index].confirmedSend = true
             messages[index].reactionTargetID = copy.reactionTargetID ?? messages[index].reactionTargetID
-            if let read = smsLocal?.overrides.removeValue(forKey: copy.id) {
+            if var local = smsLocal, let read = local.overrides.removeValue(forKey: copy.id) {
                 let id = messages[index].id
-                if smsLocal?.overrides[id] == nil { smsLocal?.overrides[id] = read }
+                if local.overrides[id] == nil { local.overrides[id] = read }
+                smsLocal = local
             }
             replaced[copy.id] = messages[index].id
         }
@@ -449,9 +891,18 @@ struct RelayData: Codable, Sendable {
                     message.alerted = true
                     message.reactionTargetID = old.reactionTargetID
                     byID[message.id] = message
-                    if let override = smsLocal?.overrides.removeValue(forKey: old.id),
-                       smsLocal?.overrides[message.id] == nil { smsLocal?.overrides[message.id] = override }
-                    if smsLocal?.pending.remove(old.id) != nil { smsLocal?.pending.insert(message.id) }
+                    if var local = smsLocal {
+                        var changed = false
+                        if let override = local.overrides.removeValue(forKey: old.id) {
+                            changed = true
+                            if local.overrides[message.id] == nil { local.overrides[message.id] = override }
+                        }
+                        if local.pending.remove(old.id) != nil {
+                            local.pending.insert(message.id)
+                            changed = true
+                        }
+                        if changed { smsLocal = local }
+                    }
                 }
             }
             for var message in incoming where smsLocal?.isDeleted(message) != true &&
@@ -534,11 +985,14 @@ struct RelayData: Codable, Sendable {
     }
 
     var recentCalls: [RelayCall] {
-        let active = senderRecentCalls
-        guard let keptCalls, !keptCalls.isEmpty else { return active }
-        let keptIDs = Set(keptCalls.map(\.id))
-        return (keptCalls + active.filter { !keptIDs.contains(Self.keptCallID($0)) })
-            .sorted { $0.date > $1.date }
+        let key = CacheKey(instanceID, callsRevision, smsLocalRevision)
+        return cache.recentCalls(key: key) {
+            let active = senderRecentCalls
+            guard let keptCalls, !keptCalls.isEmpty else { return active }
+            let keptIDs = Set(keptCalls.map(\.id))
+            return (keptCalls + active.filter { !keptIDs.contains(Self.keptCallID($0)) })
+                .sorted { $0.date > $1.date }
+        }
     }
 
     private var importedCallMatches: [String: String] {
@@ -567,11 +1021,14 @@ struct RelayData: Codable, Sendable {
     }
 
     var newIncomingCalls: [RelayCall] {
-        guard let callsViewedAt else { return [] }
-        return recentCalls.filter { call in
-            call.state == .ended && call.simulated != true &&
-            (call.direction == "in" || (call.direction == nil && call.missed == true)) &&
-            call.timestamp > callsViewedAt
+        let key = CacheKey(instanceID, callsRevision, smsLocalRevision, callsViewedRevision)
+        return cache.newIncomingCalls(key: key) {
+            guard let callsViewedAt else { return [] }
+            return recentCalls.filter { call in
+                call.state == .ended && call.simulated != true &&
+                (call.direction == "in" || (call.direction == nil && call.missed == true)) &&
+                call.timestamp > callsViewedAt
+            }
         }
     }
 
@@ -616,7 +1073,7 @@ struct RelayData: Codable, Sendable {
     }
 
     mutating func deleteContact(_ key: String) -> Bool {
-        guard let contact = visibleContacts.first(where: { $0.favoriteKey == key }) else { return false }
+        guard let contact = contactDirectory.byFavoriteKey[key] else { return false }
         let keptID = Self.keptContactID(contact)
         deletedContactKeys = (deletedContactKeys ?? []).union([key])
         contacts.removeAll { $0.favoriteKey == key }
@@ -740,7 +1197,7 @@ struct RelayData: Codable, Sendable {
     }
 }
 
-struct PairingRecord: Codable {
+struct PairingRecord: Codable, Sendable {
     let secret: Data
     /// Key Android switches to after it accepts `rekey`. Kept until a handshake proves which one Android uses.
     let next: Data?
@@ -748,7 +1205,7 @@ struct PairingRecord: Codable {
     let peripheralID: UUID
 }
 
-struct PendingSMSRequest: Codable {
+struct PendingSMSRequest: Codable, Sendable {
     let id: String
     var reaction: RelaySMS? = nil
 }
@@ -940,19 +1397,31 @@ enum LocalVault {
         if let file, FileManager.default.fileExists(atPath: file.path) { try? FileManager.default.removeItem(at: file) }
     }
 
-    @MainActor static func loadData(using key: Data?) throws -> RelayData {
-        generation = nil
+    struct Snapshot: Sendable {
+        let data: RelayData
+        let generation: UUID?
+    }
+
+    /// Reads and decrypts the vault without touching main-actor state, for cold-start restore off the main thread.
+    static func loadSnapshot(using key: Data?) throws -> Snapshot {
         guard let key else {
             guard try !exists(dataFile()) else { throw Failure.corrupt }
-            return RelayData()
+            return Snapshot(data: RelayData(), generation: nil)
         }
         var data = try loadData(using: key, at: dataFile())
         discardPreparedSyncs()
-        generation = data.callJournalGeneration
-        if generation != nil, let journal = try? load(RelayLiveCalls.self, using: key, at: callJournalFile()) {
+        let loadedGeneration = data.callJournalGeneration
+        if loadedGeneration != nil, let journal = try? load(RelayLiveCalls.self, using: key, at: callJournalFile()) {
             journal.restore(in: &data)
         }
-        return data
+        return Snapshot(data: data, generation: loadedGeneration)
+    }
+
+    @MainActor static func loadData(using key: Data?) throws -> RelayData {
+        generation = nil
+        let snapshot = try loadSnapshot(using: key)
+        generation = snapshot.generation
+        return snapshot.data
     }
 
     static func loadArchive() throws -> RelayData? {
@@ -985,8 +1454,22 @@ enum LocalVault {
         try? FileManager.default.removeItem(at: callJournalFile())
     }
 
+    /// Writes a merged snapshot off the main actor; the caller adopts the generation on the main actor.
+    static func writeRestoredSnapshot(_ data: RelayData, using key: Data, generation: UUID) throws {
+        var next = data
+        next.callJournalGeneration = generation
+        try save(next, using: key, at: dataFile())
+        try? FileManager.default.removeItem(at: callJournalFile())
+    }
+
     /// A snapshot encrypted off the main actor for a deferred save.
     struct SealedData: Sendable {
+        let generation: UUID
+        fileprivate let encrypted: Data
+    }
+
+    /// A live-call journal encrypted off the main actor.
+    struct SealedJournal: Sendable {
         let generation: UUID
         fileprivate let encrypted: Data
     }
@@ -1015,8 +1498,22 @@ enum LocalVault {
 
     @MainActor static func saveLiveCalls(_ data: RelayData, using key: Data) throws {
         guard let generation else { return try saveData(data, using: key) }
-        try save(RelayLiveCalls(generation: generation, calls: data.calls, smsLocal: data.smsLocal),
-                 using: key, at: callJournalFile())
+        try writeSealedJournal(sealLiveCalls(data, using: key, generation: generation))
+    }
+
+    /// Encodes and encrypts the live-call journal. Safe to call on any thread.
+    static func sealLiveCalls(_ data: RelayData, using key: Data, generation: UUID) throws -> SealedJournal {
+        guard key.count == 32 else { throw Failure.corrupt }
+        let payload = RelayLiveCalls(generation: generation, calls: data.calls, smsLocal: data.smsLocal)
+        let plain = try JSONEncoder().encode(payload)
+        guard let encrypted = try AES.GCM.seal(plain, using: SymmetricKey(data: key)).combined
+        else { throw Failure.corrupt }
+        return SealedJournal(generation: generation, encrypted: encrypted)
+    }
+
+    static func writeSealedJournal(_ sealed: SealedJournal) throws {
+        try sealed.encrypted.write(to: callJournalFile(),
+                                   options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     struct PreparedSync: Sendable {

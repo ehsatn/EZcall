@@ -1,6 +1,6 @@
 [package]
 name = "ezcall-desktop"
-description = "EZcall desktop pairing prototype (Tauri v2)"
+description = "EZcall desktop Receiver (Tauri v2)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -16,12 +16,17 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 base64 = "0.22.1"
 ezcall-protocol = { path = "../crates/ezcall-protocol" }
+ezcall-receiver = { path = "../crates/ezcall-receiver" }
 qrcode = { version = "0.15.0", default-features = false, features = ["std", "svg"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tauri = { version = "2", features = [] }
 thiserror = "1.0.69"
+tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
 zeroize = { version = "1.8.1", features = ["derive", "serde"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 
 # OS keychain for pairing secrets. Linux uses Secret Service (GNOME Keyring /
 # KWallet over D-Bus); macOS uses Keychain; Windows uses Credential Manager.

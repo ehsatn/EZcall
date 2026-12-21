@@ -18,7 +18,7 @@ The keypad and message composer show the sending SIM when available. Tap the SIM
 Build with JDK 21 and Android SDK 36 from the `android` directory.
 
 ```powershell
-.\gradlew.bat :receiver:assembleDebug :receiver:testDebugUnitTest :receiver:lintDebug
+.\gradlew.bat :receiver:assembleDebug :receiver:testDebugUnitTest :receiver:lintDebug :shared:testDebugUnitTest :shared:lintDebug
 adb install -r .\receiver\build\outputs\apk\debug\receiver-debug.apk
 ```
 

@@ -14,6 +14,11 @@ pub trait PairStore: Send + Sync {
     fn load(&self, peer_id: &str) -> Result<Option<PairRecord>, StoreError>;
     fn delete(&self, peer_id: &str) -> Result<(), StoreError>;
     fn list(&self) -> Result<Vec<PairedDevice>, StoreError>;
+    /// Replace an existing pair record (including rotated `secret`/`next`
+    /// keys) under the same peer id. Defaults to `save` for simple test stores.
+    fn replace(&self, peer_id: &str, record: &PairRecord) -> Result<(), StoreError> {
+        self.save(peer_id, record)
+    }
 }
 
 /// OS keychain-backed store (Secret Service, macOS Keychain, Windows
@@ -36,6 +41,10 @@ impl PairStore for KeychainStore {
 
     fn list(&self) -> Result<Vec<PairedDevice>, StoreError> {
         keychain::list()
+    }
+
+    fn replace(&self, peer_id: &str, record: &PairRecord) -> Result<(), StoreError> {
+        keychain::save_replacing(peer_id, record)
     }
 }
 
@@ -129,6 +138,22 @@ impl PairStore for MemoryPairStore {
         }
         devices.sort_by(|a, b| a.peer.cmp(&b.peer));
         Ok(devices)
+    }
+
+    fn replace(&self, peer_id: &str, record: &PairRecord) -> Result<(), StoreError> {
+        if !validate_peer_id(peer_id) {
+            return Err(StoreError::InvalidRecord);
+        }
+        record.validate()?;
+        if record.peer != peer_id {
+            return Err(StoreError::InvalidRecord);
+        }
+        let encoded = record.encode()?;
+        self.records
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(peer_id.to_owned(), encoded);
+        Ok(())
     }
 }
 

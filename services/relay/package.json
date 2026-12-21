@@ -2,7 +2,7 @@
   "name": "ezcall-connect",
   "private": true,
   "scripts": {
-    "test": "node --test pool.test.mjs domains.test.mjs standalone.test.cjs guard.test.cjs",
+    "test": "node --test pool.test.mjs domains.test.mjs worker.test.mjs standalone.test.cjs guard.test.cjs conformance.test.mjs",
     "smoke": "node smoke.cjs"
   },
   "dependencies": {
@@ -15,5 +15,8 @@
   "devDependencies": {
     "wrangler": "4.147.0",
     "playwright-core": "1.64.1"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }

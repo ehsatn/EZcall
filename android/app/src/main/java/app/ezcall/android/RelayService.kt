@@ -43,6 +43,7 @@ import org.json.JSONArray
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import app.ezcall.shared.R as SharedR
 
 internal data class RelayState(
     val running: Boolean = false,
@@ -1122,8 +1123,8 @@ internal class RelayService : Service() {
             bluetoothOff -> R.string.s_relay_wait_bt
             else -> R.string.s_relay_notice_wait
         }
-        val notification = Notification.Builder(this, channel.id).setSmallIcon(R.drawable.ic_ezcall_notification)
-            .setContentTitle(ezcallContext().getString(R.string.ez_brand))
+        val notification = Notification.Builder(this, channel.id).setSmallIcon(SharedR.drawable.ic_ezcall_notification)
+            .setContentTitle(ezcallContext().getString(SharedR.string.ez_brand))
             .setContentText(ezcallContext().getString(status))
             .setContentIntent(main).setVisibility(Notification.VISIBILITY_SECRET)
             .apply {
@@ -4569,7 +4570,7 @@ internal fun RelayService.Call.canShowHandsetAudio(routedCall: String?, legacyRi
 
 private fun Context.postResumeNotice(message: Int = R.string.s_relay_resume_notice) =
     resumeNotice(MainActivity::class.java, "relay_resume", R.string.s_relay_resume_channel,
-        R.drawable.ic_ezcall_notification, R.string.ez_brand, message)
+        SharedR.drawable.ic_ezcall_notification, SharedR.string.ez_brand, message)
 
 internal class RelayBootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

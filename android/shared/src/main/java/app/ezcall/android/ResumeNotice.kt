@@ -7,10 +7,10 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 
-internal const val RESUME_NOTICE_ID = 18
+const val RESUME_NOTICE_ID = 18
 
 /** Recovery for an existing pairing when Android requires the owner to reopen the app. */
-internal fun Context.resumeNotice(activity: Class<*>, channel: String, channelName: Int,
+fun Context.resumeNotice(activity: Class<*>, channel: String, channelName: Int,
                                   icon: Int, title: Int, message: Int) {
     val manager = getSystemService(NotificationManager::class.java)
     if (!manager.areNotificationsEnabled()) return

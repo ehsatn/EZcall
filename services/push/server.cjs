@@ -49,6 +49,8 @@ function migrate(database) {
         CREATE TABLE IF NOT EXISTS calls (route TEXT NOT NULL, id TEXT NOT NULL, sent INTEGER NOT NULL,
           delivery TEXT NOT NULL DEFAULT 'unknown', PRIMARY KEY (route, id));
         CREATE INDEX IF NOT EXISTS calls_by_sent ON calls(sent);
+        CREATE TABLE IF NOT EXISTS ring_attempts (route TEXT NOT NULL, at INTEGER NOT NULL);
+        CREATE INDEX IF NOT EXISTS ring_attempts_by_route ON ring_attempts(route, at);
         CREATE TABLE IF NOT EXISTS route_tombstones (token TEXT PRIMARY KEY, removed INTEGER NOT NULL);
     `);
     const columns = table => new Set(database.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name));
@@ -108,7 +110,9 @@ function pushServer(database, deliver, clock = Date.now, reportReadKeyHash, opti
     const reclaimCall = database.prepare(
         "UPDATE calls SET delivery = 'pending', sent = ? WHERE route = ? AND id = ? AND delivery = 'unknown'");
     const completeCall = database.prepare('UPDATE calls SET delivery = ? WHERE route = ? AND id = ?');
-    const rate = database.prepare('SELECT count(*) AS hits FROM calls WHERE route = ? AND sent > ?');
+    const recordAttempt = database.prepare('INSERT INTO ring_attempts (route, at) VALUES (?, ?)');
+    const rate = database.prepare('SELECT count(*) AS hits FROM ring_attempts WHERE route = ? AND at > ?');
+    const expireAttempts = database.prepare('DELETE FROM ring_attempts WHERE at <= ?');
     const countRoutes = database.prepare('SELECT count(*) AS total FROM routes');
     const countTokenRoutes = database.prepare('SELECT count(*) AS total FROM routes WHERE token = ?');
     const countOriginRoutes = database.prepare(
@@ -134,6 +138,7 @@ function pushServer(database, deliver, clock = Date.now, reportReadKeyHash, opti
         registrations.prune(now);
         expireRoutes.run(now);
         expireCalls.run(now - day);
+        expireAttempts.run(now - minute);
         const excess = countCalls.get().total - config.maxCalls;
         if (excess > 0) trimCalls.run(excess);
         expireTombstones.run(now - config.tombstone);
@@ -182,18 +187,22 @@ function pushServer(database, deliver, clock = Date.now, reportReadKeyHash, opti
         const device = route.get(id, now);
         if (!device) return res.writeHead(404).end();
         expireCalls.run(now - day);
+        expireAttempts.run(now - minute);
         const previous = call.get(id, value.call);
         if (previous && previous.delivery !== 'unknown') {
             const status = previous.delivery === 'accepted' ? 204 : previous.delivery === 'pending' ? 503 : 502;
             return res.writeHead(status).end();
         }
-        if (!previous && rate.get(id, now - minute).hits >= 8) return res.writeHead(429).end();
+        // Count every accepted attempt, including retries after an unknown APNs outcome, against
+        // the per-route ring budget so a retry cannot bypass it.
+        if (rate.get(id, now - minute).hits >= 8) return res.writeHead(429).end();
         if (!apns.allowed('apns', now)) return res.writeHead(503, {'Retry-After': '1'}).end();
         const claimed = previous ? reclaimCall.run(now, id, value.call) : claimCall.run(id, value.call, now);
         if (!claimed.changes) {
             const concurrent = call.get(id, value.call);
             return res.writeHead(concurrent?.delivery === 'accepted' ? 204 : 503).end();
         }
+        recordAttempt.run(id, now);
         apns.take('apns', now);
         let reply;
         try {
@@ -403,6 +412,7 @@ function main() {
         const force = setTimeout(() => process.exit(1), 10_000).unref();
         server.close(() => {
             deliver.close();
+            try { database.exec('PRAGMA wal_checkpoint(TRUNCATE)'); } catch {}
             try { database.close(); } catch {}
             clearTimeout(force);
             process.exit(0);

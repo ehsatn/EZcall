@@ -1,0 +1,84 @@
+name: Bug report
+description: Report a reproducible problem in an EZcall app, desktop client, service or protocol fixture
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve EZcall. Remove pairing QR payloads/secrets, tokens, APNs keys, message contents, phone numbers, call recordings and full IP addresses from logs and screenshots before posting. For security vulnerabilities, use [private vulnerability reporting](https://github.com/ehsatn/EZcall/security/advisories/new) instead of a public issue.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Which part of the project is affected?
+      options:
+        - Android Sender
+        - Android Receiver
+        - iOS app or extension
+        - Desktop client
+        - Relay / TURN service
+        - Guard service
+        - Guard edge worker
+        - Push service
+        - Audio test service
+        - Protocol or shared fixtures
+        - CI, build or tooling
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: App version, release tag or commit hash where the issue occurs.
+      placeholder: "e.g. 0.1.9, main@abc1234"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Device/OS versions, Android/iOS version, desktop OS, Node/Rust/Python version, or service deployment details.
+      placeholder: "e.g. Pixel 8 / Android 15, iPhone 15 / iOS 26, Windows 11"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Minimal steps using synthetic or non-sensitive data if possible.
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include error messages, logs or screenshots with secrets and personal data redacted. Do not paste pairing QR codes/secrets, APNs keys, tokens, message text, phone numbers or full connection reports.
+    validations:
+      required: true
+  - type: textarea
+    id: additional
+    attributes:
+      label: Additional context
+      description: Optional related issues, frequency or attempted workarounds.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and did not find a duplicate.
+          required: true
+        - label: I removed secrets, tokens, pairing payloads, phone numbers and personal data from logs and screenshots.
+          required: true
+        - label: This is not a security vulnerability (those go through private reporting).
+          required: true

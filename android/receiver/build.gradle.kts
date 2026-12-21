@@ -5,12 +5,7 @@ plugins {
 android {
     namespace = "app.ezcall.receiver"
     compileSdk = 36
-    sourceSets["main"].kotlin.srcDir("../shared/src/main/java")
-    sourceSets["main"].res.srcDir("../shared/src/main/res")
-    sourceSets["main"].assets.directories.add("../shared/src/main/assets")
-    sourceSets["main"].jniLibs.directories.add("../shared/src/main/jniLibs")
     sourceSets["test"].resources.directories.add("../../tests")
-    sourceSets["androidTest"].kotlin.directories.add("../shared/src/androidTest/java")
 
     bundle {
         language { enableSplit = false }
@@ -61,10 +56,7 @@ android {
 }
 
 dependencies {
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.squareup.okio:okio-jvm:3.15.0")
-    implementation("io.github.webrtc-sdk:android:150.7871.10")
-    implementation("com.google.android.play:integrity:1.6.0")
+    implementation(project(":shared"))
     implementation("androidx.autofill:autofill:1.3.0")
     implementation("androidx.camera:camera-camera2:1.5.3")
     implementation("androidx.camera:camera-lifecycle:1.5.3")

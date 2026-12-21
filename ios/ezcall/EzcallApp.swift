@@ -233,6 +233,15 @@ struct EzcallApp: App {
                     relay.checkForUpdates()
                 }
             }
+            .onChange(of: relay.vaultLoading) { loading in
+                guard !loading else { return }
+                openSMSNotificationIfReady()
+                openSiriDestinationIfReady()
+                openWidgetActionIfReady()
+                openDefaultMessageIfReady()
+                dialRecentIfReady()
+                openPhoneToolIfReady()
+            }
             .onChange(of: relay.canDial) { _ in dialRecentIfReady() }
             .onChange(of: relay.awaitingSIMStatus) { _ in dialRecentIfReady() }
             .onChange(of: relay.dialSIMChoice?.id) { _ in appDelegate.presentDialSIMChoice(relay: relay) }
@@ -473,7 +482,8 @@ struct EzcallApp: App {
     }
 
     private func openDefaultMessageIfReady() {
-        guard !updateRequired, scenePhase == .active, UIApplication.shared.isProtectedDataAvailable,
+        guard !updateRequired, !relay.vaultLoading, scenePhase == .active,
+              UIApplication.shared.isProtectedDataAvailable,
               !composingMessage, let recipient = pendingDefaultMessage else { return }
         if settings {
             settings = false
@@ -515,7 +525,11 @@ struct EzcallApp: App {
 
     @ViewBuilder
     private func appContent(sceneID: String?) -> some View {
-        if relay.isPaired ? setupComplete : relay.hasLocalInbox {
+        if relay.vaultLoading {
+            ProgressView()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityLabel("Inbox")
+        } else if relay.isPaired ? setupComplete : relay.hasLocalInbox {
             VStack(spacing: 0) {
                 if relay.liveStatusActive {
                     Button(action: openSettings) {
@@ -614,6 +628,10 @@ struct EzcallApp: App {
             return
         }
         relay.start()
+        if relay.vaultLoading {
+            pendingRedial = PendingRedial(number: number, deadline: ContinuousClock.now + .seconds(12))
+            return
+        }
         guard relay.isPaired else {
             showRedialFailure("Link your Android to ezcall, then try again.")
             return
@@ -630,6 +648,7 @@ struct EzcallApp: App {
                               fallbackNumber: redial.fromDefaultCalling ? redial.number : nil)
             return
         }
+        if relay.vaultLoading { return }
         if redial.fromDefaultCalling {
             guard scenePhase == .active, UIApplication.shared.isProtectedDataAvailable else { return }
             guard relay.isPaired, setupComplete else {
@@ -1033,6 +1052,7 @@ private final class EzcallDelegate: NSObject, UIApplicationDelegate, UNUserNotif
            let call = request.content.userInfo["callID"] as? String,
            let body = (response as? UNTextInputNotificationResponse)?.userText {
             Task { @MainActor in
+                await RelayController.shared.waitUntilVaultReady()
                 RelayController.shared.declineWithSMS(call, body: body)
                 completionHandler()
             }
@@ -2213,6 +2233,10 @@ private struct ContactsView: View {
     }
 
     private var visibleContacts: [RelayContact] {
+        if !searchesCalls && !favoritesOnly && phoneContacts.isEmpty &&
+            query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return relay.data.visibleContacts
+        }
         return contacts.filter { contact in
             (!favoritesOnly || isFavorite(contact)) &&
                 ContactRules.matches(name: contact.name, numbers: contact.numbers, query: query)
@@ -2259,16 +2283,29 @@ private struct ContactsView: View {
             relay.name(for: $0.address).localizedCaseInsensitiveContains(search)
                 || $0.address.localizedCaseInsensitiveContains(search)
         }.sorted { $0.date > $1.date } : []
-        let starred = visible.filter(isFavorite)
-        let sections = Dictionary(grouping: visible.filter { !isFavorite($0) }) { contact in
-            guard let initial = contact.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .folding(options: .diacriticInsensitive, locale: .current).first, initial.isLetter else { return "#" }
-            return String(initial).uppercased(with: .current)
-        }
-        let initials = sections.keys.sorted { left, right in
-            if left == "#" { return false }
-            if right == "#" { return true }
-            return left.localizedStandardCompare(right) == .orderedAscending
+        let directory = relay.data.contactDirectory
+        let noQuery = query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let starred: [RelayContact]
+        let groupedSections: [ContactDirectory.Section]
+        if !searchesCalls && !favoritesOnly && noQuery && phoneContacts.isEmpty {
+            starred = directory.favorites
+            groupedSections = directory.sections
+        } else if !searchesCalls && favoritesOnly && noQuery && phoneContacts.isEmpty {
+            starred = directory.favorites
+            groupedSections = []
+        } else {
+            starred = visible.filter(isFavorite)
+            let sections = Dictionary(grouping: visible.filter { !isFavorite($0) }) { contact in
+                guard let initial = contact.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                        .folding(options: .diacriticInsensitive, locale: .current).first, initial.isLetter else { return "#" }
+                return String(initial).uppercased(with: .current)
+            }
+            let initials = sections.keys.sorted { left, right in
+                if left == "#" { return false }
+                if right == "#" { return true }
+                return left.localizedStandardCompare(right) == .orderedAscending
+            }
+            groupedSections = initials.map { ContactDirectory.Section(id: $0, contacts: sections[$0] ?? []) }
         }
 
         return List {
@@ -2297,12 +2334,12 @@ private struct ContactsView: View {
                 }
             } else {
                 if !starred.isEmpty { Section("Favorites") { ForEach(starred, content: contactRow) } }
-                ForEach(initials, id: \.self) { initial in
-                    let section = Section(initial) {
-                        ForEach(sections[initial, default: []], content: contactRow)
+                ForEach(groupedSections) { group in
+                    let section = Section(group.id) {
+                        ForEach(group.contacts, content: contactRow)
                     }
                     if #available(iOS 26, *) {
-                        section.sectionIndexLabel(Text(initial))
+                        section.sectionIndexLabel(Text(group.id))
                     } else {
                         section
                     }
@@ -2521,11 +2558,9 @@ private struct RelaySettings: View {
     @State private var bugReportStatus: LocalizedStringKey?
     @State private var importingDeviceContacts = false
 
-    @AppStorage(EzcallLanguage.preference) private var language = EzcallLanguage.en
-
     var body: some View {
         Form {
-            Section(language == .fa ? "اتصال" : "Connection") {
+            Section(ezText("Connection")) {
                 NavigationLink {
                     if relay.isPaired {
                         androidSettings
@@ -2539,7 +2574,7 @@ private struct RelaySettings: View {
             }
 
             if relay.isPaired {
-                Section(language == .fa ? "اشتراک‌گذاری" : "Sharing") {
+                Section(ezText("Sharing")) {
                     NavigationLink {
                         callSettings
                     } label: {
@@ -2568,14 +2603,14 @@ private struct RelaySettings: View {
                 }
             }
 
-            Section(language == .fa ? "پیشرفته" : "Advanced") {
+            Section(ezText("Advanced")) {
                 NavigationLink {
                     permissionSettings
                 } label: {
                     settingsLabel("Permissions", systemImage: "hand.raised")
                 }
                 Link(destination: URL(string: "https://ehsatn.github.io/EZcall/privacy.html")!) {
-                    Label(language == .fa ? "حریم خصوصی" : "Privacy Policy", systemImage: "lock.shield")
+                    Label(ezText("Privacy Policy"), systemImage: "lock.shield")
                 }
                 Button { confirmBugReport = true } label: {
                     if sendingBugReport {
@@ -2613,7 +2648,7 @@ private struct RelaySettings: View {
                     .pickerStyle(.navigationLink)
             }
 
-            Section(language == .fa ? "درباره برنامه" : "About") {
+            Section(ezText("About")) {
                 if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                    let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
                     LabeledContent("Version", value: "\(version) (\(build))")

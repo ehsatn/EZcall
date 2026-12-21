@@ -1,6 +1,6 @@
 @font-face {
   font-family: Vazirmatn;
-  src: url("assets/vazirmatn.ttf") format("truetype");
+  src: url("assets/vazirmatn.woff2") format("woff2");
   font-weight: 100 900;
   font-display: swap;
 }
@@ -116,6 +116,8 @@ nav a:hover { color: var(--primary); }
 .document-content h2 { margin-block: 1.65rem .45rem; }
 .document-content p { color: var(--muted); overflow-wrap: anywhere; }
 .document-content p + p { margin-block-start: .65rem; }
+.document-content ul { margin: .65rem 0 0; padding-inline-start: 1.3rem; color: var(--muted); }
+.document-content li + li { margin-block-start: .4rem; }
 .document-content a { color: var(--primary); text-decoration: underline; text-underline-offset: .18em; }
 .menu-toggle { display: none; }
 
@@ -155,6 +157,10 @@ nav a:hover { color: var(--primary); }
 [dir="rtl"] .hero h1 { letter-spacing: normal; line-height: 1.28; }
 .hero h1 span { display: block; color: var(--brand-light); }
 .hero-description { max-inline-size: 39ch; font-size: clamp(1.02rem, 1.4vw, 1.17rem); color: #e4edff; text-wrap: pretty; }
+.hero-facts { display: flex; flex-wrap: wrap; gap: .35rem .85rem; margin: .85rem 0 0; padding: 0; list-style: none; color: var(--brand-light); font-size: .92rem; font-weight: 700; }
+.hero-facts li { display: inline-flex; align-items: center; gap: .35rem; }
+.hero-facts li::before { content: ""; inline-size: .34rem; block-size: .34rem; border-radius: 50%; background: currentColor; }
+.hero-requirements { margin-block-start: .55rem; color: #c6d8ff; font-size: .84rem; line-height: 1.65; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .6rem .75rem; margin-block-start: 1.45rem; }
 .button { display: inline-flex; justify-content: center; align-items: center; gap: .45rem; min-height: 3.15rem; padding: .48rem 1.22rem; border-radius: .62rem; font-weight: 800; transition: background-color .2s ease, transform .2s ease; }
 .button:active { transform: translateY(.12rem); }
@@ -482,7 +488,7 @@ html:has(.guide-dialog[open]) { overflow: hidden; }
   line-height: 1.55;
   text-wrap: balance;
 }
-.supporters-list img { border-radius: 50%; }
+.supporters-list img { inline-size: 5rem; block-size: 5rem; border-radius: 50%; }
 @media (max-width: 35rem) {
   .supporters-list > li { flex-basis: calc((100% - var(--supporters-gap)) / 2); }
 }

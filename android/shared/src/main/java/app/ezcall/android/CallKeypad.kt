@@ -5,7 +5,7 @@ import android.view.View
 import android.widget.LinearLayout
 import com.google.android.material.button.MaterialButton
 
-internal fun Context.showCallKeypad(title: Int, numberTest: Boolean = false, onDigit: (Char) -> Unit) {
+fun Context.showCallKeypad(title: Int, numberTest: Boolean = false, onDigit: (Char) -> Unit) {
     var entered = 0
     var close: (() -> Unit)? = null
     val inset = (16 * resources.displayMetrics.density).toInt()

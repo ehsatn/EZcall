@@ -26,14 +26,51 @@ Per-client limits key on the client address, grouped by IPv4 address or IPv6 /64
 | `APNS_RATE_PER_SECOND`, `APNS_RATE_BURST` | `50`, `200` | Global outbound APNs request budget. |
 | `EZCALL_MAX_CONNECTIONS` | `1024` | Concurrent HTTP connections. |
 
-The server stops cleanly on `SIGTERM` and `SIGINT`: it stops accepting connections, finishes open requests, then closes the APNs connections and the database. `GET /health` returns 200 only while the database answers.
+The server stops cleanly on `SIGTERM` and `SIGINT`: it stops accepting connections, finishes open requests, closes the APNs connections, checkpoints/truncates the SQLite WAL, closes the database and exits. A forced exit after 10 seconds bounds shutdown. `GET /health` returns 200 only while the database answers and is safe for systemd/reverse-proxy health checks.
+
+### Running as a systemd service
+
+`ezcall-push.service` is a hardened unit matching the table below: it runs as the dedicated unprivileged `ezcall-push` user, reads `/etc/ezcall/push.env`, uses `/var/lib/ezcall-push` as its only writable state directory for `EZCALL_PUSH_DATABASE`, and keeps `/opt/ezcall-push`, `/etc/ezcall` (including the APNs key file) and the rest of the system read-only (`ProtectSystem=strict`, `NoNewPrivileges`, empty capability set, restricted address families, `UMask=0077`).
+
+```sh
+# On Debian/Ubuntu with Node.js from the distribution or a Node 22+ package:
+sudo useradd --system --home-dir /var/lib/ezcall-push --shell /usr/sbin/nologin ezcall-push
+sudo install -d -m 0750 -o root -g ezcall-push /opt/ezcall-push /etc/ezcall /etc/ezcall/apns
+sudo install -m 0640 -o root -g ezcall-push server.cjs limits.cjs reports.cjs README.md /opt/ezcall-push/
+sudo install -m 0640 -o root -g ezcall-push /path/to/AuthKey.p8 /etc/ezcall/apns/AuthKey.p8
+sudo install -m 0640 -o root -g ezcall-push /dev/null /etc/ezcall/push.env  # then edit with secrets
+sudo install -m 0644 ezcall-push.service /etc/systemd/system/ezcall-push.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now ezcall-push
+curl -fsS http://127.0.0.1:3000/health
+```
+
+Adjust `ExecStart` if Node.js is installed elsewhere. Keep the reverse proxy on the same host (or configure `TRUST_PROXY`) because the service listens on loopback by default and only speaks plain HTTP. Verify `systemctl status ezcall-push`, `journalctl -u ezcall-push`, and `curl /health` after changes; stop with `systemctl stop ezcall-push` (sends `SIGTERM`) before offline database restore.
 
 ## Routes and calls
 
 - `POST /v1/device` registers or revokes an iPhone route. The bearer is the route credential derived from the pair secret, and the body is `{"token": "<APNs token>", "revoke": false}`. An optional `"environment": "sandbox"` sends that route's pushes to the APNs sandbox, for debug builds signed with the development `aps-environment`. The default is `"production"`.
 - Each client network gets a burst of 20 registration requests, then one per minute, and may hold 64 routes that have not yet received a push. When the table is full, a new route replaces the oldest route that has never received a push and has gone at least 24 hours without renewal. If none qualify, new routes receive HTTP 503. A route that APNs has accepted a push for at least once is never replaced. A token that APNs rejected as `BadDeviceToken` or `Unregistered` cannot be registered again for 10 minutes. A new token can.
-- `POST /v1/ring` sends `{"call", "at", "proof"}` with the same bearer. A request whose `at` is more than 20 seconds behind or 10 seconds ahead of the server clock receives HTTP 400 with `{"error": "clock_skew", "server_time": <ms>}`. If an APNs request fails on the network or times out, the server retries it once on a new connection. A later request for the same call attempts delivery again. APNs rejections are final for that call. When the global APNs budget is spent the server answers 503 with `Retry-After: 1`.
+- `POST /v1/ring` sends `{"call", "at", "proof"}` with the same bearer. A request whose `at` is more than 20 seconds behind or 10 seconds ahead of the server clock receives HTTP 400 with `{"error": "clock_skew", "server_time": <ms>}`. If an APNs request fails on the network or times out, the server retries it once on a new connection. A later request for the same call attempts delivery again. Each route allows at most eight accepted ring attempts per minute, including retries after an unknown APNs outcome. APNs rejections are final for that call. When the global APNs budget is spent the server answers 503 with `Retry-After: 1`.
 - Logs record the APNs status and reason or the error class. They never contain tokens, bearers, route IDs, client addresses or call contents.
+
+## SQLite backup and restore
+
+`backup-sqlite.sh` makes WAL-safe copies of `EZCALL_PUSH_DATABASE` using the `sqlite3` CLI's online `.backup` API and checks each copy with `PRAGMA integrity_check`. It requires the `sqlite3` command on the host (for example the `sqlite3` package); it is not bundled with Node.js. The backup runs while the service is running, includes committed WAL pages and writes a new mode-0600 file without overwriting an existing backup:
+
+```sh
+./backup-sqlite.sh backup "$EZCALL_PUSH_DATABASE" /var/backups/ezcall/push-$(date +%F-%H%M%S).sqlite
+```
+
+Restore is offline only. Stop the push service cleanly first, then replace the database. The script verifies the backup, preserves the existing file's owner and mode, removes stale `-wal`/`-shm` sidecars, and refuses to replace an existing target or continue with WAL/SHM files present unless `--force` is given:
+
+```sh
+# Stop the push service first.
+./backup-sqlite.sh restore /var/backups/ezcall/push-2026-12-22-120000.sqlite "$EZCALL_PUSH_DATABASE" --force
+# Start the push service and check GET /health.
+```
+
+Never replace only the main `.sqlite` file while its `-wal` or `-shm` files are live. Keep backups outside the service directory and apply the same access restrictions as the original database.
 
 ## Connection reports
 
@@ -68,4 +105,4 @@ Read the latest 50 reports with `GET /v1/reports` and the `Authorization: Bearer
 
 ## Tests
 
-Run the push and report tests with `node --test services/push/server.test.cjs` from the repository root.
+Run the push and report summary tests with `node --test services/push/server.test.cjs services/push/report-summary.test.cjs` (or `npm test` in this directory) from the repository root.

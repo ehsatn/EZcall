@@ -2,6 +2,8 @@ package app.ezcall.android
 
 import android.content.Context
 import android.media.MediaDataSource
+import android.os.Handler
+import android.os.Looper
 import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -9,11 +11,12 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal data class RecordingMeta(
+data class RecordingMeta(
     val id: String,
     val callId: String,
     val number: String,
@@ -25,10 +28,11 @@ internal data class RecordingMeta(
     val durationMs: Long,
     val bytes: Long,
 ) {
-    fun label(): String = name?.takeIf { it.isNotBlank() } ?: number.takeIf { it.isNotBlank() } ?: "Unknown caller"
+    fun label(unknown: String): String =
+        name?.takeIf { it.isNotBlank() } ?: number.takeIf { it.isNotBlank() } ?: unknown
 }
 
-internal fun RecordingMeta.toWire(): JSONObject = JSONObject().apply {
+fun RecordingMeta.toWire(): JSONObject = JSONObject().apply {
     put("recording", id)
     put("call_id", callId)
     put("number", number)
@@ -45,7 +49,7 @@ internal fun RecordingMeta.toWire(): JSONObject = JSONObject().apply {
  * Owns the app-private recording directory and its encrypted metadata index. Only finalized
  * recordings appear in the index; an interrupted `.part` file is removed when the store next runs.
  */
-internal class RecordingStore private constructor(context: Context) {
+class RecordingStore private constructor(context: Context) {
     private val context = context.applicationContext
     private val vault = RecordingVault(this.context)
     private val directory = File(this.context.noBackupFilesDir, RecordingVault.DIR).also { it.mkdirs() }
@@ -348,8 +352,22 @@ internal class RecordingStore private constructor(context: Context) {
     }
 }
 
+/** Runs encrypted recording index reads and deletes off the main thread. */
+object RecordingDiskIo {
+    private val executor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "ezcall-recording-io").apply { isDaemon = true }
+    }
+    private val main = Handler(Looper.getMainLooper())
+
+    fun execute(task: () -> Unit) = executor.execute(task)
+
+    fun onMain(task: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) task() else main.post(task)
+    }
+}
+
 /** MediaDataSource that decrypts recording chunks on demand for MediaPlayer/MediaExtractor. */
-internal class RecordingDataSource(
+class RecordingDataSource(
     private val store: RecordingStore,
     private val id: String,
 ) : MediaDataSource() {

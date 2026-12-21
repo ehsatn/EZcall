@@ -4,11 +4,6 @@ plugins {
 android {
     namespace = "app.ezcall.android"
     compileSdk = 36
-    sourceSets["main"].kotlin.srcDir("../shared/src/main/java")
-    sourceSets["main"].res.srcDir("../shared/src/main/res")
-    sourceSets["main"].assets.directories.add("../shared/src/main/assets")
-    sourceSets["main"].jniLibs.directories.add("../shared/src/main/jniLibs")
-    sourceSets["androidTest"].kotlin.directories.add("../shared/src/androidTest/java")
 
     buildFeatures { aidl = true }
 
@@ -50,12 +45,9 @@ android {
     }
 }
 dependencies {
+    implementation(project(":shared"))
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
     implementation("net.java.dev.jna:jna:5.18.1@aar")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.squareup.okio:okio-jvm:3.15.0")
-    implementation("io.github.webrtc-sdk:android:150.7871.10")
-    implementation("com.google.android.play:integrity:1.6.0")
     implementation("com.google.android.material:material:1.13.0")
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")

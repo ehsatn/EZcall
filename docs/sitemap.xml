@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://ehsatn.github.io/EZcall/</loc>
+    <lastmod>2026-12-22</lastmod>
+    <xhtml:link rel="alternate" hreflang="fa" href="https://ehsatn.github.io/EZcall/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ehsatn.github.io/EZcall/en.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ehsatn.github.io/EZcall/en.html"/>
+  </url>
+  <url>
+    <loc>https://ehsatn.github.io/EZcall/en.html</loc>
+    <lastmod>2026-12-22</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ehsatn.github.io/EZcall/en.html"/>
+    <xhtml:link rel="alternate" hreflang="fa" href="https://ehsatn.github.io/EZcall/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ehsatn.github.io/EZcall/en.html"/>
+  </url>
+  <url>
+    <loc>https://ehsatn.github.io/EZcall/guide.html</loc>
+    <lastmod>2026-12-22</lastmod>
+    <xhtml:link rel="alternate" hreflang="fa" href="https://ehsatn.github.io/EZcall/guide.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ehsatn.github.io/EZcall/guide-en.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ehsatn.github.io/EZcall/guide-en.html"/>
+  </url>
+  <url>
+    <loc>https://ehsatn.github.io/EZcall/guide-en.html</loc>
+    <lastmod>2026-12-22</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ehsatn.github.io/EZcall/guide-en.html"/>
+    <xhtml:link rel="alternate" hreflang="fa" href="https://ehsatn.github.io/EZcall/guide.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ehsatn.github.io/EZcall/guide-en.html"/>
+  </url>
+  <url>
+    <loc>https://ehsatn.github.io/EZcall/FAQ.html</loc>
+    <lastmod>2026-12-22</lastmod>
+    <xhtml:link rel="alternate" hreflang="fa" href="https://ehsatn.github.io/EZcall/FAQ.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ehsatn.github.io/EZcall/faq-en.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ehsatn.github.io/EZcall/faq-en.html"/>
+  </url>
+  <url>
+    <loc>https://ehsatn.github.io/EZcall/faq-en.html</loc>
+    <lastmod>2026-12-22</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ehsatn.github.io/EZcall/faq-en.html"/>
+    <xhtml:link rel="alternate" hreflang="fa" href="https://ehsatn.github.io/EZcall/FAQ.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ehsatn.github.io/EZcall/faq-en.html"/>
+  </url>
+  <url>
+    <loc>https://ehsatn.github.io/EZcall/privacy.html</loc>
+    <lastmod>2026-12-22</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ehsatn.github.io/EZcall/privacy.html"/>
+    <xhtml:link rel="alternate" hreflang="fa" href="https://ehsatn.github.io/EZcall/privacy-fa.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ehsatn.github.io/EZcall/privacy.html"/>
+  </url>
+  <url>
+    <loc>https://ehsatn.github.io/EZcall/privacy-fa.html</loc>
+    <lastmod>2026-12-22</lastmod>
+    <xhtml:link rel="alternate" hreflang="fa" href="https://ehsatn.github.io/EZcall/privacy-fa.html"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ehsatn.github.io/EZcall/privacy.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ehsatn.github.io/EZcall/privacy.html"/>
+  </url>
+  <url>
+    <loc>https://ehsatn.github.io/EZcall/support.html</loc>
+    <lastmod>2026-12-22</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://ehsatn.github.io/EZcall/support.html"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://ehsatn.github.io/EZcall/support.html"/>
+  </url>
+</urlset>

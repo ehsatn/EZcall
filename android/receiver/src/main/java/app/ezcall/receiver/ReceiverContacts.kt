@@ -16,6 +16,7 @@ import app.ezcall.android.ModalSheetDialog
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import app.ezcall.shared.R as SharedR
 
 internal fun ReceivedContact.matches(query: String): Boolean {
     if (query.isBlank() || name.contains(query, ignoreCase = true)) return true
@@ -83,7 +84,7 @@ internal fun ReceiverActivity.editReceiverContact(contact: ReceivedContact?): Mo
             val size = (80 * resources.displayMetrics.density).toInt()
             addView(preview, LinearLayout.LayoutParams(size, size).apply { gravity = android.view.Gravity.CENTER_HORIZONTAL })
             val remove = MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle)
-            remove.setText(R.string.contact_photo_remove)
+            remove.setText(SharedR.string.contact_photo_remove)
             fun refreshPhoto() {
                 val value = change ?: contact?.photo
                 preview.setImageBitmap(ContactPhoto.decode(value))
@@ -91,11 +92,11 @@ internal fun ReceiverActivity.editReceiverContact(contact: ReceivedContact?): Mo
                 remove.visibility = preview.visibility
             }
             addView(MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-                setText(R.string.contact_photo_choose)
+                setText(SharedR.string.contact_photo_choose)
                 setOnClickListener {
                     choosePhoto { value ->
                         if (!preview.isAttachedToWindow) return@choosePhoto
-                        if (value == null) android.widget.Toast.makeText(context, R.string.contact_photo_error,
+                        if (value == null) android.widget.Toast.makeText(context, SharedR.string.contact_photo_error,
                             android.widget.Toast.LENGTH_SHORT).show()
                         else { change = value; refreshPhoto() }
                     }
@@ -111,7 +112,7 @@ internal fun ReceiverActivity.editReceiverContact(contact: ReceivedContact?): Mo
     val dialog = ModalSheetBuilder(this)
         .setTitle(if (contact == null) R.string.r_contact_add else R.string.r_contact_edit)
         .setView(form)
-        .setNegativeButton(R.string.ez_cancel, null)
+        .setNegativeButton(SharedR.string.ez_cancel, null)
         .setPositiveButton(R.string.r_contact_save, null).create()
     dialog.setOnShowListener {
         val save = dialog.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE)

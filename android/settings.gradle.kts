@@ -23,4 +23,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "ezcall"
-include(":app", ":receiver")
+include(":app", ":receiver", ":shared")

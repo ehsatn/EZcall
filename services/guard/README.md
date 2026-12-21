@@ -186,6 +186,14 @@ Rate limited per client (lookup token bucket). Cache headers are `no-store`
 Requires header `Idempotency-Key` or `X-Ezcall-Report-ID` (1..=128 characters
 from `[A-Za-z0-9._:-]`).
 
+When `EZCALL_GUARD_REPORT_TOKEN` (or legacy/alias `EZGUARD_REPORT_TOKEN`) is
+set, the endpoint also requires `Authorization: Bearer <token>`; missing/wrong
+tokens receive 401 with `WWW-Authenticate: Bearer` before JSON body parsing,
+and failed attempts are rate limited in the `report_fail` bucket. When both
+variables are unset the endpoint keeps its backward-compatible open behavior,
+and startup logs a warning. Body reads are bounded by the 64 KiB
+`DefaultBodyLimit` (oversized bodies return 413).
+
 Request:
 
 ```json
@@ -215,8 +223,12 @@ Request:
 - Rate limited per client (report token bucket); 429 includes `Retry-After` and
   a `retry_after` JSON field.
 
-Raw report events are retained indefinitely in this draft (no retention/pruning
-job yet).
+Raw report events (including plaintext notes) are pruned after
+`EZCALL_GUARD_REPORT_RETENTION_DAYS` (default 30 days): pruning runs on startup
+and then periodically on the configured interval (`EZCALL_GUARD_REPORT_PRUNE_INTERVAL_SECS`,
+default 3600 seconds) in a bounded-batch tokio background task. Aggregates and
+directory entries are retained, while pruned raw rows and their idempotency
+keys are removed (a replay of a pruned key creates a new report).
 
 ### `POST /v1/admin/import`
 
@@ -356,6 +368,9 @@ manifest.
 | `EZCALL_GUARD_DB` | `guard.sqlite3` | SQLite file path |
 | `EZCALL_GUARD_POOL_SIZE` | `4` | Max pooled SQLite connections (clamped 1..64) |
 | `EZCALL_GUARD_ADMIN_TOKEN` | unset | Admin bearer token; unset => import 503 |
+| `EZCALL_GUARD_REPORT_TOKEN` | unset | Optional bearer token for `POST /v1/report` (alias `EZGUARD_REPORT_TOKEN`); unset => open (startup warning), set => 401 without valid `Authorization: Bearer` |
+| `EZCALL_GUARD_REPORT_RETENTION_DAYS` | `30` | Delete raw reports older than this many days (1..=36500) on startup and periodically |
+| `EZCALL_GUARD_REPORT_PRUNE_INTERVAL_SECS` | `3600` | Periodic retention prune interval in seconds (>= 1) |
 | `EZCALL_GUARD_SIGNING_KEY` | unset | 32-byte Ed25519 seed as 64 hex chars; unset => snapshots 503 |
 | `EZCALL_GUARD_TRUST_PROXY` | `0` | `1`/`true`: trust forwarding headers only from peers in `EZCALL_GUARD_TRUSTED_PROXIES` (then prefer valid `CF-Connecting-IP`, then first valid `X-Forwarded-For` hop, then socket remote addr). `0`: use socket remote addr only, never forwarding headers. Missing peer info fails closed |
 | `EZCALL_GUARD_TRUSTED_PROXIES` | `127.0.0.0/8,::1/128` | Comma-separated IP/CIDR source ranges allowed to supply forwarding headers when proxy trust is on; invalid/empty values fail startup |
@@ -381,7 +396,9 @@ Invalid numeric or key values (including NaN, infinity, non-finite values, and
 integer values out of range) cause startup failure. Environment values are
 validated as finite before constructing limiters, and `TokenBucketLimiter::new`
 also defensively replaces non-finite values. Startup logs show configuration
-summary only (`admin_enabled`, `snapshot_enabled`, db path, listen address).
+summary only (`admin_enabled`, `snapshot_enabled`, `report_auth_enabled`, db
+path, listen address, pool/connection sizes, report retention days and prune
+interval).
 
 ## Tests
 
@@ -405,7 +422,10 @@ Coverage includes:
 - storage tests: pool checkout timeout, atomic snapshot meta+entries
   transaction, concurrent consistency of version/updated_at in `snapshot_meta`;
 - integration API tests: health, admin auth (503/401/429/200) and import
-  validation, failed-auth throttling before body parsing, partial count seeding
+  validation, optional report bearer auth (open default, 401/WWW-Authenticate,
+  rejection before body parsing, oversized body still 413), startup retention
+  pruning preserving recent rows/aggregates, failed-auth throttling before body
+  parsing, partial count seeding
   preservation, label/category precedence, batch lookups (one `json_each` query,
   unknowns, dedupe, body-size limit), idempotent reports and conflicts,
   label/correction updates, rate limiting per hashed client and throttling of
@@ -462,24 +482,27 @@ a quiet dedicated host for meaningful figures.
 
 ## Security, privacy and limitations (honest list)
 
-- **Unauthenticated reports**: `/v1/report` has no account/device auth in this
-  draft. Rate limiting is per hashed client address and can be Sybil-attacked
-  (rotating IPs) or distorted by proxy headers if `EZCALL_GUARD_TRUST_PROXY=1`
-  and `EZCALL_GUARD_TRUSTED_PROXIES` are configured incorrectly (for example
-  trusting a range that clients can connect from directly). Keep the origin
-  network-restricted to the proxy and configure exact proxy CIDRs. Production
-  needs edge validation, attestation or API tokens, and abuse review before
-  trusting scores. Do not trust scores as a sole blocklist signal.
+- **Optional report auth**: `/v1/report` has no account/device auth unless
+  `EZCALL_GUARD_REPORT_TOKEN` is configured; without it, rate limiting is per
+  hashed client address and can be Sybil-attacked (rotating IPs) or distorted
+  by proxy headers if `EZCALL_GUARD_TRUST_PROXY=1` and
+  `EZCALL_GUARD_TRUSTED_PROXIES` are configured incorrectly (for example
+  trusting a range that clients can connect from directly). With a report token
+  configured, clients must present the shared bearer token (invalid attempts are
+  rate limited in a separate bucket). Keep the origin network-restricted to the
+  proxy and configure exact proxy CIDRs. Production needs edge validation,
+  attestation or per-installation tokens, and abuse review before trusting
+  scores. Do not trust scores as a sole blocklist signal.
 - **Rate limits are per process and in-memory**: they reset on restart and do
   not coordinate across instances. The key map is bounded with FIFO eviction:
   an attacker rotating many keys can evict other active buckets (limits for
   evicted clients reset), and even `refill=0` still grants one token per hour per
   key to avoid permanent lockout. Failed admin auth attempts are rate limited
   per hashed client, but a valid token bypasses the failure bucket.
-- **Raw notes are stored**: notes are kept in plaintext in SQLite and retained
-  indefinitely; there is no encryption-at-rest, retention job, or delete API.
-  The API returns no notes and logs no notes/numbers, but DB backups/operators
-  can see them.
+- **Raw notes are stored until retention**: notes are kept in plaintext in
+  SQLite until pruned (default 30 days) and there is no per-record delete API
+  or encryption-at-rest. The API returns no notes and logs no notes/numbers,
+  but DB backups/operators can see them while retained and in older backups.
 - **SQLite single writer / pool saturation**: WAL allows concurrent readers, but
   writes serialize on one database writer. Connection checkout is bounded by a
   timeout and returns 503 `database_busy`; expired requests that were spawned in
@@ -526,6 +549,6 @@ a quiet dedicated host for meaningful figures.
   target if a fully static binary is required (untested here).
 - **No gzip**: JSON/binary responses are uncompressed; gzip optional and left to
   a proxy/edge.
-- **Idempotency retention**: report keys are retained with raw reports forever,
-  so uniqueness is permanent; a replay after retention would only matter if
-  retention is added later.
+- **Idempotency retention**: report keys are kept with their raw reports and
+  pruned together after the retention window, so a replay after pruning creates
+  a new report while replays inside the window stay idempotent.

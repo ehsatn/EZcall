@@ -1,7 +1,7 @@
 package app.ezcall.android
 
 /** Age on the transmitting phone, from a sealed packet being ready until its GATT submission. */
-internal class BleAudioQueueDelay {
+class BleAudioQueueDelay {
     private val buckets = IntArray(201)
     private var count = 0
     private var maximum = 0L
@@ -29,7 +29,7 @@ internal class BleAudioQueueDelay {
 }
 
 /** Counts missing authenticated sequence numbers between the first and last observed packets. */
-internal class BleAudioReception {
+class BleAudioReception {
     private var last: Long? = null
     private var received = 0L
     private var missing = 0L

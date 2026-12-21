@@ -5,6 +5,14 @@ const { createHmac, randomUUID } = require('node:crypto')
 const { readFileSync } = require('node:fs')
 const { isIP } = require('node:net')
 const { WebSocketServer, WebSocket } = require('ws')
+const {
+  LIMITS,
+  MAX_SIGNAL_FRAME_BYTES,
+  createIpQuota,
+  createSignalingEngine,
+  parseLinkAuth,
+  ticketRejection,
+} = require('./signaling.mjs')
 
 function extraRelays(file='/run/ezcall/extra-turn.json') {
   try {
@@ -19,7 +27,21 @@ function extraRelays(file='/run/ezcall/extra-turn.json') {
   }
 }
 
-function createHub({ capacity = 300, proxy = false, turnKey = '', access, overflow, extras=[] } = {}) {
+function createHub({
+  capacity = LIMITS.socketLimit,
+  proxy = false,
+  turnKey = '',
+  access,
+  overflow,
+  extras = [],
+  timeout = LIMITS.socketTtl,
+  clock = Date.now,
+  deviceLimit = LIMITS.deviceSocketLimit,
+  ipSocketLimit = LIMITS.ipSocketLimit,
+  ipBurst = LIMITS.ipBurst,
+  ipWindowMs = LIMITS.ipWindowMs,
+  maxIps = LIMITS.maxTrackedIps,
+} = {}) {
   // A reconnect must not unlock another batch during the same lease.
   function selectRelays(room,expiry) {
     if (extras.length<=3) return extras
@@ -28,8 +50,40 @@ function createHub({ capacity = 300, proxy = false, turnKey = '', access, overfl
     return [0,1,2].map(i=>extras[(start+i)%extras.length])
   }
   const clientIp=req=>proxy ? req.headers['x-real-ip'] : req.socket.remoteAddress
-  const rooms = new Map(), ips = new Map()
-  const wss = new WebSocketServer({ noServer:true, maxPayload:48000, perMessageDeflate:false })
+  const wss = new WebSocketServer({ noServer:true, maxPayload:MAX_SIGNAL_FRAME_BYTES, perMessageDeflate:false })
+  const metadata = new WeakMap()
+  const socketTags = new WeakMap()
+  const quota = createIpQuota({ limit: ipBurst, windowMs: ipWindowMs, maxKeys: maxIps, now: () => clock() })
+  let engine
+  let expiryTimer = null
+  function setExpiry(at) {
+    if (expiryTimer) { clearTimeout(expiryTimer); expiryTimer = null }
+    if (at == null) return
+    expiryTimer = setTimeout(() => {
+      expiryTimer = null
+      engine.expire().catch(() => {})
+    }, Math.max(0, at - clock()))
+    expiryTimer.unref?.()
+  }
+  const host = {
+    now: () => clock(),
+    list: () => [...wss.clients],
+    listTag: tag => [...wss.clients].filter(ws => socketTags.get(ws)?.includes(tag)),
+    isOpen: ws => ws.readyState === WebSocket.OPEN,
+    meta: ws => metadata.get(ws) || {},
+    setMeta: (ws, value) => metadata.set(ws, value),
+    attach: (ws, tags) => socketTags.set(ws, tags),
+    send: (ws, data) => ws.send(data, { binary: false }),
+    close: (ws, code, reason) => {
+      if (ws.readyState === WebSocket.OPEN) ws.close(code, reason)
+      else if (ws.readyState === WebSocket.CONNECTING) ws.terminate()
+    },
+    uuid: randomUUID,
+    setExpiry,
+  }
+  engine = createSignalingEngine(host, {
+    limits: { socketLimit: capacity, deviceSocketLimit: deviceLimit, ipSocketLimit, socketTtl: timeout },
+  })
   const server = http.createServer((req, res) => {
     if (access && (req.url==='/v2/challenge'||req.url==='/v2/proof')) {
       const ip=clientIp(req)
@@ -44,86 +98,47 @@ function createHub({ capacity = 300, proxy = false, turnKey = '', access, overfl
     stream.on('error',()=>stream.destroy())
     const reject = code => stream.end('HTTP/1.1 ' + code + ' Rejected\r\nConnection: close\r\nRetry-After: 30\r\nContent-Length: 0\r\n\r\n')
     const auth = req.headers.authorization || ''
-    if (req.url !== '/v1/link' || req.method !== 'GET' ||
-        !/^EZ [sr] [a-f0-9]{64}( [a-f0-9]{64})?$/.test(auth)) return reject(400)
-    const [, role, ...keys] = auth.split(' ')
-    if (new Set(keys).size !== keys.length) return reject(400)
+    if (req.url !== '/v1/link' || req.method !== 'GET') return reject(400)
+    const link = parseLinkAuth(auth)
+    if (!link) return reject(400)
+    const { role, keys } = link
     const ip = proxy ? req.headers['x-real-ip'] : stream.remoteAddress
     if (!isIP(ip)) return reject(400)
-    const bucket = ips.get(ip) || {until:0,n:0}
-    if (bucket.until <= Date.now()) { bucket.until=Date.now()+60000; bucket.n=0 }
-    if (!ips.has(ip) && ips.size >= 4096) return reject(429)
-    ips.set(ip,bucket)
-    if (++bucket.n > 60 || wss.clients.size >= capacity) return reject(429)
+    if (!quota.take(ip)) return reject(429)
+    if (engine.capacityStatus({ source: ip })) return reject(429)
     if (!access || !req.headers['x-ez-ticket']) return reject(401)
     try {
-      const device=await access.redeem(req.headers['x-ez-ticket'],auth)
+      const result=await access.redeem(req.headers['x-ez-ticket'],auth,({device}={})=>{
+        if (stream.destroyed) return 401
+        return engine.capacityStatus({ device, source: ip })
+      })
+      const rejected=ticketRejection(result)
+      if(rejected)return reject(rejected)
+      const device=typeof result==='string'?result:result?.device
       if(!device)return reject(401)
       if(stream.destroyed)return
-      let byDevice=0,byIp=0
-      for(const client of wss.clients){
-        if(client.device===device)byDevice++
-        if(client.ip===ip)byIp++
-      }
-      if(wss.clients.size>=capacity || byDevice>=8 || byIp>=40)return reject(429)
+      if(engine.capacityStatus({device,source:ip}))return reject(429)
       wss.handleUpgrade(req, stream, head, ws => {
         ws.device=device
         ws.ip=ip
         ws.retryRelay=req.headers['x-ez-relay']==='retry'
         ws.supportsExtras=req.headers['x-ez-turn']==='1'
-        register(ws,role,keys)
+        register(ws,role,keys,device,ip)
       })
     } catch {stream.destroy()}
   })
-  function detach(ws) {
-    for (const name of ws.names) if (rooms.get(name) === ws) rooms.delete(name)
-  }
-  function register(ws, role, keys) {
-    ws.names = keys.map(k=>role+k)
-    ws.seen = true
-    ws.on('error',()=>ws.terminate())
-    ws.on('pong',()=>{ws.seen=true})
-    ws.on('ping',()=>{
-      if(Date.now()-(ws.lastPing||0)<1000)ws.terminate()
-      ws.lastPing=Date.now()
-    })
-    ws.on('close',()=>{
-      detach(ws)
-      clearTimeout(ws.deadline)
-      if (ws.mate && !ws.sent) ws.mate.close(1000,'gone')
-    })
-    ws.on('message',(data,binary)=>{
-      if (!ws.welcomed || !ws.mate || ws.mate.readyState !== WebSocket.OPEN || ws.sent || binary ||
-          (role==='r' && !ws.mate.sent) || !/^[a-zA-Z0-9+/=]{40,48000}$/.test(data.toString('latin1')))
-        return ws.close(1008,'invalid signal')
-      ws.sent = true
-      ws.mate.send(data,{binary:false})
-      if (role==='r') {ws.mate.close(1000,'done'); ws.close(1000,'done')}
-    })
-    for (const name of ws.names) {
-      const prev = rooms.get(name)
-      if (prev) {detach(prev); prev.close(1000,'renewed')}
-      rooms.set(name,ws)
-    }
-    for (const key of keys) {
-      const mate = rooms.get((role==='s'?'r':'s')+key)
-      if (mate?.readyState !== WebSocket.OPEN) continue
-      detach(ws); detach(mate)
-      ws.mate=mate; mate.mate=ws
-      const id=randomUUID()
-      let expiry=null
-      const [sender,receiver]=role==='s'?[ws,mate]:[mate,ws]
-      try {
-        access.count('matches')
-        if(turnKey.length>=40 && (sender.retryRelay||receiver.retryRelay)) {
-          expiry=access.lease(key,sender.device,receiver.device)
-        }
-      } catch { /* Direct negotiation remains available if the budget is unavailable. */ }
-      const welcome=(grants=null)=>{
-        if(sender.readyState!==WebSocket.OPEN || receiver.readyState!==WebSocket.OPEN)return
-        const selected=expiry && (sender.supportsExtras || receiver.supportsExtras) ? selectRelays(key,expiry) : []
-        for (const [index,socket] of [sender,receiver].entries()) {
-        socket.deadline=setTimeout(()=>socket.terminate(),60000)
+  function startMatch(sender, receiver, id, key) {
+    let expiry=null
+    try {
+      access.count('matches')
+      if(turnKey.length>=40 && (sender.retryRelay||receiver.retryRelay)) {
+        expiry=access.lease(key,sender.device,receiver.device)
+      }
+    } catch { /* Direct negotiation remains available if the budget is unavailable. */ }
+    const welcome=(grants=null)=>{
+      if(sender.readyState!==WebSocket.OPEN || receiver.readyState!==WebSocket.OPEN)return
+      const selected=expiry && (sender.supportsExtras || receiver.supportsExtras) ? selectRelays(key,expiry) : []
+      for (const [index,socket] of [sender,receiver].entries()) {
         const hello={id,key}
         if (expiry) {
           // Reuse a username per device and lease so reconnects cannot multiply allocations.
@@ -136,25 +151,45 @@ function createHub({ capacity = 300, proxy = false, turnKey = '', access, overfl
         if (grants) Object.assign(hello,grants[index])
         socket.welcomed=true
         socket.send(JSON.stringify(hello))
-        }
       }
-      // Only an explicit capacity denial may spend provider budget.
-      if (expiry===0 && overflow && (sender.retryRelay||receiver.retryRelay))
-        overflow(sender.device,receiver.device,id).then(welcome,()=>welcome())
-      else welcome()
-      break
     }
+    // Only an explicit capacity denial may spend provider budget.
+    if(expiry===0 && overflow && (sender.retryRelay||receiver.retryRelay))
+      overflow(sender.device,receiver.device,id).then(welcome,()=>welcome())
+    else welcome()
   }
-  const clock=setInterval(()=>{
-    for (const [ip,b] of ips) if (b.until<=Date.now()) ips.delete(ip)
+  function register(ws, role, keys, device, ip) {
+    ws.seen = true
+    ws.on('error',()=>ws.terminate())
+    ws.on('pong',()=>{ws.seen=true})
+    ws.on('ping',()=>{
+      if(Date.now()-(ws.lastPing||0)<1000)ws.terminate()
+      ws.lastPing=Date.now()
+    })
+    ws.on('close',()=>{
+      engine.close(ws)
+    })
+    ws.on('message',(data,binary)=>{
+      if (binary) return engine.signal(ws, null)
+      engine.signal(ws, data.toString('latin1'))
+    })
+    const matched=engine.register({socket: ws, role, keys, device, source: ip})
+    engine.scheduleExpiry().catch(()=>{})
+    if (matched) startMatch(matched.sender, matched.receiver, matched.id, matched.key)
+  }
+  const clockTimer=setInterval(()=>{
+    quota.prune()
     for (const ws of wss.clients) {
       if (!ws.seen) {ws.terminate(); continue}
       ws.seen=false
       if (ws.readyState === WebSocket.OPEN) ws.ping()
     }
   },40000)
-  clock.unref()
-  server.on('close',()=>clearInterval(clock))
+  clockTimer.unref()
+  server.on('close',()=>{
+    clearInterval(clockTimer)
+    if (expiryTimer) { clearTimeout(expiryTimer); expiryTimer = null }
+  })
   return {server, wss}
 }
 module.exports={createHub,extraRelays}

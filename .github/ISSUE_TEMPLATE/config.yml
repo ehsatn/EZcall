@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/ehsatn/EZcall/security/advisories/new
+    about: Do not open a public issue with exploit details, secrets or personal data.
+  - name: Setup, usage and build documentation
+    url: https://github.com/ehsatn/EZcall#readme
+    about: Read the root README and component README files for setup, build and device-test instructions.

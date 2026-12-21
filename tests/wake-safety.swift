@@ -16,6 +16,8 @@ struct WakeSafetyChecks {
             precondition(WakeDecision.decide(verified: true, live: false, finished: false, mustReport: required) == .present)
         }
         precondition(WakeDecision.decide(verified: true, live: true, finished: false, mustReport: false) == .ignore)
+        precondition(PushRouteEnvironment.serverValue(development: true) == "sandbox")
+        precondition(PushRouteEnvironment.serverValue(development: false) == "production")
         var keys = RecentAudioKeys()
         let first = Data(repeating: 1, count: 32)
         precondition(!keys.contains(first))

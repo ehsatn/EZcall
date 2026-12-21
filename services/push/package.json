@@ -1,0 +1,13 @@
+{
+  "name": "ezcall-push",
+  "version": "0.1.0",
+  "private": true,
+  "description": "EZcall push service, report storage and connection report summary",
+  "scripts": {
+    "start": "node server.cjs",
+    "test": "node --test server.test.cjs report-summary.test.cjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

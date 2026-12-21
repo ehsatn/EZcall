@@ -27,4 +27,13 @@
     <string name="r_sync_failed_short">Sync failed.</string>
     <string name="r_call_answered_elsewhere">Answered on another device</string>
     <string name="r_call_screen_ended">Call ended</string>
+    <string name="r_relay_stopped_background">Relay stopped because Android blocked it from starting in the background. Open Receiver to start it again.</string>
+    <string name="r_relay_stopped_permission">Relay stopped because Nearby devices permission is required.</string>
+    <string name="r_relay_stopped_location">Relay stopped because location access is needed to scan for the sending phone.</string>
+    <string name="r_relay_stopped_foreground">Relay stopped because its notification could not be shown. Check notification settings.</string>
+    <string name="r_relay_stopped_vault">Relay stopped because saved data could not be opened on this phone.</string>
+    <string name="r_vault_unreadable">Saved data on this phone could not be opened. It was not changed or overwritten.</string>
+    <string name="r_loading_saved">Loading saved data…</string>
+    <string name="r_recordings_loading_local">Loading saved recordings…</string>
+    <string name="r_recordings_local_failed">Could not open saved recordings on this phone.</string>
 </resources>

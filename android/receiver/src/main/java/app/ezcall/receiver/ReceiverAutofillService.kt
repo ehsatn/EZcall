@@ -290,33 +290,45 @@ class ReceiverOtpFillActivity : Activity() {
         val target = structure?.otpTarget(intent.getParcelableExtra<AutofillId>(OTP_FOCUSED_ID))
         val source = intent.getStringExtra(OTP_SOURCE)
         val now = System.currentTimeMillis()
-        // Theme.NoDisplay must finish before onResume, so resolve from memory: the live inbox while the
-        // service runs, otherwise the suggestions the fill request just offered.
-        val otp = liveInbox()?.recentOtpSuggestions(now)?.firstOrNull { it.source == source }?.otp
+        // Resolve from memory first: the live inbox while the service runs, otherwise the suggestions
+        // the fill request just offered. Only a process restart reads the vault, and that read stays off
+        // the main thread.
+        val cached: RelayOtp? = liveInbox()?.recentOtpSuggestions(now)?.firstOrNull { it.source == source }?.otp
             ?: RecentOtpIndex.find(source, now).takeIf { ReceiverService.current == null }
-            // Only if the process restarted since the fill request: read the vault once as a last resort.
-            ?: if (ReceiverService.current == null && PairKey(this).exists()) {
-                runCatching { ReceiverVault(this).load(removeScratch = false) }.getOrNull()
-                    ?.recentOtpSuggestions(now)?.firstOrNull { it.source == source }?.otp
-            } else null
-        if (target != null && otp != null && target.packageName == intent.getStringExtra(OTP_TARGET_APP) &&
-            canFill(otp, target)) {
-            val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
-                setTextViewText(android.R.id.text1, getString(R.string.r_sms_autofill))
-            }
-            val result = Dataset.Builder(presentation).apply {
-                for ((index, id) in target.ids.withIndex()) {
-                    val text = if (target.ids.size == 1) otp.code else otp.code[index].toString()
-                    setValue(id, AutofillValue.forText(text))
-                }
-            }.build()
-            setResult(RESULT_OK, Intent().apply {
-                putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, result)
-                if (Build.VERSION.SDK_INT >= 31) {
-                    putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT_EPHEMERAL_DATASET, true)
-                }
-            })
+        if (cached != null || target == null || ReceiverService.current != null) {
+            deliver(target, cached)
+            finish()
+            return
         }
-        finish()
+        val app = applicationContext
+        ReceiverDiskIo.execute {
+            val otp = runCatching { ReceiverVault(app).load(removeScratch = false) }.getOrNull()
+                ?.recentOtpSuggestions(now)?.firstOrNull { it.source == source }?.otp
+            ReceiverDiskIo.onMain {
+                if (isFinishing || isDestroyed) return@onMain
+                deliver(target, otp)
+                finish()
+            }
+        }
+    }
+
+    private fun deliver(target: OtpTarget?, otp: RelayOtp?) {
+        if (target == null || otp == null || target.packageName != intent.getStringExtra(OTP_TARGET_APP) ||
+            !canFill(otp, target)) return
+        val presentation = RemoteViews(packageName, android.R.layout.simple_list_item_1).apply {
+            setTextViewText(android.R.id.text1, getString(R.string.r_sms_autofill))
+        }
+        val result = Dataset.Builder(presentation).apply {
+            for ((index, id) in target.ids.withIndex()) {
+                val text = if (target.ids.size == 1) otp.code else otp.code[index].toString()
+                setValue(id, AutofillValue.forText(text))
+            }
+        }.build()
+        setResult(RESULT_OK, Intent().apply {
+            putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, result)
+            if (Build.VERSION.SDK_INT >= 31) {
+                putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT_EPHEMERAL_DATASET, true)
+            }
+        })
     }
 }

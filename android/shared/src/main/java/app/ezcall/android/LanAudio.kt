@@ -22,7 +22,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import kotlin.concurrent.thread
 
 /** Audio remains on BLE until the paired phones prove a bidirectional Wi-Fi route. */
-internal class LanAudio private constructor(
+class LanAudio private constructor(
     initialOffer: LanAudioOffer?,
     private val proof: LanAudioProof,
     private val currentBindings: (() -> List<Binding>)?,
@@ -321,7 +321,7 @@ internal class LanAudio private constructor(
         const val KEEP_CAPABILITY = "lan_audio_keep"
         const val REFRESH_CAPABILITY = "lan_audio_refresh"
         const val REFRESH_MESSAGE = "audio_lan"
-        internal const val MAX_HOSTS = 4
+        const val MAX_HOSTS = 4
         private const val BINDING_CHECK_MS = 1_000L
 
         fun listen(context: Context, key: ByteArray, onAudio: (LanAudio, ByteArray) -> Unit,
@@ -388,7 +388,7 @@ internal class LanAudio private constructor(
             name.startsWith("wlan") || name.startsWith("swlan") || name.startsWith("ap") ||
                 name.startsWith("softap") || name.startsWith("wifi")
 
-        internal fun parseAddress(host: String): Inet4Address? {
+        fun parseAddress(host: String): Inet4Address? {
             if (host.length !in 7..15) return null
             val parts = host.split('.')
             if (parts.size != 4) return null
@@ -405,10 +405,10 @@ internal class LanAudio private constructor(
     }
 }
 
-internal data class LanAudioPath(val local: InetAddress, val remote: InetAddress)
+data class LanAudioPath(val local: InetAddress, val remote: InetAddress)
 
 /** Egress waits for a stable proof after fallback. Incoming media can still use a proved path. */
-internal class LanAudioStability {
+class LanAudioStability {
     private val shortLosses = linkedMapOf<LanAudioPath, Int>()
     private var recovering = false
     private var failedWrites = 0
@@ -441,7 +441,7 @@ internal class LanAudioStability {
     }
 }
 
-internal data class LanAudioOffer(val revision: Int, val targets: List<InetSocketAddress>) {
+data class LanAudioOffer(val revision: Int, val targets: List<InetSocketAddress>) {
     fun allows(address: InetSocketAddress) = address in targets
 
     fun acceptsRefresh(next: LanAudioOffer) = revision > 0 && next.revision > revision
@@ -473,7 +473,7 @@ internal data class LanAudioOffer(val revision: Int, val targets: List<InetSocke
     }
 }
 
-internal class LanAudioProof(key: ByteArray, sender: Boolean) {
+class LanAudioProof(key: ByteArray, sender: Boolean) {
     data class Ping(val time: Long, val echo: Long)
 
     // Audio uses nonce directions 1 and 2. Probes use 3 and 4 with independent counters.

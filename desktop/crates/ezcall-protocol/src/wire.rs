@@ -33,6 +33,8 @@ pub const LABEL_A2C: &[u8] = b"xcall/v1/a2c";
 pub const LABEL_NEXT: &[u8] = b"xcall/v1/next";
 pub const LABEL_ANDROID_PROOF: &[u8] = b"xcall/v1/android";
 pub const LABEL_RECEIVER_TAG: &[u8] = b"xcall/v1/receiver";
+pub const LABEL_SMS_LAN_C2A: &[u8] = b"xcall/v1/sms-lan/c2a";
+pub const LABEL_SMS_LAN_A2C: &[u8] = b"xcall/v1/sms-lan/a2c";
 
 const SESSION_PACKET: u8 = 3;
 const AUDIO_PACKET: u8 = 5;
@@ -234,7 +236,9 @@ pub fn matches_receiver_hello(secret: &[u8; 32], request: &[u8]) -> bool {
     }
     let tag = receiver_tag(secret, base);
     request[66..]
-        .chunks_exact(16)
+        .as_chunks::<16>()
+        .0
+        .iter()
         .any(|candidate| ct_eq(&tag, candidate))
 }
 
@@ -274,7 +278,7 @@ impl CentralHello {
     }
 
     /// Verify `02 || s || mac`, perform ECDH and derive the session.
-    pub fn accept(self, psk: &[u8], reply: &[u8]) -> Result<Session, WireError> {
+    pub fn accept(&self, psk: &[u8], reply: &[u8]) -> Result<Session, WireError> {
         if reply.len() != 98 || reply[0] != 2 {
             return Err(WireError::Malformed);
         }
@@ -291,6 +295,32 @@ impl CentralHello {
         shared_bytes.zeroize();
         Ok(Session::from_keys(keys, true))
     }
+
+    /// Try each pairing key in order and return the index of the key whose
+    /// proof matched together with the derived session. Mirrors the Android
+    /// receiver trying its current secret and pending rotation candidate.
+    pub fn accept_any(&self, psks: &[&[u8]], reply: &[u8]) -> Result<(usize, Session), WireError> {
+        let mut last_error = WireError::ProofMismatch;
+        for (index, psk) in psks.iter().enumerate() {
+            match self.accept(psk, reply) {
+                Ok(session) => return Ok((index, session)),
+                Err(WireError::Malformed) => return Err(WireError::Malformed),
+                Err(WireError::InvalidPublicKey) => return Err(WireError::InvalidPublicKey),
+                Err(WireError::ProofMismatch) => last_error = WireError::ProofMismatch,
+                Err(error) => last_error = error,
+            }
+        }
+        Err(last_error)
+    }
+}
+
+/// Directional LAN session derived from a one-use or per-pair key.
+/// `central = true` (Receiver side) sends with `c2a` and receives with `a2c`.
+pub fn sms_lan_session(key: &[u8; 32], central: bool) -> Session {
+    let c2a = hmac_sha256(key, LABEL_SMS_LAN_C2A);
+    let a2c = hmac_sha256(key, LABEL_SMS_LAN_A2C);
+    let (receive, send) = if central { (a2c, c2a) } else { (c2a, a2c) };
+    Session::from_directional_keys(receive, send)
 }
 
 /// Android/Sender side of the handshake: parse `01 || c` and reply with
@@ -354,6 +384,17 @@ impl Session {
             receive,
             send,
             next,
+            next_receive: 0,
+            next_send: 0,
+            closed: false,
+        }
+    }
+
+    fn from_directional_keys(receive: [u8; 32], send: [u8; 32]) -> Self {
+        Self {
+            receive,
+            send,
+            next: [0u8; 32],
             next_receive: 0,
             next_send: 0,
             closed: false,

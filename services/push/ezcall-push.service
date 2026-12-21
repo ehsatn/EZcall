@@ -1,0 +1,66 @@
+[Unit]
+Description=EZcall push service (APNs VoIP and connection reports)
+Documentation=file:///opt/ezcall-push/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Run as a dedicated system user, never root:
+#   useradd --system --home /var/lib/ezcall-push --shell /usr/sbin/nologin ezcall-push
+User=ezcall-push
+Group=ezcall-push
+WorkingDirectory=/opt/ezcall-push
+# /etc/ezcall/push.env (root:ezcall-push 0640) should set:
+#   HOST=127.0.0.1
+#   PORT=3000
+#   EZCALL_PUSH_DATABASE=/var/lib/ezcall-push/push.sqlite
+#   EZCALL_REPORT_READ_KEY_SHA256=<sha256 of a 32-byte report read token>
+#   TRUST_PROXY=<number of reverse proxies, usually 1 behind a local TLS proxy>
+#   APNS_TEAM=<team id>
+#   APNS_KEY_ID=<key id>
+#   APNS_KEY_FILE=/etc/ezcall/apns/AuthKey_<key id>.p8
+#   (or APNS_KEY_BASE64 instead of APNS_KEY_FILE)
+EnvironmentFile=/etc/ezcall/push.env
+# Adjust if Node.js is installed elsewhere (for example /usr/local/bin/node).
+ExecStart=/usr/bin/node /opt/ezcall-push/server.cjs
+Restart=on-failure
+RestartSec=2
+# server.cjs drains requests on SIGTERM, closes APNs sessions, checkpoints Wal
+# and closes SQLite, then exits; systemd forces termination after 15 s.
+KillSignal=SIGTERM
+TimeoutStopSec=15s
+LimitNOFILE=4096
+UMask=0077
+
+# Hardening: read-only code/system/key material and a writable state directory
+# only for the SQLite database (and its WAL/SHM sidecars).
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+StateDirectory=ezcall-push
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/ezcall-push
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=ezcall-push
+
+[Install]
+WantedBy=multi-user.target

@@ -21,7 +21,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-internal object Wire {
+object Wire {
     val service: UUID = UUID.fromString("1c79ea10-64d7-4f93-94ee-881acb0d5e74")
     val receive: UUID = UUID.fromString("1c79ea11-64d7-4f93-94ee-881acb0d5e74")
     val transmit: UUID = UUID.fromString("1c79ea12-64d7-4f93-94ee-881acb0d5e74")

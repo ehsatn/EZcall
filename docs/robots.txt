@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://ehsatn.github.io/EZcall/sitemap.xml
