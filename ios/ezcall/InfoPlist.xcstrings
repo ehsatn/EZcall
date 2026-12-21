@@ -4,8 +4,8 @@
     "NSLocalNetworkUsageDescription": {
       "extractionState": "manual",
       "localizations": {
-        "en": { "stringUnit": { "state": "translated", "value": "Sync messages and carry call audio over the local Wi-Fi network with your paired Android." } },
-        "fa": { "stringUnit": { "state": "translated", "value": "پیامک‌ها را با گوشی اندرویدی جفت‌شده همگام کنید و صدای تماس را از طریق شبکهٔ محلی وای‌فای منتقل کنید." } }
+        "en": { "stringUnit": { "state": "translated", "value": "Sync messages, download call recordings, and carry call audio over the local Wi-Fi network with your paired Android." } },
+        "fa": { "stringUnit": { "state": "translated", "value": "پیامک‌ها را همگام کنید، ضبط تماس‌ها را دانلود کنید و صدای تماس را از طریق شبکهٔ محلی وای‌فای با گوشی اندرویدی جفت‌شده منتقل کنید." } }
       }
     },
     "NSContactsUsageDescription": {

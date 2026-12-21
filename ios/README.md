@@ -19,6 +19,14 @@ xcrun --sdk macosx swiftc ios/ezcall/RelayWire.swift ios/ezcall/LocalData.swift 
 "$check_dir/wire-check" tests/protocol-v1.json tests/protocol-scenario.json
 ```
 
+Run the recording format, metadata, LAN session and Ogg/Opus checks on macOS.
+
+```sh
+check_dir="$(mktemp -d)"
+xcrun --sdk macosx swiftc ios/ezcall/RelayWire.swift ios/ezcall/RecordingCore.swift ios/Checks/RecordingsCheck.swift -o "$check_dir/recordings-check"
+"$check_dir/recordings-check"
+```
+
 Run the call-routing source checks from the repository root with `swift ios/Checks/CallRoutingCheck.swift`.
 
 Run the shared `ezcall` scheme's UI tests with Product → Test on an iPhone simulator. CI exercises the offline pairing and scanner UI in English and Persian. The **Build ezcall IPA** workflow prepares the unsigned IPA on manual runs. Enable the optional `provenance` input on the default branch to attest that IPA and verify it with `gh attestation verify <ipa> --repo ehsatn/EZcall`.
@@ -49,6 +57,20 @@ If Siri says it can’t access EasyCall, check the app’s access under **Settin
 
 To add the shortcut widget, edit the iPhone Home Screen, tap **Add Widget**, search for **ezcall**, and add **Calls & Messages**. On iOS and iPadOS 16, tap the widget to open Calls. On later versions, use the phone or message shortcut to open Calls or Messages in ezcall. The widget shows the last reported Android connection status below the shortcuts. If the previous standalone **Messages** widget is still on the Home Screen after updating, remove it.
 
+## Call recordings
+
+The Sender (Android) records relayed calls when enabled there and advertises `capabilities.recordings: true`. On iPhone, open **Call Recordings** from the waveform button in **Calls**, or from **Settings → Calls → Call Recordings**. Opening the screen requests the Sender's finalized recording metadata (`recordings` → `recordings_batch`) over the authenticated encrypted link. Older Senders that omit the capability show an update message and are never sent recording requests. Metadata stays bounded and malformed items are skipped.
+
+Downloads happen only when you tap the download button, and only over a direct authenticated LAN TCP connection while both phones are on the same private or link-local Wi-Fi network. The Sender replies to `recording_fetch` with `recording_lan` (a one-use 32-byte key and 1–4 private/link-local IPv4 endpoints) or `recording_error`. The iPhone connects only to validated canonical private/link-local IPv4 endpoints, bound to an on-link Wi-Fi or Personal Hotspot bridge interface, sends one length-prefixed `Wire.frame` containing an empty payload sealed with `SecureLink(smsLanKey:)` (the Receiver central role of `Wire.smsLanSession`), and reads bounded encrypted frames containing at most 16 KiB of plaintext Ogg/Opus each. It enforces connect, write and read timeouts, rejects invalid or trailing data, and requires the plaintext total to equal the offer's `bytes` exactly. If Wi-Fi is unavailable or either phone leaves the network, the transfer fails with retry guidance; nothing is queued or sent through the relay.
+
+Plaintext is never written to disk, relay services, logs or share sheets. Each received chunk is immediately re-encrypted into the app-private `Library/Application Support/Xcall/recordings` directory using the same chunked AES-256-GCM format as the Sender (`EZREC1 || salt 8 || length LE32`, 64 KiB chunks, 8-byte salt + little-endian chunk index nonce, big-endian index in AAD, 16-byte tag). The 32-byte per-installation vault key is stored in the Keychain with `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. The metadata index is encrypted with AES-256-GCM (`EZIX1 || random nonce || ciphertext + tag`). Files use `.completeFileProtectionUntilFirstUserAuthentication`, are written to `.part` files and atomically renamed/indexed on completion, and orphaned partial or unindexed files are swept on launch.
+
+Downloaded recordings can be played on iPhone by tapping **Play**. Playback decrypts chunks in memory, verifies and demuxes the Ogg/Opus pages, decodes with the bundled libopus (`EZCALL_LIBOPUS`) or the system Opus converter fallback, and streams PCM into an `AVAudioEngine` source node without creating a plaintext file. Audio interruptions, route changes and engine configuration changes stop playback; leaving the screen or backgrounding the app also stops it. Deleting a recording removes its encrypted file and index entry while leaving the Sender's copy. **Forget Android → Forget and Delete Data**, remote `unpair`, and clearing receiver data also delete local recordings and the recording vault key; **Forget and Keep Data** keeps downloaded local copies.
+
+The local network prompt uses `NSLocalNetworkUsageDescription` in `ezcall/Info.plist` (already declared and localized in `InfoPlist.xcstrings`). No new entitlements are required. The Sender advertises the `recordings` capability; the Receiver advertises no extra capability beyond existing protocol fields.
+
+Limitations: recording capture is Sender-only; transfers require both phones on the same private/link-local Wi-Fi or hotspot with the app active on both phones (no background or cellular/VPN transfers), and only mono 48 kHz Ogg/Opus recordings produced by the Sender are supported. Playback has no scrubber, export or AirDrop/share action. The Sender must be updated for recording metadata; older Senders simply show the update message.
+
 ## CarPlay
 
 EasyCall on CarPlay offers calls from Favorites and Recents through the paired Android. The car displays the system CallKit interface for the call. When the Android or EasyCall settings require a SIM choice, choose the SIM on the CarPlay display. Complete pairing, enable two-way Call Audio on Android, and grant the iPhone microphone permission before driving. Siri calling uses the existing `INStartCallIntent` support.
@@ -69,6 +91,8 @@ After signing with the entitlement, test calling from Favorites and Recents, Sir
 7. Add the Home Screen widget and tap both shortcuts. Turn Bluetooth off and back on, then check that the widget shows Disconnected until the Android link reconnects. Send a fresh SMS and check that its Lock Screen notification shows the blue EasyCall app icon.
 8. On a paired iPhone, ask Siri to call a named iPhone contact with EasyCall and verify the call uses Android’s SIM. Try a contact with multiple numbers and verify Siri asks which number to call. Repeat while locked and verify iOS requires unlocking. Run the call and SMS shortcuts in Shortcuts. Check that Siri reports the SMS as sent after Android confirms it, that canceling confirmation sends nothing, and that EasyCall reports a connection failure when Android Bluetooth is off.
 9. From the Home Screen, say “Make a call with EasyCall.” Choose a phone number from shared Android contacts or an allowed iPhone contact and verify that Android places the call. Say “Send a message with EasyCall,” choose a recipient, and verify the SMS is sent when you tap Send. Cancel each screen and check that no request reaches Android.
+
+10. On the Sender, record a relayed call and open **Call Recordings** from the Calls toolbar and from **Settings → Calls → Call Recordings** on a paired iPhone. Verify the caller, direction, SIM, duration and size match the Sender's finalized metadata. Turn Wi-Fi off on one phone and tap Download: the transfer must fail with same-Wi-Fi guidance and leave no `.part` or plaintext file. Put both phones on the same private Wi-Fi or hotspot, allow the Local Network prompt if iOS shows it (tap Download again if the first attempt was interrupted while the prompt was shown), and verify progress then **Downloaded** with no plaintext copy on disk. Tap Play/Stop, test a lock-screen or audio interruption, background the app, then delete the copy and confirm it disappears while staying on the Sender. Finally test **Forget Android → Forget and Delete Data** removes downloaded recordings and that an older Sender without `capabilities.recordings` shows the update message without sending recording requests.
 
 ## Optional sideload build
 

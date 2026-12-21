@@ -87,6 +87,10 @@
         AF1100000000000000000003 /* CredentialProviderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF1100000000000000000007; };
         AF1100000000000000000004 /* ezcallAutoFill.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = AF1100000000000000000009; settings = {ATTRIBUTES = (RemoveHeadersOnCopy,); }; };
         AF1100000000000000000005 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001F; };
+        AE10C0000000000000000001 /* RecordingCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE10C0000000000000000011 /* RecordingCore.swift */; };
+        AE10C0000000000000000002 /* Recordings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE10C0000000000000000012 /* Recordings.swift */; };
+        AE10C0000000000000000003 /* RecordingsPlayback.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE10C0000000000000000013 /* RecordingsPlayback.swift */; };
+        AE10C0000000000000000004 /* RecordingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE10C0000000000000000014 /* RecordingsView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -196,6 +200,10 @@
         AF1100000000000000000007 /* CredentialProviderViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CredentialProviderViewController.swift; sourceTree = "<group>"; };
         AF1100000000000000000008 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
         AF1100000000000000000009 /* ezcallAutoFill.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ezcallAutoFill.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+        AE10C0000000000000000011 /* RecordingCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCore.swift; sourceTree = "<group>"; };
+        AE10C0000000000000000012 /* Recordings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Recordings.swift; sourceTree = "<group>"; };
+        AE10C0000000000000000013 /* RecordingsPlayback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingsPlayback.swift; sourceTree = "<group>"; };
+        AE10C0000000000000000014 /* RecordingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingsView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -257,6 +265,10 @@
                 AA000000000000000000001E /* EzcallLanguage.swift */,
                 AA0000000000000000000091 /* SiriShortcuts.swift */,
                 AA0000000000000000000095 /* IOSUpdatePolicy.swift */,
+                AE10C0000000000000000011 /* RecordingCore.swift */,
+                AE10C0000000000000000012 /* Recordings.swift */,
+                AE10C0000000000000000013 /* RecordingsPlayback.swift */,
+                AE10C0000000000000000014 /* RecordingsView.swift */,
                 AA000000000000000000001F /* Localizable.xcstrings */,
                 FEA100000000000000000002 /* SenderHealth.xcstrings */,
                 57D00000000000000000002B /* NotificationSettings.xcstrings */,
@@ -492,6 +504,10 @@
                 AA00000000000000000000A7 /* RelayStatusBadge.swift in Sources */,
                 AA00000000000000000000B0 /* SetEasyCallHotspotIntent.swift in Sources */,
                 AA000000000000000000007B /* WidgetConnection.swift in Sources */,
+                AE10C0000000000000000001 /* RecordingCore.swift in Sources */,
+                AE10C0000000000000000002 /* Recordings.swift in Sources */,
+                AE10C0000000000000000003 /* RecordingsPlayback.swift in Sources */,
+                AE10C0000000000000000004 /* RecordingsView.swift in Sources */,
             );
             runOnlyForDeploymentPostprocessing = 0;
         };
