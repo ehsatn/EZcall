@@ -132,6 +132,17 @@ internal class RecordingStore private constructor(context: Context) {
         removed
     }
 
+    /** Removes every local recording, for example when the Receiver forgets the Sending phone. */
+    fun clearAll() {
+        synchronized(lock) {
+            directory.listFiles()?.forEach { file ->
+                if (file.isFile && (file.name.endsWith(".ezrec") || file.name.endsWith(".part"))) file.delete()
+            }
+            writeIndex(emptyList())
+        }
+        notifyChanged()
+    }
+
     fun fileFor(id: String): File = finalFile(id)
 
     /** Opens a decrypted random-access view; the caller must close it. */

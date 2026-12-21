@@ -547,6 +547,7 @@ internal class ReceiverService : Service() {
         state.lastSyncedAt = null
         state.syncFailed = false
         audioDiagnosticId = null
+        runCatching { clearDownloadedRecordings() }
         state.data = ReceiverData()
         state.attempts = emptyList()
         clearSmsAlerts()
@@ -1473,6 +1474,7 @@ internal class ReceiverService : Service() {
                     audioDiagnosticId = null
                     state.data = ReceiverData()
                     state.attempts = emptyList()
+                    runCatching { clearDownloadedRecordings() }
                     runCatching { stopAudio() }
                     runCatching { clearSmsAlerts() }
                     alerts.cancel(CALL_ALERT)
@@ -1696,6 +1698,22 @@ internal class ReceiverService : Service() {
                 }
             }
         })
+    }
+
+    private fun clearDownloadedRecordings() {
+        pendingDownloadClient?.close()
+        pendingDownloadClient = null
+        pendingDownloadImport?.let { runCatching { RecordingStore.get(applicationContext).abortImport(it) } }
+        pendingDownloadImport = null
+        pendingDownloadRequestId = null
+        pendingDownloadMeta = null
+        recordingsRequestId = null
+        state.recordingDownloadId = null
+        state.recordingDownloadError = null
+        state.recordingsLoading = false
+        state.recordingsError = null
+        state.recordings = null
+        runCatching { RecordingStore.get(applicationContext).clearAll() }
     }
 
     private fun failRecordingDownload(message: String) {
