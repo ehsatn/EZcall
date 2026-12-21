@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>EZcall Desktop</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="22" height="22" role="img" aria-hidden="true">
+          <path d="M6.6 3.5h4.2v5.1H6.6a2.55 2.55 0 0 1 0-5.1Zm0 6.1h4.2v5.1H6.6a2.55 2.55 0 0 1 0-5.1Zm0 6.1h4.2v2.7a2.55 2.55 0 0 1-4.2-2.7Zm5.2-12.2h6.1v5.1h-6.1V3.5Zm0 6.1h6.1v5.1h-6.1V9.6Z" fill="currentColor"/>
+        </svg>
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">EZcall</span>
+        <span class="brand-sub">Desktop</span>
+      </span>
+    </div>
+    <span class="chip chip-quiet">Local prototype</span>
+  </header>
+
+  <main class="shell">
+    <section class="intro" aria-labelledby="page-title">
+      <p class="eyebrow">Pair your Android Sender</p>
+      <h1 id="page-title">Link this computer to your phone</h1>
+      <p class="lede">
+        Scan the QR code with EZcall on Android, or enter the 6-digit code.
+        The pairing window is single-use, expires after three minutes, and locks after five failed attempts.
+      </p>
+    </section>
+
+    <div class="grid">
+      <section class="card pair-card" aria-labelledby="pair-title">
+        <div class="pair-head">
+          <div>
+            <h2 id="pair-title">Pairing code</h2>
+            <p class="hint" id="pair-hint">Generating a fresh one-time credential…</p>
+          </div>
+          <span class="chip" id="phase-chip" data-phase="idle">Starting</span>
+        </div>
+
+        <div class="qr-frame" id="qr-frame" aria-live="polite">
+          <div class="qr-placeholder" id="qr-placeholder">QR code appears here</div>
+          <div class="qr-host" id="qr-host"></div>
+        </div>
+
+        <div class="code-block">
+          <span class="code-label">Or enter this 6-digit code on Android</span>
+          <output class="code" id="pair-code" aria-live="polite">••• •••</output>
+        </div>
+
+        <div class="meter" aria-hidden="true"><span id="countdown-bar"></span></div>
+        <div class="pair-meta">
+          <span id="countdown-text">Waiting for a phone</span>
+          <span id="attempts-text">5 attempts left</span>
+        </div>
+
+        <div class="actions">
+          <button type="button" class="btn btn-filled" id="new-code">New code</button>
+          <button type="button" class="btn btn-tonal" id="cancel-code">Cancel</button>
+        </div>
+      </section>
+
+      <div class="side">
+        <section class="card status-card" aria-labelledby="status-title">
+          <div class="status-head">
+            <span class="pulse" id="status-pulse" aria-hidden="true"></span>
+            <div>
+              <h2 id="status-title">Waiting for Android</h2>
+              <p class="status-copy" id="status-copy" aria-live="polite">Keep this window open while you pair.</p>
+            </div>
+          </div>
+          <ol class="steps">
+            <li><span class="step-num">1</span><span>Open <strong>EZcall</strong> on Android and choose <strong>Sender</strong>.</span></li>
+            <li><span class="step-num">2</span><span>Connect the phone and computer to the same Wi-Fi or hotspot, then scan the QR or enter the code.</span></li>
+            <li><span class="step-num">3</span><span>Grant only the data categories you want to share. Permissions stay controlled on the phone.</span></li>
+          </ol>
+          <div class="notice" id="backend-notice" hidden></div>
+          <dl class="facts">
+            <div><dt>Transport</dt><dd>LAN pairing layer (listener not wired yet)</dd></div>
+            <div><dt>Port</dt><dd id="lan-port">8765 · placeholder</dd></div>
+            <div><dt>Discovery</dt><dd id="discovery-state">Beacon prepared · no broadcast</dd></div>
+          </dl>
+        </section>
+
+        <section class="card placeholders" aria-labelledby="next-title">
+          <h2 id="next-title">Coming next</h2>
+          <div class="tiles">
+            <article class="tile">
+              <h3>Calls</h3>
+              <p>Ring, answer and dial over an authenticated link.</p>
+              <span class="chip chip-quiet">Later</span>
+            </article>
+            <article class="tile">
+              <h3>Messages</h3>
+              <p>Read and send SMS with Android as the relay.</p>
+              <span class="chip chip-quiet">Later</span>
+            </article>
+            <article class="tile">
+              <h3>Recordings</h3>
+              <p>List and fetch encrypted call recordings on LAN.</p>
+              <span class="chip chip-quiet">Later</span>
+            </article>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <span>Prototype shell · protocol v1 · secrets are designed to live in the OS keychain</span>
+    <span id="nonce-text" class="mono"></span>
+  </footer>
+
+  <script src="main.js"></script>
+</body>
+</html>

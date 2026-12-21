@@ -1,0 +1,14 @@
+{
+  "name": "ezcall-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "EZcall desktop pairing prototype (Tauri v2)",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "test:protocol": "cargo test -p ezcall-protocol"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}
