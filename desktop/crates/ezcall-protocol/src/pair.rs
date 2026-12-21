@@ -114,8 +114,8 @@ pub fn codes_equal(a: &[u8; CODE_DIGITS], b: &[u8; CODE_DIGITS]) -> bool {
     bool::from(a.ct_eq(b))
 }
 
-/// LAN discovery beacon placeholder. Deliberately carries no pairing secret
-/// and no 6-digit code; mDNS/UDP broadcast is readable by the whole LAN.
+/// LAN discovery beacon broadcast over UDP. Deliberately carries no pairing
+/// secret and no 6-digit code; LAN broadcast is readable by the whole network.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum BeaconError {
     #[error("unsupported beacon version")]

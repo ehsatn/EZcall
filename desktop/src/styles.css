@@ -306,3 +306,63 @@ h3 { margin: 0 0 4px; font-size: 0.95rem; color: var(--navy); }
   .meter span { transition: none; }
   .btn { transition: none; }
 }
+
+.endpoints {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--outline-soft);
+}
+.endpoint-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  color: var(--navy);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.endpoint-item {
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-high);
+  user-select: all;
+}
+
+.paired-card .hint { margin-top: 6px; }
+.paired-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.paired-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-high);
+}
+.paired-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.paired-info strong {
+  font-size: 0.86rem;
+  color: var(--navy);
+  overflow-wrap: anywhere;
+}
+.paired-meta {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+.btn-small {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 0 14px;
+  font-size: 0.78rem;
+}

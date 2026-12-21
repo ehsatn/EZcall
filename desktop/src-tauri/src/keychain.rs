@@ -29,6 +29,60 @@ pub enum StoreError {
     InvalidRecord,
 }
 
+/// Public metadata for a paired Android peer (no secret material).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PairedDevice {
+    pub peer: String,
+    pub created_at_ms: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PairIndexWire {
+    v: u8,
+    peers: Vec<String>,
+}
+
+const INDEX_VERSION: u8 = 1;
+const INDEX_ACCOUNT: &str = "pairs:index";
+const MAX_INDEX_PEERS: usize = 256;
+
+impl PairIndexWire {
+    fn decode(raw: &str) -> Result<Vec<String>, StoreError> {
+        let wire: Self = serde_json::from_str(raw).map_err(|_| StoreError::InvalidRecord)?;
+        if wire.v != INDEX_VERSION || wire.peers.len() > MAX_INDEX_PEERS {
+            return Err(StoreError::InvalidRecord);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for peer in &wire.peers {
+            validate_peer_id(peer)?;
+            if !seen.insert(peer.clone()) {
+                return Err(StoreError::InvalidRecord);
+            }
+        }
+        Ok(wire.peers)
+    }
+
+    fn encode(peers: &[String]) -> Result<Zeroizing<String>, StoreError> {
+        if peers.len() > MAX_INDEX_PEERS {
+            return Err(StoreError::InvalidRecord);
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        for peer in peers {
+            validate_peer_id(peer)?;
+            if !seen.insert(peer.as_str()) {
+                return Err(StoreError::InvalidRecord);
+            }
+        }
+        let raw = serde_json::to_string(&Self {
+            v: INDEX_VERSION,
+            peers: peers.to_vec(),
+        })
+        .map_err(|_| StoreError::InvalidRecord)?;
+        Ok(Zeroizing::new(raw))
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct StoredPairWire {
     v: u8,
@@ -145,8 +199,29 @@ fn entry(peer_id: &str) -> Result<keyring::Entry, StoreError> {
         .map_err(|e| StoreError::Unavailable(e.to_string()))
 }
 
+fn index_entry() -> Result<keyring::Entry, StoreError> {
+    keyring::Entry::new(SERVICE, INDEX_ACCOUNT).map_err(|e| StoreError::Unavailable(e.to_string()))
+}
+
+fn read_index() -> Result<Vec<String>, StoreError> {
+    let raw = match index_entry()?.get_password() {
+        Ok(raw) => Zeroizing::new(raw),
+        Err(keyring::Error::NoEntry) => return Ok(Vec::new()),
+        Err(e) => return Err(StoreError::Unavailable(e.to_string())),
+    };
+    PairIndexWire::decode(raw.as_str())
+}
+
+fn write_index(peers: &[String]) -> Result<(), StoreError> {
+    let encoded = PairIndexWire::encode(peers)?;
+    index_entry()?
+        .set_password(encoded.as_str())
+        .map_err(|e| StoreError::Unavailable(e.to_string()))
+}
+
 /// Save (or replace) a pairing record in the OS keychain. Validates that the
-/// record's peer matches the keychain account id before touching the OS.
+/// record's peer matches the keychain account id before touching the OS, then
+/// updates the public peer index stored under the same service.
 pub fn save(peer_id: &str, record: &PairRecord) -> Result<(), StoreError> {
     validate_peer_id(peer_id)?;
     record.validate()?;
@@ -156,7 +231,23 @@ pub fn save(peer_id: &str, record: &PairRecord) -> Result<(), StoreError> {
     let encoded = record.encode()?;
     entry(peer_id)?
         .set_password(encoded.as_str())
-        .map_err(|e| StoreError::Unavailable(e.to_string()))
+        .map_err(|e| StoreError::Unavailable(e.to_string()))?;
+    let index_result = (|| -> Result<(), StoreError> {
+        let mut peers = read_index()?;
+        if !peers.iter().any(|peer| peer == peer_id) {
+            peers.push(peer_id.to_owned());
+            write_index(&peers)?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = index_result {
+        // Best-effort rollback so the index and stored credential stay aligned.
+        if let Ok(entry) = entry(peer_id) {
+            let _ = entry.delete_credential();
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// Load a pairing record from the OS keychain.
@@ -169,12 +260,36 @@ pub fn load(peer_id: &str) -> Result<Option<PairRecord>, StoreError> {
     PairRecord::decode(raw.as_str()).map(Some)
 }
 
-/// Delete a pairing record from the OS keychain.
+/// Delete a pairing record from the OS keychain and remove it from the index.
 pub fn delete(peer_id: &str) -> Result<(), StoreError> {
+    validate_peer_id(peer_id)?;
     match entry(peer_id)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(StoreError::Unavailable(e.to_string())),
+        Ok(()) | Err(keyring::Error::NoEntry) => {}
+        Err(e) => return Err(StoreError::Unavailable(e.to_string())),
     }
+    let mut peers = read_index()?;
+    if peers.iter().any(|peer| peer == peer_id) {
+        peers.retain(|peer| peer != peer_id);
+        write_index(&peers)?;
+    }
+    Ok(())
+}
+
+/// List public metadata for stored pairings. Secret material is loaded one
+/// record at a time and zeroized when each `PairRecord` drops.
+pub fn list() -> Result<Vec<PairedDevice>, StoreError> {
+    let peers = read_index()?;
+    let mut devices = Vec::new();
+    for peer in peers {
+        if let Some(record) = load(&peer)? {
+            devices.push(PairedDevice {
+                peer: record.peer.clone(),
+                created_at_ms: record.created_at_ms,
+            });
+        }
+    }
+    devices.sort_by(|a, b| a.peer.cmp(&b.peer));
+    Ok(devices)
 }
 
 pub fn now_ms() -> u64 {
@@ -259,5 +374,23 @@ mod tests {
         let empty =
             format!(r#"{{"v":1,"peer":"","secret":"{secret_b64}","next":null,"created_at_ms":0}}"#);
         assert!(PairRecord::decode(&empty).is_err());
+    }
+
+    #[test]
+    fn peer_index_encoding_is_validated() {
+        let peers = vec!["Peer A".to_owned(), "Peer B".to_owned()];
+        let raw = PairIndexWire::encode(&peers).unwrap();
+        assert_eq!(PairIndexWire::decode(raw.as_str()).unwrap(), peers);
+        assert!(PairIndexWire::encode(&[]).is_ok());
+        assert!(PairIndexWire::encode(&["".to_owned()]).is_err());
+        assert!(PairIndexWire::encode(&["p".repeat(129)]).is_err());
+        assert!(PairIndexWire::encode(&["dup".to_owned(), "dup".to_owned()]).is_err());
+        let many = vec!["p".to_owned(); MAX_INDEX_PEERS + 1];
+        assert!(PairIndexWire::encode(&many).is_err());
+
+        assert!(PairIndexWire::decode(r#"{"v":2,"peers":[]}"#).is_err());
+        assert!(PairIndexWire::decode(r#"{"v":1,"peers":[""]}"#).is_err());
+        assert!(PairIndexWire::decode(r#"{"v":1,"peers":["a","a"]}"#).is_err());
+        assert!(PairIndexWire::decode("not json").is_err());
     }
 }

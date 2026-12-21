@@ -20,6 +20,7 @@ spake2 = "0.4.0"
 subtle = "2.6.1"
 thiserror = "1.0.69"
 zeroize = { version = "1.8.1", features = ["derive"] }
+if-addrs = "0.15.0"
 
 [dev-dependencies]
 hex = "0.4.3"

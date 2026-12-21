@@ -3,6 +3,7 @@
 
   const tauri = window.__TAURI__ && window.__TAURI__.core;
   const invoke = tauri ? tauri.invoke : null;
+  const eventApi = window.__TAURI__ && window.__TAURI__.event;
   const gateApi = window.EzcallPairingGate;
   const gate = gateApi.createGate();
 
@@ -22,7 +23,11 @@
     notice: document.getElementById("backend-notice"),
     lanPort: document.getElementById("lan-port"),
     discovery: document.getElementById("discovery-state"),
+    transport: document.getElementById("transport-state"),
+    endpointList: document.getElementById("endpoint-list"),
     nonce: document.getElementById("nonce-text"),
+    pairedList: document.getElementById("paired-list"),
+    pairedEmpty: document.getElementById("paired-empty"),
     newCode: document.getElementById("new-code"),
     cancelCode: document.getElementById("cancel-code"),
   };
@@ -36,6 +41,10 @@
   };
 
   let view = null;
+
+  function errorMessage(error) {
+    return String(error && error.message ? error.message : error);
+  }
 
   function showNotice(text) {
     els.notice.textContent = text;
@@ -52,6 +61,35 @@
     els.qrHost.replaceChildren();
     els.code.textContent = "";
     els.nonce.textContent = "";
+  }
+
+  function renderEndpoints(next) {
+    els.endpointList.replaceChildren();
+    const endpoints = Array.isArray(next.endpoints) ? next.endpoints : [];
+    if (!endpoints.length) {
+      els.endpointList.textContent = next.listening ? "No private LAN IPv4 interface" : "—";
+      return;
+    }
+    for (const endpoint of endpoints) {
+      const item = document.createElement("span");
+      item.className = "endpoint-item";
+      item.textContent = String(endpoint);
+      els.endpointList.append(item);
+    }
+  }
+
+  function renderNetwork(next, waiting) {
+    const listening = Boolean(next.listening);
+    els.lanPort.textContent = next.lanPort ? String(next.lanPort) : "—";
+    els.transport.textContent = listening ? "LAN TCP listener active" : "Inactive";
+    if (waiting) {
+      els.discovery.textContent = next.discoveryPort
+        ? "UDP beacon on port " + next.discoveryPort
+        : "Beacon disabled";
+    } else {
+      els.discovery.textContent = "Inactive";
+    }
+    renderEndpoints(next);
   }
 
   function render(next, includeQr) {
@@ -81,6 +119,7 @@
         "This code is a one-time credential. Do not share your screen while it is visible.";
       els.pulse.className = "pulse";
       els.newCode.textContent = "New code";
+      els.cancelCode.disabled = false;
     } else {
       // Terminal states (or any non-waiting view): never keep QR, code or nonce in the DOM.
       clearCredentialDom();
@@ -93,37 +132,41 @@
         els.qrPlaceholder.textContent = "Paired";
         els.hint.textContent = "A phone authenticated this window.";
         els.statusTitle.textContent = "Phone paired";
-        els.statusCopy.textContent = "This pairing window is closed. Transport messaging is not wired yet.";
+        els.statusCopy.textContent =
+          next.note || "This pairing window is closed. Start a new code to pair another phone.";
         els.pulse.className = "pulse is-done";
         els.newCode.textContent = "Pair another";
+        els.cancelCode.disabled = false;
       } else if (phase === "expired") {
         els.qrPlaceholder.textContent = "Code expired";
         els.hint.textContent = "This pairing window has expired.";
         els.statusTitle.textContent = "Pairing window expired";
-        els.statusCopy.textContent = "Generate a new code to try again.";
+        els.statusCopy.textContent = next.note || "Generate a new code to try again.";
         els.pulse.className = "pulse is-warn";
         els.newCode.textContent = "Generate new code";
+        els.cancelCode.disabled = true;
       } else if (phase === "locked") {
         els.qrPlaceholder.textContent = "Locked";
         els.hint.textContent = "Too many failed attempts. This credential is no longer accepted.";
         els.statusTitle.textContent = "Pairing locked";
-        els.statusCopy.textContent = "Generate a new code and check the phone before retrying.";
+        els.statusCopy.textContent = next.note || "Generate a new code and check the phone before retrying.";
         els.pulse.className = "pulse is-error";
         els.newCode.textContent = "Generate new code";
+        els.cancelCode.disabled = true;
       } else {
         els.qrPlaceholder.textContent = "No active code";
         els.hint.textContent = "Create a new one-time pairing code.";
         els.statusTitle.textContent = "Not pairing";
-        els.statusCopy.textContent = "Start a pairing window when your phone is ready.";
+        els.statusCopy.textContent = next.note || "Start a pairing window when your phone is ready.";
         els.pulse.className = "pulse is-idle";
+        els.cancelCode.disabled = true;
       }
     }
 
     if (!terminal && next.nonce) {
       els.nonce.textContent = "session " + next.nonce.slice(0, 8) + "…";
     }
-    els.discovery.textContent = waiting ? "Beacon prepared · no broadcast" : "Inactive";
-    els.lanPort.textContent = (next.lanPort || 0) + " · placeholder";
+    renderNetwork(next, waiting);
     updateCountdown();
   }
 
@@ -146,11 +189,81 @@
     els.countdown.textContent = remaining > 0 ? "Expires in " + mm + ":" + ss : "Expired";
   }
 
-  async function call(command) {
+  async function call(command, args) {
     if (!invoke) {
       throw new Error("Tauri backend is not available.");
     }
-    return invoke(command);
+    return args === undefined ? invoke(command) : invoke(command, args);
+  }
+
+  function renderPaired(devices) {
+    els.pairedList.replaceChildren();
+    const list = Array.isArray(devices) ? devices : [];
+    els.pairedEmpty.hidden = list.length > 0;
+    for (const device of list) {
+      const row = document.createElement("li");
+      row.className = "paired-row";
+      const info = document.createElement("div");
+      info.className = "paired-info";
+      const name = document.createElement("strong");
+      name.textContent = String(device.peer || "Android device");
+      const meta = document.createElement("span");
+      meta.className = "paired-meta";
+      meta.textContent =
+        typeof device.createdAtMs === "number"
+          ? "Paired " + new Date(device.createdAtMs).toLocaleString()
+          : "Paired";
+      info.append(name, meta);
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "btn btn-tonal btn-small";
+      button.textContent = "Unpair";
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          const updated = await call("pairing_unpair", { peer: device.peer });
+          renderPaired(updated);
+          showNotice("Unpaired " + String(device.peer) + ".");
+        } catch (error) {
+          button.disabled = false;
+          showNotice(errorMessage(error));
+        }
+      });
+      row.append(info, button);
+      els.pairedList.append(row);
+    }
+  }
+
+  async function refreshPaired() {
+    if (!invoke) return;
+    try {
+      const devices = await call("paired_devices");
+      renderPaired(devices);
+    } catch (error) {
+      showNotice("Could not load paired devices: " + errorMessage(error));
+    }
+  }
+
+  function bindPairingEvents() {
+    if (!eventApi || typeof eventApi.listen !== "function") return;
+    eventApi
+      .listen("pairing-event", (event) => {
+        const payload = event && event.payload ? event.payload : {};
+        if (payload.kind === "paired") {
+          if (payload.saved === false) {
+            showNotice(payload.message || "Paired, but saving the pairing failed.");
+          } else {
+            showNotice(payload.message || "Paired with " + (payload.peer || "Android device") + ".");
+          }
+          if (view && view.phase === "authenticated" && payload.message) {
+            els.statusCopy.textContent = payload.message;
+          }
+          refreshPaired();
+        } else if (payload.kind === "pairing_failed") {
+          showNotice(payload.message || "Pairing failed.");
+        }
+      })
+      .catch(() => {});
   }
 
   async function begin() {
@@ -165,7 +278,7 @@
     } catch (error) {
       if (!gate.isCurrent(token)) return;
       render({ active: false, phase: "idle" }, false);
-      showNotice(String(error && error.message ? error.message : error));
+      showNotice(errorMessage(error));
     }
   }
 
@@ -181,7 +294,7 @@
     } catch (error) {
       if (gate.isCurrent(token)) {
         render({ active: false, phase: "idle" }, false);
-        showNotice(String(error && error.message ? error.message : error));
+        showNotice(errorMessage(error));
       }
     }
   }
@@ -201,10 +314,11 @@
         clearCredentialDom();
         render(next, false);
         gate.invalidate();
+        refreshPaired();
       }
     } catch (error) {
       if (gate.accept(token)) {
-        showNotice(String(error && error.message ? error.message : error));
+        showNotice(errorMessage(error));
       }
     }
   }
@@ -222,6 +336,8 @@
     return;
   }
 
+  bindPairingEvents();
+  refreshPaired();
   begin().then(() => {
     window.setInterval(poll, 1000);
     window.setInterval(updateCountdown, 250);

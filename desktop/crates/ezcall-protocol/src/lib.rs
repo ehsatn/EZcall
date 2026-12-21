@@ -9,7 +9,10 @@
 //!   and the LAN discovery beacon (which never carries the secret or code).
 //! - [`pake`]: SPAKE2 short-code key exchange used by the desktop pairing UI.
 //! - [`pairing`]: expiry- and rate-limited pairing window state machine.
+//! - [`lan`]: private/link-local IPv4 responder listener, discovery beacons
+//!   and framed handshake/session transport.
 
+pub mod lan;
 pub mod pair;
 pub mod pairing;
 pub mod pake;

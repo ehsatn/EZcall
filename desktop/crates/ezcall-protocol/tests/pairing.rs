@@ -386,3 +386,66 @@ fn fresh_random_windows_are_unique_and_well_formed() {
     // they differ: a 1-in-a-million collision is not a bug).
     assert!(parse_code(&b.code_display().unwrap()).is_some());
 }
+
+#[test]
+fn short_code_slots_are_isolated_per_peer_and_bounded() {
+    let mut window = fixed_window(1_000);
+    let nonce = *window.nonce().unwrap();
+
+    // Two independent peers can start handshakes concurrently.
+    let server_a = window.short_code_start_for("peer-a", 1_001, 2).unwrap();
+    assert_eq!(window.active_pake_slots(), 1);
+    let server_b = window.short_code_start_for("peer-b", 1_002, 2).unwrap();
+    assert_eq!(window.active_pake_slots(), 2);
+    // Same slot cannot be overwritten; third slot exceeds the configured cap.
+    assert_eq!(
+        window.short_code_start_for("peer-a", 1_003, 2).unwrap_err(),
+        PairingError::HandshakeInProgress
+    );
+    assert_eq!(
+        window.short_code_start_for("peer-c", 1_003, 2).unwrap_err(),
+        PairingError::TooManyHandshakes
+    );
+
+    // A wrong code from peer-b consumes one global attempt and only removes b.
+    let (client_b, msg_b) = ShortCodeClient::start("000000", &nonce).unwrap();
+    let done_b = client_b.finish(&server_b).unwrap();
+    assert_eq!(
+        window
+            .short_code_finish_for("peer-b", &msg_b, &done_b.confirm, 1_004)
+            .unwrap_err(),
+        PairingError::Rejected
+    );
+    assert_eq!(window.active_pake_slots(), 1);
+    assert_eq!(window.attempts_remaining(), 4);
+    assert_eq!(window.phase(), PairingPhase::Waiting);
+
+    // Peer-a's handshake was not disturbed by peer-b's failure.
+    let (client_a, msg_a) = ShortCodeClient::start("123456", &nonce).unwrap();
+    let done_a = client_a.finish(&server_a).unwrap();
+    let accepted = window
+        .short_code_finish_for("peer-a", &msg_a, &done_a.confirm, 1_005)
+        .unwrap();
+    assert!(done_a.verify_desktop(&accepted.server_confirm));
+    assert_eq!(window.active_pake_slots(), 0);
+
+    // Abort frees a slot without consuming an attempt; expired slots are pruned.
+    let mut window = fixed_window(2_000);
+    assert!(window.short_code_start_for("x", 2_001, 4).is_ok());
+    assert!(window.short_code_abort("x"));
+    assert!(!window.short_code_abort("x"));
+    assert_eq!(window.attempts_remaining(), 5);
+    assert!(window.short_code_start_for("y", 2_002, 4).is_ok());
+    // Slot TTL is 30 s: at 32_002 it has expired and finish sees NotStarted.
+    assert_eq!(
+        window
+            .short_code_finish_for("y", &[0u8; 33], &[0u8; 32], 32_002)
+            .unwrap_err(),
+        PairingError::NotStarted
+    );
+    assert_eq!(window.attempts_remaining(), 5);
+    assert_eq!(
+        window.short_code_start_for("", 2_003, 4).unwrap_err(),
+        PairingError::InvalidSlot
+    );
+}

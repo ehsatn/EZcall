@@ -33,11 +33,18 @@ use crate::pair::{self, BeaconError, LanBeacon, NONCE_LEN};
 use crate::pake;
 use crate::wire::ct_eq;
 use spake2::{Ed25519Group, Identity, Password, Spake2};
+use std::collections::BTreeMap;
 use thiserror::Error;
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 pub const DEFAULT_TTL_MS: u64 = 180_000;
 pub const DEFAULT_MAX_ATTEMPTS: u8 = 5;
+/// Maximum concurrent short-code PAKE handshakes unless a transport overrides it.
+pub const MAX_PAKE_SLOTS: usize = 4;
+/// A pending PAKE slot is discarded if its finish does not arrive in time.
+pub const PAKE_SLOT_TTL_MS: u64 = 30_000;
+const LEGACY_SLOT: &str = "default";
+const MAX_SLOT_KEY_BYTES: usize = 128;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PairingPhase {
@@ -61,6 +68,10 @@ pub enum PairingError {
     NotStarted,
     #[error("short-code handshake already in progress")]
     HandshakeInProgress,
+    #[error("too many short-code handshakes in progress")]
+    TooManyHandshakes,
+    #[error("invalid handshake slot")]
+    InvalidSlot,
 }
 
 pub struct ShortCodeAccepted {
@@ -84,6 +95,12 @@ impl Drop for ShortCodeAccepted {
     }
 }
 
+struct PakeSlot {
+    state: Spake2<Ed25519Group>,
+    nonce: [u8; NONCE_LEN],
+    created_at_ms: u64,
+}
+
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct PairingWindow {
     secret: [u8; 32],
@@ -101,12 +118,10 @@ pub struct PairingWindow {
     attempts: u8,
     #[zeroize(skip)]
     phase: PairingPhase,
-    // `spake2::Spake2` does not implement `Zeroize`; dropping it cannot
-    // guarantee wiping internal scalars. Documented prototype gap.
+    // `Spake2` does not implement `Zeroize`; dropping a slot cannot guarantee
+    // wiping its internal scalars. Documented prototype gap.
     #[zeroize(skip)]
-    pake: Option<Spake2<Ed25519Group>>,
-    #[zeroize(skip)]
-    pake_nonce: [u8; NONCE_LEN],
+    pake_slots: BTreeMap<String, PakeSlot>,
 }
 
 impl PairingWindow {
@@ -147,8 +162,7 @@ impl PairingWindow {
             max_attempts,
             attempts: 0,
             phase: PairingPhase::Waiting,
-            pake: None,
-            pake_nonce: [0u8; NONCE_LEN],
+            pake_slots: BTreeMap::new(),
         }
     }
 
@@ -203,15 +217,22 @@ impl PairingWindow {
         self.secret.zeroize();
         self.code.zeroize();
         self.nonce.zeroize();
-        self.pake_nonce.zeroize();
-        self.pake = None;
+        self.pake_slots.clear();
     }
 
-    /// Advance the expiry state at `now_ms` (must be monotonic).
+    fn prune_pake_slots(&mut self, now_ms: u64) {
+        self.pake_slots
+            .retain(|_, slot| now_ms < slot.created_at_ms.saturating_add(PAKE_SLOT_TTL_MS));
+    }
+
+    /// Advance the expiry state at `now_ms` (must be monotonic) and drop
+    /// short-code handshakes that timed out.
     pub fn refresh(&mut self, now_ms: u64) {
         if self.phase == PairingPhase::Waiting && now_ms >= self.expires_at_ms {
             self.phase = PairingPhase::Expired;
             self.clear_secrets();
+        } else if self.phase == PairingPhase::Waiting {
+            self.prune_pake_slots(now_ms);
         }
     }
 
@@ -235,8 +256,6 @@ impl PairingWindow {
 
     fn record_failure(&mut self) -> PairingError {
         self.attempts = self.attempts.saturating_add(1);
-        self.pake = None;
-        self.pake_nonce.zeroize();
         if self.attempts >= self.max_attempts {
             self.phase = PairingPhase::Locked;
             self.clear_secrets();
@@ -244,6 +263,27 @@ impl PairingWindow {
         } else {
             PairingError::Rejected
         }
+    }
+
+    /// Record a failed QR/session attempt from the transport layer (for
+    /// example a peer that could not complete the authenticated `ready`
+    /// exchange). Consumes one attempt and locks the window at the limit.
+    pub fn record_failed_attempt(&mut self, now_ms: u64) -> PairingError {
+        if let Err(error) = self.ensure_waiting(now_ms) {
+            return error;
+        }
+        self.record_failure()
+    }
+
+    /// Number of short-code handshakes currently awaiting a finish frame.
+    pub fn active_pake_slots(&self) -> usize {
+        self.pake_slots.len()
+    }
+
+    /// Abort a pending short-code slot without consuming an attempt (used
+    /// when a transport connection closes or its handshake times out).
+    pub fn short_code_abort(&mut self, slot: &str) -> bool {
+        self.pake_slots.remove(slot).is_some()
     }
 
     /// Authenticate with the QR credential (`xcall:v1:<secret>`), the same
@@ -265,52 +305,103 @@ impl PairingWindow {
         Ok(psk)
     }
 
-    /// Start the desktop side of the SPAKE2 short-code handshake. Returns the
-    /// server PAKE message to send to the peer. Only one PAKE handshake may be
-    /// active at a time; a second `short_code_start` is rejected until the
-    /// first finishes (and consumes an attempt on failure) or the window is
-    /// regenerated. This prevents a second LAN peer from overwriting and
-    /// aborting the first peer's handshake.
-    pub fn short_code_start(&mut self, now_ms: u64) -> Result<Vec<u8>, PairingError> {
+    /// Complete QR authentication after the transport verified the peer's
+    /// authenticated `ready` frame. Returns the same 32-byte secret used by
+    /// the P-256 link handshake, clears all credential material, and marks the
+    /// window authenticated. A failed attempt must use
+    /// [`PairingWindow::record_failed_attempt`] instead.
+    pub fn authenticate_qr_session(&mut self, now_ms: u64) -> Result<[u8; 32], PairingError> {
         self.ensure_waiting(now_ms)?;
-        if self.pake.is_some() {
+        let psk = self.secret;
+        self.clear_secrets();
+        self.phase = PairingPhase::Authenticated;
+        Ok(psk)
+    }
+
+    /// Start the desktop side of the SPAKE2 short-code handshake for a
+    /// per-peer `slot`. Returns the server PAKE message to send to the peer.
+    ///
+    /// Each slot is keyed by the transport (for example the peer's LAN
+    /// address), so one peer cannot overwrite or abort another peer's
+    /// handshake and the window can hold up to `max_slots` concurrent
+    /// handshakes. Slots expire after [`PAKE_SLOT_TTL_MS`]. A repeated start
+    /// for an occupied slot returns [`PairingError::HandshakeInProgress`].
+    pub fn short_code_start_for(
+        &mut self,
+        slot: &str,
+        now_ms: u64,
+        max_slots: usize,
+    ) -> Result<Vec<u8>, PairingError> {
+        if slot.is_empty() || slot.len() > MAX_SLOT_KEY_BYTES {
+            return Err(PairingError::InvalidSlot);
+        }
+        self.ensure_waiting(now_ms)?;
+        if self.pake_slots.contains_key(slot) {
             return Err(PairingError::HandshakeInProgress);
         }
-        let id_b = format!("xcall/v1/desktop/{}", pair::encode_nonce(&self.nonce));
+        let max_slots = max_slots.max(1);
+        if self.pake_slots.len() >= max_slots {
+            return Err(PairingError::TooManyHandshakes);
+        }
+        let nonce = self.nonce;
+        let id_b = format!("xcall/v1/desktop/{}", pair::encode_nonce(&nonce));
         let (state, message) = Spake2::<Ed25519Group>::start_b(
             &Password::new(&self.code),
             &Identity::new(pake::PAKE_ID_A),
             &Identity::new(id_b.as_bytes()),
         );
-        self.pake = Some(state);
-        self.pake_nonce = self.nonce;
+        self.pake_slots.insert(
+            slot.to_owned(),
+            PakeSlot {
+                state,
+                nonce,
+                created_at_ms: now_ms,
+            },
+        );
         Ok(message)
     }
 
-    /// Complete the SPAKE2 handshake. A wrong code yields mismatched keys, so
-    /// the client's confirmation MAC fails and consumes one attempt.
+    /// Legacy single-slot start. Kept for existing callers and tests;
+    /// transports should use [`PairingWindow::short_code_start_for`].
+    pub fn short_code_start(&mut self, now_ms: u64) -> Result<Vec<u8>, PairingError> {
+        self.short_code_start_for(LEGACY_SLOT, now_ms, MAX_PAKE_SLOTS)
+    }
+
+    /// Complete the SPAKE2 handshake for one per-peer `slot`. A wrong code
+    /// yields mismatched keys, so the client's confirmation MAC fails and
+    /// consumes one attempt; only that slot is removed, other peers' slots
+    /// remain usable unless the window locks.
     ///
-    /// Malformed PAKE messages also consume one attempt and end the active
-    /// handshake: `Spake2::finish` consumes the state, so preserving it is not
-    /// possible without a cloneable/constant-time PAKE implementation. This
-    /// bounds attacker spam to the same 5-attempt lockout as wrong codes.
+    /// Malformed PAKE messages also consume one attempt and end that slot:
+    /// `Spake2::finish` consumes the state, so preserving it is not possible
+    /// without a cloneable/constant-time PAKE implementation. This bounds
+    /// attacker spam to the same 5-attempt lockout as wrong codes.
     ///
     /// Both confirmation MACs are always computed before comparing so the
     /// success/failure branch does not skip MAC work. The underlying SPAKE2
     /// crate is still not claimed constant-time.
-    pub fn short_code_finish(
+    pub fn short_code_finish_for(
         &mut self,
+        slot: &str,
         client_message: &[u8],
         client_confirm: &[u8; 32],
         now_ms: u64,
     ) -> Result<ShortCodeAccepted, PairingError> {
+        if slot.is_empty() || slot.len() > MAX_SLOT_KEY_BYTES {
+            return Err(PairingError::InvalidSlot);
+        }
         self.ensure_waiting(now_ms)?;
-        let state = self.pake.take().ok_or(PairingError::NotStarted)?;
-        let nonce = self.pake_nonce;
+        let PakeSlot {
+            state,
+            nonce,
+            created_at_ms: _,
+        } = self
+            .pake_slots
+            .remove(slot)
+            .ok_or(PairingError::NotStarted)?;
         let mut spake_key = match state.finish(client_message) {
             Ok(key) => key,
             Err(_) => {
-                self.pake_nonce.zeroize();
                 return Err(self.record_failure());
             }
         };
@@ -330,5 +421,16 @@ impl PairingWindow {
             psk,
             server_confirm,
         })
+    }
+
+    /// Legacy single-slot finish; transports use
+    /// [`PairingWindow::short_code_finish_for`].
+    pub fn short_code_finish(
+        &mut self,
+        client_message: &[u8],
+        client_confirm: &[u8; 32],
+        now_ms: u64,
+    ) -> Result<ShortCodeAccepted, PairingError> {
+        self.short_code_finish_for(LEGACY_SLOT, client_message, client_confirm, now_ms)
     }
 }

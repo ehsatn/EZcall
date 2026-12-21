@@ -76,15 +76,26 @@
           </div>
           <ol class="steps">
             <li><span class="step-num">1</span><span>Open <strong>EZcall</strong> on Android and choose <strong>Sender</strong>.</span></li>
-            <li><span class="step-num">2</span><span>Connect the phone and computer to the same Wi-Fi or hotspot, then scan the QR or enter the code.</span></li>
+            <li><span class="step-num">2</span><span>Connect the phone and computer to the same Wi-Fi or hotspot. Scan the QR or enter the 6-digit code; if discovery is blocked, enter the desktop IP:port manually.</span></li>
             <li><span class="step-num">3</span><span>Grant only the data categories you want to share. Permissions stay controlled on the phone.</span></li>
           </ol>
           <div class="notice" id="backend-notice" hidden></div>
           <dl class="facts">
-            <div><dt>Transport</dt><dd>LAN pairing layer (listener not wired yet)</dd></div>
-            <div><dt>Port</dt><dd id="lan-port">8765 · placeholder</dd></div>
-            <div><dt>Discovery</dt><dd id="discovery-state">Beacon prepared · no broadcast</dd></div>
+            <div><dt>Transport</dt><dd id="transport-state">LAN listener starting</dd></div>
+            <div><dt>Port</dt><dd id="lan-port">—</dd></div>
+            <div><dt>Discovery</dt><dd id="discovery-state">—</dd></div>
           </dl>
+          <div class="endpoints">
+            <span class="code-label">Manual Android endpoint (private/link-local IPv4 only)</span>
+            <div id="endpoint-list" class="endpoint-list mono">—</div>
+          </div>
+        </section>
+
+        <section class="card paired-card" aria-labelledby="paired-title">
+          <h2 id="paired-title">Paired devices</h2>
+          <p class="hint">Saved in the OS keychain only after both sides confirm pairing. Secret keys stay in the keychain.</p>
+          <ul class="paired-list" id="paired-list" aria-live="polite"></ul>
+          <p class="hint" id="paired-empty">No paired devices yet.</p>
         </section>
 
         <section class="card placeholders" aria-labelledby="next-title">
@@ -112,7 +123,7 @@
   </main>
 
   <footer class="footer">
-    <span>Prototype shell · protocol v1 · secrets are designed to live in the OS keychain</span>
+    <span>Prototype · protocol v1 · LAN pairing + OS keychain persistence</span>
     <span id="nonce-text" class="mono"></span>
   </footer>
 
