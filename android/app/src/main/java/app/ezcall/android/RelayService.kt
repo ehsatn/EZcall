@@ -43,6 +43,7 @@ import org.json.JSONArray
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 internal data class RelayState(
     val running: Boolean = false,
@@ -97,6 +98,8 @@ internal data class RelayState(
         }
     }
 }
+
+private const val DOWNLINK_HANDLER_FALLBACK_FRAMES = 16
 
 @SuppressLint("MissingPermission")
 internal class RelayService : Service() {
@@ -228,6 +231,22 @@ internal class RelayService : Service() {
     // to the thread-safe LanAudio directly when no calibration or route-learning bookkeeping runs.
     // The gate invalidates the snapshot atomically with pause, ready and close state changes.
     private val directLanAudio = DirectLanAudioGate<DirectLanAudio>()
+    // The direct path and the main-thread fallback share one monotonically ordered submission
+    // gate, and the fallback uses one bounded handler drain so a stalled main thread cannot
+    // accumulate an unbounded runnable backlog.
+    private val downlinkOrder = OrderedPacketGate()
+    private val downlinkHandlersDropped = AtomicLong()
+    private val downlinkHandlerFallback = BoundedHandlerQueue(
+        capacity = DOWNLINK_HANDLER_FALLBACK_FRAMES,
+        post = { runnable -> handler.post(runnable) },
+        onDrop = { count ->
+            val total = downlinkHandlersDropped.addAndGet(count.toLong())
+            if (total == 1L || total % 100L == 0L) {
+                Log.w("EzcallRelay", "Downlink audio handler backlog dropped=$total")
+            }
+        },
+        onError = { error -> Log.w("EzcallRelay", "Downlink audio handler failed", error) }
+    )
     private class CallWifiPreparation(val call: String) {
         @Volatile var path: LanAudio? = null
     }
@@ -534,6 +553,7 @@ internal class RelayService : Service() {
                 restartAudioAfterStop = null
                 releaseCallSetupWakeLock()
                 clearAudioDeadline()
+                directLanAudio.invalidate()
                 audioCall = null
                 audioReadiness = 0
                 audioCommitted = false
@@ -691,50 +711,75 @@ internal class RelayService : Service() {
         override fun onAudioPacket(attempt: Int, readiness: Int, packet: ByteArray, lanPcm: Boolean) {
             val readyAt = SystemClock.elapsedRealtime()
             val expires = readyAt + if (lanPcm) LanPcm.QUEUE_MS else AudioBridge.LIVE_QUEUE_MS
+            val sequence = downlinkOrder.nextSubmission()
             val direct = directLanAudio.snapshot()
             if (direct != null) {
                 val audio = direct.value
                 val matches = audio.attempt == attempt && audio.readiness == readiness &&
                     (!audio.lanPcmNegotiated || lanPcm) && !audio.needsMain
-                if (matches && directLanAudio.sendIfCurrent(direct) { it.path.send(packet, expires) }) {
-                    audioRetryBudget.downlink(audio.callId, readyAt)
-                    return
+                if (matches) {
+                    when (downlinkOrder.trySend(sequence) {
+                        directLanAudio.sendIfCurrent(direct) { it.path.send(packet, expires) }
+                    }) {
+                        OrderedPacketGate.Result.SENT -> {
+                            audioRetryBudget.downlink(audio.callId, readyAt)
+                            return
+                        }
+                        OrderedPacketGate.Result.STALE -> return
+                        OrderedPacketGate.Result.FAILED -> Unit
+                    }
                 }
             }
-            handler.post {
-                val id = audioCall
-                if (id == null) {
-                    directLanAudio.invalidate()
-                    return@post
+            val accepted = downlinkHandlerFallback.submit {
+                deliverDownlinkAudio(sequence, attempt, readiness, packet, readyAt, expires, lanPcm)
+            }
+            if (!accepted) {
+                val total = downlinkHandlersDropped.incrementAndGet()
+                if (total == 1L || total % 100L == 0L) {
+                    Log.w("EzcallRelay", "Downlink audio handler rejected=$total")
                 }
-                if (audioCommitted && audioPublished && attempt == audioAttempt && readiness == audioReadiness &&
-                    id != handsetAudioCall) {
-                    val queued = if (pinnedMedia?.second == CallMedia.WIFI) {
+            }
+        }
+
+        private fun deliverDownlinkAudio(sequence: Long, attempt: Int, readiness: Int, packet: ByteArray,
+                                         readyAt: Long, expires: Long, lanPcm: Boolean) {
+            val id = audioCall
+            if (id == null) {
+                directLanAudio.invalidate()
+                return
+            }
+            if (audioCommitted && audioPublished && attempt == audioAttempt && readiness == audioReadiness &&
+                id != handsetAudioCall) {
+                var queued = false
+                val result = downlinkOrder.trySend(sequence) {
+                    queued = if (pinnedMedia?.second == CallMedia.WIFI) {
                         if (lanPcmNegotiated && !lanPcm) false else lanAudio?.send(packet, expires) == true
                     } else sendBluetoothAudio(packet, expires)
-                    if (calibration.callId == id) calibration.packet(queued)
-                    val learning = learningRoute
-                    val stable = learning?.observe(readyAt, queued, transport?.gattLosses() ?: 0) == true
-                    if (!queued) {
-                        updateDirectLanAudio()
-                        return@post
-                    }
-                    val downlinkSubmitted = audioPathEvidence.any { it.direction == "downlink_sent" }
-                    if (downlinkSubmitted) audioRetryBudget.downlink(id, readyAt)
-                    if (stable && liveHealth?.recentPlayback(readyAt) == true && UplinkHealth.canLearnRoute(downlinkSubmitted,
-                            learning.authenticatedUplink, automaticUplinkConfirmed)) {
-                        learningRoute = null
-                        routePlan?.let { plan ->
-                            owner.claim?.takeIf { it.call == id }?.let {
-                                UplinkHealth.rememberAutomaticRoute(this@RelayService, it.receiver, plan.normal)
-                            }
-                            Log.i("EzcallRelay", "Remembered ${if (plan.normal) "Normal" else "Redirect"} for the next SIM call")
-                        }
-                    }
-                    updateDirectLanAudio()
-                } else {
-                    directLanAudio.invalidate()
+                    queued
                 }
+                if (result == OrderedPacketGate.Result.STALE) return
+                if (calibration.callId == id) calibration.packet(queued)
+                val learning = learningRoute
+                val stable = learning?.observe(readyAt, queued, transport?.gattLosses() ?: 0) == true
+                if (!queued) {
+                    updateDirectLanAudio()
+                    return
+                }
+                val downlinkSubmitted = audioPathEvidence.any { it.direction == "downlink_sent" }
+                if (downlinkSubmitted) audioRetryBudget.downlink(id, readyAt)
+                if (stable && liveHealth?.recentPlayback(readyAt) == true && UplinkHealth.canLearnRoute(downlinkSubmitted,
+                        learning.authenticatedUplink, automaticUplinkConfirmed)) {
+                    learningRoute = null
+                    routePlan?.let { plan ->
+                        owner.claim?.takeIf { it.call == id }?.let {
+                            UplinkHealth.rememberAutomaticRoute(this@RelayService, it.receiver, plan.normal)
+                        }
+                        Log.i("EzcallRelay", "Remembered ${if (plan.normal) "Normal" else "Redirect"} for the next SIM call")
+                    }
+                }
+                updateDirectLanAudio()
+            } else {
+                directLanAudio.invalidate()
             }
         }
 
@@ -2675,6 +2720,7 @@ internal class RelayService : Service() {
         val normalOnly = !isolationSupported || (normalRequested && manualMode == null)
         val learnedNormal = UplinkHealth.preferredAutomaticRouteIsNormal(this, peer?.id)
         callSetupWakeLock.acquire(AUDIO_SETUP_TIMEOUT_MS)
+        directLanAudio.invalidate()
         audioCall = id
         audioAttempt++
         audioRouteV2 = channel.supportsAudioRouteV2()
@@ -2965,6 +3011,9 @@ internal class RelayService : Service() {
     }
 
     private fun readyAudioRoute(revision: Int) {
+        // Drop the off-main path before changing readiness or commit state so the audio thread
+        // cannot submit one packet against the previous activation during this transition.
+        directLanAudio.invalidate()
         val id = audioCall ?: return
         if (!audioMediaStillAvailable(id)) return
         reportAudioSetup("Receiver ready; activating cellular audio")
@@ -2972,7 +3021,6 @@ internal class RelayService : Service() {
         lastAudioReadiness = revision
         activationReply.reset()
         audioCommitted = false
-        directLanAudio.invalidate()
         transport?.setAudioActive(true)
         awaitAudioRoute()
         val attempt = audioAttempt
@@ -3001,13 +3049,15 @@ internal class RelayService : Service() {
     }
 
     private fun pauseAudioRoute(recoveringId: String? = audioCall) {
+        // Close the direct gate before readiness and commit state change; an audio-thread
+        // snapshot from the active route must fail its sendIfCurrent check during the pause.
+        directLanAudio.invalidate()
         val silenceHandset = recoveringId != null && receiverHasAudio(recoveringId) && call?.let { it.id == recoveringId && it.state == "active" } == true &&
             (supportsHandsetAudioIsolation() || silentRecoveryCall == recoveringId) && CallAudio.Setup.enabled(this)
         if (silenceHandset) silentRecoveryCall = recoveringId
         clearAudioDeadline()
         audioReadiness = 0
         audioCommitted = false
-        directLanAudio.invalidate()
         lanAudio?.discardPending()
         transport?.setAudioActive(false)
         callAudio?.setReceiverReady(0, silenceHandset)
@@ -3077,13 +3127,13 @@ internal class RelayService : Service() {
     }
 
     private fun closeLanAudio() {
+        directLanAudio.invalidate()
         handler.removeCallbacks(watchWifiMedia)
         wifiMissingAt = null
         handler.removeCallbacks(publishLanOffer)
         advertisedLanRevision = 0
         offeredPreparedWifi = false
         lanPcmNegotiated = false
-        directLanAudio.invalidate()
         lanAudio?.close()
         lanAudio = null
     }
@@ -3407,12 +3457,12 @@ internal class RelayService : Service() {
             }
             return
         }
+        directLanAudio.invalidate()
         restartAudioAfterStop = retryDelayMs.takeIf { restart }
         stoppingAudio = true
         audioPublished = false
         audioReadiness = 0
         audioCommitted = false
-        directLanAudio.invalidate()
         transport?.setAudioActive(false)
         callAudio?.end(reason, restoreHandset = restoreHandset)
     }

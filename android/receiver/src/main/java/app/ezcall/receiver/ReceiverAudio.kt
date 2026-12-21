@@ -146,7 +146,7 @@ internal class ReceiverAudio(
     }
 
     fun startMicrophone(payloadLimit: Int, sendRaw: ((ByteArray, Long, MicrophoneMute.State) -> Boolean)?,
-                        send: (ByteArray, Long, MicrophoneMute.State) -> Unit, onRecording: () -> Unit,
+                        send: (ByteArray, Long, MicrophoneMute.State) -> Boolean, onRecording: () -> Unit,
                         onInterrupted: () -> Unit, onError: (Throwable) -> Unit) {
         thread(name = "ezcall-microphone") {
             runCatching {
@@ -316,7 +316,7 @@ internal class ReceiverAudio(
     }
 
     private fun record(payloadLimit: Int, sendRaw: ((ByteArray, Long, MicrophoneMute.State) -> Boolean)?,
-                       send: (ByteArray, Long, MicrophoneMute.State) -> Unit, onRecording: () -> Unit,
+                       send: (ByteArray, Long, MicrophoneMute.State) -> Boolean, onRecording: () -> Unit,
                        onInterrupted: () -> Unit) {
         routing.get()
         if (!running) return
@@ -329,6 +329,7 @@ internal class ReceiverAudio(
             AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, buffer.size * 3))
         var recordedFrames = 0
         var encodedPackets = 0
+        var rejectedPackets = 0
         val interruption = MicrophoneInterruption()
         var encoder: Opus.CallEncoder? = null
         fun newEncoder(): Opus.CallEncoder =
@@ -433,13 +434,13 @@ internal class ReceiverAudio(
                     val codec = encoder ?: newEncoder().also { encoder = it }
                     val packets = codec.encode(frame)
                     encodedPackets += packets.size
-                    packets.forEach { send(it, capturedAt, capture) }
+                    packets.forEach { if (!send(it, capturedAt, capture)) rejectedPackets++ }
                 }
             } finally {
                 discardCapturedAudio()
             }
         } finally {
-            onTestDetail?.invoke("AudioRecord totals: recordedFrames=$recordedFrames encodedPackets=$encodedPackets")
+            onTestDetail?.invoke("AudioRecord totals: recordedFrames=$recordedFrames encodedPackets=$encodedPackets rejectedPackets=$rejectedPackets")
             synchronized(devices) {
                 recordingDevice = null
                 source.release()
