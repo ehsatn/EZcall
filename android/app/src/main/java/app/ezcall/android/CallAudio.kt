@@ -267,6 +267,7 @@ internal class CallAudio(private val context: Context, private val events: Event
             audio.capturedHalves.clear()
             audio.receivedHalves.clear()
             audio.decodedUplink.clear()
+            audio.recordingHalves.clear()
         }
         try {
             val payload = if (silenceHandset) byteArrayOf(AudioBridge.SILENCE_HANDSET_ON_PAUSE) else ByteArray(0)

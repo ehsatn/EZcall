@@ -173,6 +173,10 @@ internal class EncryptedRecordingFile(
         var total = 0L
         for (plainLength in plaintextLengths) total += plainLength
         totalPlain = total
+        // Only the final chunk may be shorter than the fixed plaintext chunk size.
+        for (index in 0 until plaintextLengths.size - 1) {
+            require(plaintextLengths[index] == RecordingChunkCipher.CHUNK_BYTES) { "Malformed recording chunk" }
+        }
     }
 
     val size: Long get() = totalPlain
@@ -192,6 +196,7 @@ internal class EncryptedRecordingFile(
             val within = (sourcePosition % RecordingChunkCipher.CHUNK_BYTES).toInt()
             val plain = chunk(chunk)
             val copy = minOf(remaining, plain.size - within)
+            if (copy <= 0) break
             plain.copyInto(destination, destinationOffset, within, within + copy)
             destinationOffset += copy
             sourcePosition += copy

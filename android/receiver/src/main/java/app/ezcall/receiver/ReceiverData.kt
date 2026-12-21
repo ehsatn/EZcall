@@ -2,6 +2,8 @@ package app.ezcall.receiver
 
 import app.ezcall.android.CALL_HISTORY_LIMIT
 import app.ezcall.android.PairKey
+import app.ezcall.android.RecordingStore
+import app.ezcall.android.RecordingVault
 import app.ezcall.android.SmsCursor
 import android.content.Context
 import android.system.Os
@@ -645,6 +647,8 @@ internal fun Context.clearStoredReceiverData(vault: ReceiverVault, key: PairKey)
     attempt { vault.clear() }
     attempt { key.forget() }
     attempt { DeviceContactsStore(this).clear() }
+    attempt { RecordingStore.get(this).clearAll() }
+    attempt { RecordingVault.forget(this) }
     attempt { ReceiverAtRest.forget(this) }
     failures.firstOrNull()?.let { throw it }
 }

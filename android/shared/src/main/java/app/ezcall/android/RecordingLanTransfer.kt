@@ -89,8 +89,11 @@ internal class RecordingLanServer private constructor(
     }
 
     private fun serve(): Boolean {
+        val deadline = System.nanoTime() + IDLE_TIMEOUT_MS * 1_000_000L
         while (!closed.get() && selector.isOpen) {
-            if (selector.select(500L) == 0) continue
+            val remaining = deadline - System.nanoTime()
+            if (remaining <= 0) return false
+            if (selector.select(minOf(500L, remaining / 1_000_000L + 1)) == 0) continue
             val ready = selector.selectedKeys().iterator()
             while (ready.hasNext()) {
                 val listener = ready.next().channel() as ServerSocketChannel
@@ -100,7 +103,9 @@ internal class RecordingLanServer private constructor(
                     runCatching { socket.close() }
                     continue
                 }
-                return transfer(socket)
+                val ok = runCatching { transfer(socket) }.getOrDefault(false)
+                track(null)
+                if (ok) return true
             }
         }
         return false
@@ -119,6 +124,7 @@ internal class RecordingLanServer private constructor(
             val proof = ByteArray(proofSize).also(input::readFully)
             require(session.open(proof).isEmpty())
             connection.soTimeout = 20_000
+            connection.sendBufferSize = 64 * 1024
             val buffer = ByteArray(CHUNK_BYTES)
             var offset = 0L
             while (!closed.get()) {
@@ -155,6 +161,7 @@ internal class RecordingLanServer private constructor(
 
     companion object {
         private const val CHUNK_BYTES = 16 * 1024
+        private const val IDLE_TIMEOUT_MS = 45_000L
 
         fun listen(source: EncryptedRecordingFile, addresses: List<Inet4Address>): RecordingLanServer? {
             if (source.size <= 0) return null
@@ -192,6 +199,12 @@ internal class RecordingLanClient(
             close()
             onFinished(ok)
         }
+    }
+
+    /** Stops receiving and joins the worker briefly before a caller aborts the import file. */
+    fun cancel(waitMs: Long = 1_000L) {
+        close()
+        worker?.let { runCatching { it.join(waitMs) } }
     }
 
     private fun receive(context: Context, onChunk: (ByteArray) -> Unit): Boolean {
