@@ -3,6 +3,8 @@
 
   const tauri = window.__TAURI__ && window.__TAURI__.core;
   const invoke = tauri ? tauri.invoke : null;
+  const gateApi = window.EzcallPairingGate;
+  const gate = gateApi.createGate();
 
   const els = {
     qrFrame: document.getElementById("qr-frame"),
@@ -34,7 +36,6 @@
   };
 
   let view = null;
-  let pollTimer = null;
 
   function showNotice(text) {
     els.notice.textContent = text;
@@ -42,31 +43,36 @@
   }
 
   function splitCode(code) {
-    if (!code || code.length !== 6) return "••• •••";
+    if (!code || code.length !== 6) return "—";
     return code.slice(0, 3) + " " + code.slice(3);
+  }
+
+  /** Remove any credential material from the DOM. */
+  function clearCredentialDom() {
+    els.qrHost.replaceChildren();
+    els.code.textContent = "";
+    els.nonce.textContent = "";
   }
 
   function render(next, includeQr) {
     view = next;
     const phase = next.phase || "idle";
-    const waiting = phase === "waiting";
-    const active = Boolean(next.active);
+    const waiting = gateApi.shouldShowCredentials(next);
+    const terminal = gateApi.isTerminalPhase(phase) || !waiting;
 
     els.phaseChip.textContent = PHASE_TEXT[phase] || phase;
     els.phaseChip.dataset.phase = phase;
-    els.code.textContent = active ? splitCode(next.code) : "••• •••";
-    els.attempts.textContent =
-      typeof next.attemptsRemaining === "number" && active
-        ? next.attemptsRemaining + (next.attemptsRemaining === 1 ? " attempt left" : " attempts left")
-        : "—";
-
-    if (includeQr && next.qrSvg) {
-      // SVG is generated locally by the Rust backend from the pairing payload.
-      els.qrHost.innerHTML = next.qrSvg;
-      els.qrPlaceholder.hidden = true;
-    }
 
     if (waiting) {
+      els.code.textContent = splitCode(next.code);
+      els.attempts.textContent =
+        typeof next.attemptsRemaining === "number"
+          ? next.attemptsRemaining + (next.attemptsRemaining === 1 ? " attempt left" : " attempts left")
+          : "—";
+      if (includeQr && next.qrSvg) {
+        // SVG is generated locally by the Rust backend from the pairing payload.
+        els.qrHost.innerHTML = next.qrSvg;
+      }
       els.qrFrame.classList.remove("is-dimmed");
       els.qrPlaceholder.hidden = true;
       els.hint.textContent = "Scan the QR with EZcall on Android, or type the code below.";
@@ -75,58 +81,56 @@
         "This code is a one-time credential. Do not share your screen while it is visible.";
       els.pulse.className = "pulse";
       els.newCode.textContent = "New code";
-    } else if (phase === "authenticated") {
-      els.qrFrame.classList.add("is-dimmed");
-      els.qrPlaceholder.hidden = false;
-      els.qrPlaceholder.textContent = "Paired";
-      els.hint.textContent = "A phone authenticated this window.";
-      els.statusTitle.textContent = "Phone paired";
-      els.statusCopy.textContent = "Transport messaging is not wired in this prototype yet.";
-      els.pulse.className = "pulse is-done";
-      els.newCode.textContent = "Pair another";
-    } else if (phase === "expired") {
-      els.qrFrame.classList.add("is-dimmed");
-      els.qrPlaceholder.hidden = false;
-      els.qrPlaceholder.textContent = "Code expired";
-      els.hint.textContent = "This pairing window has expired.";
-      els.statusTitle.textContent = "Pairing window expired";
-      els.statusCopy.textContent = "Generate a new code to try again.";
-      els.pulse.className = "pulse is-warn";
-      els.newCode.textContent = "Generate new code";
-    } else if (phase === "locked") {
-      els.qrFrame.classList.add("is-dimmed");
-      els.qrPlaceholder.hidden = false;
-      els.qrPlaceholder.textContent = "Locked";
-      els.hint.textContent = "Too many failed attempts. This credential is no longer accepted.";
-      els.statusTitle.textContent = "Pairing locked";
-      els.statusCopy.textContent = "Generate a new code and check the phone before retrying.";
-      els.pulse.className = "pulse is-error";
-      els.newCode.textContent = "Generate new code";
     } else {
+      // Terminal states (or any non-waiting view): never keep QR, code or nonce in the DOM.
+      clearCredentialDom();
+      els.code.textContent = "—";
+      els.attempts.textContent = "—";
       els.qrFrame.classList.add("is-dimmed");
       els.qrPlaceholder.hidden = false;
-      els.qrPlaceholder.textContent = "No active code";
-      els.hint.textContent = "Create a new one-time pairing code.";
-      els.statusTitle.textContent = "Not pairing";
-      els.statusCopy.textContent = "Start a pairing window when your phone is ready.";
-      els.pulse.className = "pulse is-idle";
+
+      if (phase === "authenticated") {
+        els.qrPlaceholder.textContent = "Paired";
+        els.hint.textContent = "A phone authenticated this window.";
+        els.statusTitle.textContent = "Phone paired";
+        els.statusCopy.textContent = "This pairing window is closed. Transport messaging is not wired yet.";
+        els.pulse.className = "pulse is-done";
+        els.newCode.textContent = "Pair another";
+      } else if (phase === "expired") {
+        els.qrPlaceholder.textContent = "Code expired";
+        els.hint.textContent = "This pairing window has expired.";
+        els.statusTitle.textContent = "Pairing window expired";
+        els.statusCopy.textContent = "Generate a new code to try again.";
+        els.pulse.className = "pulse is-warn";
+        els.newCode.textContent = "Generate new code";
+      } else if (phase === "locked") {
+        els.qrPlaceholder.textContent = "Locked";
+        els.hint.textContent = "Too many failed attempts. This credential is no longer accepted.";
+        els.statusTitle.textContent = "Pairing locked";
+        els.statusCopy.textContent = "Generate a new code and check the phone before retrying.";
+        els.pulse.className = "pulse is-error";
+        els.newCode.textContent = "Generate new code";
+      } else {
+        els.qrPlaceholder.textContent = "No active code";
+        els.hint.textContent = "Create a new one-time pairing code.";
+        els.statusTitle.textContent = "Not pairing";
+        els.statusCopy.textContent = "Start a pairing window when your phone is ready.";
+        els.pulse.className = "pulse is-idle";
+      }
     }
 
-    if (next.nonce) {
+    if (!terminal && next.nonce) {
       els.nonce.textContent = "session " + next.nonce.slice(0, 8) + "…";
-    } else {
-      els.nonce.textContent = "";
     }
     els.discovery.textContent = waiting ? "Beacon prepared · no broadcast" : "Inactive";
-    els.lanPort.textContent = next.lanPort + " · placeholder";
+    els.lanPort.textContent = (next.lanPort || 0) + " · placeholder";
     updateCountdown();
   }
 
   function updateCountdown() {
-    if (!view || !view.active || view.phase !== "waiting" || !view.expiresAtMs) {
+    if (!view || !gateApi.shouldShowCredentials(view) || typeof view.expiresAtMs !== "number") {
       els.bar.style.width = "0%";
       els.bar.classList.remove("is-low");
-      if (view && view.phase === "waiting") return;
       els.countdown.textContent =
         view && view.phase === "expired" ? "Expired" : "Waiting for a phone";
       return;
@@ -151,40 +155,57 @@
 
   async function begin() {
     showNotice("");
+    const token = gate.startOperation();
+    view = null; // stop polling while the new window is being created
+    clearCredentialDom();
     try {
       const next = await call("pairing_begin");
+      if (!gate.accept(token)) return; // superseded by a newer action
       render(next, true);
     } catch (error) {
+      if (!gate.isCurrent(token)) return;
+      render({ active: false, phase: "idle" }, false);
       showNotice(String(error && error.message ? error.message : error));
     }
   }
 
   async function cancel() {
+    const token = gate.startOperation();
+    view = null; // stop polling while cancellation is in flight
+    clearCredentialDom();
     try {
       const next = await call("pairing_cancel");
-      els.qrHost.innerHTML = "";
+      if (!gate.isCurrent(token)) return; // superseded by a newer begin/cancel
       render(next, false);
-      els.newCode.textContent = "New code";
+      gate.invalidate(); // discard any in-flight poll from before cancel
     } catch (error) {
-      showNotice(String(error && error.message ? error.message : error));
+      if (gate.isCurrent(token)) {
+        render({ active: false, phase: "idle" }, false);
+        showNotice(String(error && error.message ? error.message : error));
+      }
     }
   }
 
   async function poll() {
-    if (!invoke || !view || !view.active || view.phase !== "waiting") return;
+    if (!invoke || !gateApi.shouldShowCredentials(view)) return;
+    const token = gate.startPoll();
     try {
       const next = await call("pairing_status");
-      if (!next.active || next.phase !== "waiting") {
-        render(next, false);
-        if (next.phase === "expired" || next.phase === "locked") {
-          els.qrHost.innerHTML = "";
-        }
-      } else {
+      if (!gate.accept(token)) return; // stale or out-of-order response
+      if (gateApi.shouldShowCredentials(next)) {
         view = Object.assign({}, view, next);
         render(view, false);
+      } else {
+        // Terminal state: clear credentials, render terminal view, stop accepting
+        // any other in-flight responses for this pairing window.
+        clearCredentialDom();
+        render(next, false);
+        gate.invalidate();
       }
     } catch (error) {
-      showNotice(String(error && error.message ? error.message : error));
+      if (gate.accept(token)) {
+        showNotice(String(error && error.message ? error.message : error));
+      }
     }
   }
 
@@ -202,7 +223,7 @@
   }
 
   begin().then(() => {
-    pollTimer = window.setInterval(poll, 1000);
+    window.setInterval(poll, 1000);
     window.setInterval(updateCountdown, 250);
   });
 })();

@@ -10,9 +10,9 @@
 //! - [`pake`]: SPAKE2 short-code key exchange used by the desktop pairing UI.
 //! - [`pairing`]: expiry- and rate-limited pairing window state machine.
 
-pub mod pake;
 pub mod pair;
 pub mod pairing;
+pub mod pake;
 pub mod wire;
 
 pub use pairing::{PairingError, PairingPhase, PairingWindow, ShortCodeAccepted};

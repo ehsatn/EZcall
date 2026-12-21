@@ -7,6 +7,7 @@ use rand::rngs::OsRng;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
+use thiserror::Error;
 
 pub const QR_PREFIX: &str = "xcall:v1:";
 pub const SECRET_LEN: usize = 32;
@@ -115,6 +116,20 @@ pub fn codes_equal(a: &[u8; CODE_DIGITS], b: &[u8; CODE_DIGITS]) -> bool {
 
 /// LAN discovery beacon placeholder. Deliberately carries no pairing secret
 /// and no 6-digit code; mDNS/UDP broadcast is readable by the whole LAN.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum BeaconError {
+    #[error("unsupported beacon version")]
+    InvalidVersion,
+    #[error("device name must be 1..=64 UTF-8 bytes")]
+    InvalidName,
+    #[error("port must be nonzero")]
+    InvalidPort,
+    #[error("invalid session nonce")]
+    InvalidNonce,
+}
+
+pub const MAX_BEACON_NAME_BYTES: usize = 64;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LanBeacon {
     pub version: u8,
@@ -125,13 +140,31 @@ pub struct LanBeacon {
 }
 
 impl LanBeacon {
-    pub fn new(name: &str, port: u16, nonce: &[u8; NONCE_LEN]) -> Self {
-        Self {
+    /// Build a validated beacon. `name` is limited by UTF-8 byte length
+    /// (1..=64 bytes) instead of being silently truncated.
+    pub fn new(name: &str, port: u16, nonce: &[u8; NONCE_LEN]) -> Result<Self, BeaconError> {
+        let beacon = Self {
             version: 1,
-            name: name.chars().take(64).collect(),
+            name: name.to_owned(),
             port,
             nonce: encode_nonce(nonce),
+        };
+        beacon.validate()?;
+        Ok(beacon)
+    }
+
+    fn validate(&self) -> Result<(), BeaconError> {
+        if self.version != 1 {
+            return Err(BeaconError::InvalidVersion);
         }
+        if self.name.is_empty() || self.name.len() > MAX_BEACON_NAME_BYTES {
+            return Err(BeaconError::InvalidName);
+        }
+        if self.port == 0 {
+            return Err(BeaconError::InvalidPort);
+        }
+        parse_nonce(&self.nonce).ok_or(BeaconError::InvalidNonce)?;
+        Ok(())
     }
 
     pub fn to_json(&self) -> String {
@@ -140,10 +173,7 @@ impl LanBeacon {
 
     pub fn from_json(json: &str) -> Option<Self> {
         let beacon: Self = serde_json::from_str(json).ok()?;
-        if beacon.version != 1 || beacon.port == 0 || beacon.name.len() > 64 {
-            return None;
-        }
-        parse_nonce(&beacon.nonce)?;
+        beacon.validate().ok()?;
         Some(beacon)
     }
 }

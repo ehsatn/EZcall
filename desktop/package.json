@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
-    "test:protocol": "cargo test -p ezcall-protocol"
+    "test:protocol": "cargo test -p ezcall-protocol",
+    "test:frontend": "node --test tests/pairing-gate.test.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0"

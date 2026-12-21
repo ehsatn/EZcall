@@ -1,16 +1,19 @@
-use ezcall_protocol::pair::{self, encode_nonce, encode_qr, parse_code, parse_nonce, parse_qr};
-use ezcall_protocol::pake::ShortCodeClient;
+use ezcall_protocol::pair::{
+    self, encode_nonce, encode_qr, parse_code, parse_nonce, parse_qr, BeaconError,
+};
 use ezcall_protocol::pairing::{PairingError, PairingPhase, PairingWindow};
+use ezcall_protocol::pake::ShortCodeClient;
 
 fn fixed_window(now: u64) -> PairingWindow {
-    PairingWindow::new_with(
-        [0x11u8; 32],
-        *b"123456",
-        [0x22u8; 16],
-        now,
-        180_000,
-        5,
-    )
+    PairingWindow::new_with([0x11u8; 32], *b"123456", [0x22u8; 16], now, 180_000, 5)
+}
+
+fn assert_credentials_hidden(window: &PairingWindow) {
+    assert!(window.qr_payload().is_none());
+    assert!(window.code_display().is_none());
+    assert!(window.nonce().is_none());
+    assert!(window.nonce_b64().is_none());
+    assert!(window.beacon("Desktop", 8765).unwrap().is_none());
 }
 
 #[test]
@@ -22,19 +25,46 @@ fn qr_parser_is_strict() {
     assert_eq!(parse_qr(&payload), Some(secret));
 
     assert_eq!(parse_qr(""), None);
-    assert_eq!(parse_qr("xcall:v2:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), None);
-    assert_eq!(parse_qr("xcall:v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"), None);
-    assert_eq!(parse_qr("xcall:v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+"), None);
-    assert_eq!(parse_qr("xcall:v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="), None);
-    // Non-canonical trailing bits in the last base64url character.
+    assert_eq!(
+        parse_qr("xcall:v2:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+        None
+    );
+    assert_eq!(
+        parse_qr("xcall:v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+        None
+    );
+    assert_eq!(
+        parse_qr("xcall:v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+"),
+        None
+    );
+    assert_eq!(
+        parse_qr("xcall:v1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="),
+        None
+    );
+    // Extra trailing character.
     let mut non_canonical = payload.clone();
     non_canonical.push('B');
     assert_eq!(parse_qr(&non_canonical), None);
-    // Right length but the padding bits are not zero for 32 bytes (43 chars, last char must be A/Q/g/w).
-    let last = payload.pop().unwrap();
-    if last == 'A' {
-        assert_eq!(parse_qr(&format!("{payload}Q")), None);
-    }
+    // Right length, valid alphabet, but non-zero trailing padding bits: keep
+    // the four data bits of the final character and set a padding bit (index
+    // 0x01) so it decodes to the same 32 bytes only non-canonically.
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let last = payload.pop().expect("nonempty payload");
+    let index = alphabet
+        .iter()
+        .position(|&symbol| symbol == last as u8)
+        .expect("valid canonical final character");
+    assert_eq!(
+        index % 4,
+        0,
+        "canonical 32-byte encoding has two zero padding bits"
+    );
+    let bad = alphabet[index | 1] as char;
+    assert_ne!(bad, last);
+    assert!(bad.is_ascii_alphanumeric() || bad == '-' || bad == '_');
+    let mutated = format!("{payload}{bad}");
+    assert_eq!(mutated.len(), 43 + "xcall:v1:".len());
+    assert_eq!(parse_qr(&mutated), None);
 }
 
 #[test]
@@ -64,52 +94,136 @@ fn code_and_nonce_helpers() {
 #[test]
 fn discovery_beacon_never_leaks_secret_or_code() {
     let window = fixed_window(1_000);
-    let beacon = window.beacon("Desktop", 8765);
+    let beacon = window.beacon("Desktop", 8765).unwrap().unwrap();
     let json = beacon.to_json();
     assert!(!json.contains("11111111111"));
     assert!(!json.contains(&encode_qr(&[0x11u8; 32])));
     assert!(!json.contains("123456"));
-    assert_eq!(beacon.nonce, window.nonce_b64());
+    assert_eq!(Some(beacon.nonce.clone()), window.nonce_b64());
     assert_eq!(pair::LanBeacon::from_json(&json), Some(beacon));
 
-    assert!(pair::LanBeacon::from_json(r#"{"version":2,"name":"x","port":1,"nonce":"AAAAAAAAAAAAAAAAAAAAAA"}"#).is_none());
-    assert!(pair::LanBeacon::from_json(r#"{"version":1,"name":"x","port":0,"nonce":"AAAAAAAAAAAAAAAAAAAAAA"}"#).is_none());
-    assert!(pair::LanBeacon::from_json(r#"{"version":1,"name":"x","port":1,"nonce":"bad"}"#).is_none());
+    assert!(pair::LanBeacon::from_json(
+        r#"{"version":2,"name":"x","port":1,"nonce":"AAAAAAAAAAAAAAAAAAAAAA"}"#
+    )
+    .is_none());
+    assert!(pair::LanBeacon::from_json(
+        r#"{"version":1,"name":"x","port":0,"nonce":"AAAAAAAAAAAAAAAAAAAAAA"}"#
+    )
+    .is_none());
+    assert!(
+        pair::LanBeacon::from_json(r#"{"version":1,"name":"x","port":1,"nonce":"bad"}"#).is_none()
+    );
+    assert!(pair::LanBeacon::from_json(
+        r#"{"version":1,"name":"","port":1,"nonce":"AAAAAAAAAAAAAAAAAAAAAA"}"#
+    )
+    .is_none());
+}
+
+#[test]
+fn beacon_name_and_port_validation_is_consistent() {
+    let nonce = [0x42u8; 16];
+    assert_eq!(
+        pair::LanBeacon::new("", 8765, &nonce).unwrap_err(),
+        BeaconError::InvalidName
+    );
+    assert_eq!(
+        pair::LanBeacon::new("Desktop", 0, &nonce).unwrap_err(),
+        BeaconError::InvalidPort
+    );
+
+    // 64 ASCII bytes is the inclusive maximum; 65 is rejected.
+    let max = "a".repeat(64);
+    let beacon = pair::LanBeacon::new(&max, 8765, &nonce).unwrap();
+    let json = beacon.to_json();
+    assert_eq!(pair::LanBeacon::from_json(&json), Some(beacon));
+    assert_eq!(
+        pair::LanBeacon::new(&"a".repeat(65), 8765, &nonce).unwrap_err(),
+        BeaconError::InvalidName
+    );
+    let mut too_long = json.replace(&max, &"a".repeat(65));
+    assert_ne!(json, too_long);
+    assert!(pair::LanBeacon::from_json(&too_long).is_none());
+    too_long.clear();
+
+    // Multibyte names use UTF-8 byte length consistently in constructor and parser.
+    let persian = "دسکتاپ EZcall";
+    assert!(persian.len() <= 64 && persian.chars().count() < persian.len());
+    let beacon = pair::LanBeacon::new(persian, 8765, &nonce).unwrap();
+    let json = beacon.to_json();
+    assert_eq!(pair::LanBeacon::from_json(&json), Some(beacon));
+    assert!(json.contains(persian));
+
+    // 22 three-byte characters = 66 bytes: rejected even though char count < 64.
+    let multibyte_over = "€".repeat(22);
+    assert_eq!(multibyte_over.chars().count(), 22);
+    assert!(multibyte_over.len() > 64);
+    assert_eq!(
+        pair::LanBeacon::new(&multibyte_over, 8765, &nonce).unwrap_err(),
+        BeaconError::InvalidName
+    );
+    let forged = format!(
+        r#"{{"version":1,"name":"{multibyte_over}","port":8765,"nonce":"{}"}}"#,
+        encode_nonce(&nonce)
+    );
+    assert!(pair::LanBeacon::from_json(&forged).is_none());
+
+    // 21 three-byte characters = 63 bytes accepted and round-trips.
+    let multibyte_fit = "€".repeat(21);
+    assert!(multibyte_fit.len() <= 64);
+    let beacon = pair::LanBeacon::new(&multibyte_fit, 8765, &nonce).unwrap();
+    let json = beacon.to_json();
+    assert_eq!(pair::LanBeacon::from_json(&json), Some(beacon));
 }
 
 #[test]
 fn qr_pairing_is_single_use_and_rate_limited() {
     let mut window = fixed_window(1_000);
+    let good = window.qr_payload().unwrap();
     let wrong = encode_qr(&[0x33u8; 32]);
     assert_eq!(window.verify_qr(&wrong, 1_001), Err(PairingError::Rejected));
     assert_eq!(window.attempts_remaining(), 4);
-    assert_eq!(window.verify_qr("garbage", 1_002), Err(PairingError::Rejected));
+    assert_eq!(
+        window.verify_qr("garbage", 1_002),
+        Err(PairingError::Rejected)
+    );
     assert_eq!(window.attempts_remaining(), 3);
     assert_eq!(window.verify_qr(&wrong, 1_003), Err(PairingError::Rejected));
     assert_eq!(window.verify_qr(&wrong, 1_004), Err(PairingError::Rejected));
     assert_eq!(window.verify_qr(&wrong, 1_005), Err(PairingError::Locked));
     assert_eq!(window.phase(), PairingPhase::Locked);
     assert_eq!(window.attempts_remaining(), 0);
-    // Correct credential is refused once locked.
-    let good = window.qr_payload();
+    // Locked windows hide all credential material and refuse even the good QR.
+    assert_credentials_hidden(&window);
     assert_eq!(window.verify_qr(&good, 1_006), Err(PairingError::Locked));
 
     let mut window = fixed_window(1_000);
-    let good = window.qr_payload();
+    let good = window.qr_payload().unwrap();
     assert_eq!(window.verify_qr(&good, 1_001), Ok([0x11u8; 32]));
     assert_eq!(window.phase(), PairingPhase::Authenticated);
-    assert_eq!(window.verify_qr(&good, 1_002), Err(PairingError::NotWaiting));
+    // Credentials are cleared and inaccessible after authentication.
+    assert_credentials_hidden(&window);
+    assert_eq!(
+        window.verify_qr(&good, 1_002),
+        Err(PairingError::NotWaiting)
+    );
+    assert_eq!(
+        window.short_code_start(1_003),
+        Err(PairingError::NotWaiting)
+    );
 }
 
 #[test]
-fn pairing_window_expires() {
+fn pairing_window_expires_and_hides_credentials() {
     let mut window = fixed_window(10_000);
+    let good = window.qr_payload().unwrap();
     assert_eq!(window.expires_at_ms(), 190_000);
     window.refresh(189_999);
     assert_eq!(window.phase(), PairingPhase::Waiting);
+    assert!(window.qr_payload().is_some());
     assert_eq!(window.short_code_start(190_000), Err(PairingError::Expired));
     assert_eq!(window.phase(), PairingPhase::Expired);
-    assert_eq!(window.verify_qr(&window.qr_payload(), 190_001), Err(PairingError::Expired));
+    assert_credentials_hidden(&window);
+    assert_eq!(window.verify_qr(&good, 190_001), Err(PairingError::Expired));
 }
 
 fn run_short_code(
@@ -129,13 +243,14 @@ fn run_short_code(
 #[test]
 fn short_code_pake_authenticates_without_sending_the_code() {
     let mut window = fixed_window(1_000);
-    let nonce = *window.nonce();
+    let nonce = *window.nonce().unwrap();
     let (psk, server_verified) = run_short_code(&mut window, "123456", &nonce, 1_001).unwrap();
     assert!(server_verified);
     // Not equal to the QR secret; the code path yields an independent,
     // per-handshake PSK (SPAKE2 is randomized).
     assert_ne!(psk, [0x11u8; 32]);
     assert_eq!(window.phase(), PairingPhase::Authenticated);
+    assert_credentials_hidden(&window);
     // Single use.
     assert_eq!(
         run_short_code(&mut window, "123456", &nonce, 1_002).unwrap_err(),
@@ -152,7 +267,7 @@ fn short_code_pake_authenticates_without_sending_the_code() {
 #[test]
 fn wrong_short_code_consumes_attempts_then_locks() {
     let mut window = fixed_window(1_000);
-    let nonce = *window.nonce();
+    let nonce = *window.nonce().unwrap();
     for attempt in 1..=4 {
         assert_eq!(
             run_short_code(&mut window, "000000", &nonce, 1_000 + attempt).unwrap_err(),
@@ -161,6 +276,7 @@ fn wrong_short_code_consumes_attempts_then_locks() {
         );
         assert_eq!(window.attempts_remaining(), 5 - attempt as u8);
         assert_eq!(window.phase(), PairingPhase::Waiting);
+        assert!(window.code_display().is_some());
     }
     assert_eq!(
         run_short_code(&mut window, "000000", &nonce, 1_005).unwrap_err(),
@@ -168,6 +284,7 @@ fn wrong_short_code_consumes_attempts_then_locks() {
     );
     assert_eq!(window.phase(), PairingPhase::Locked);
     assert_eq!(window.attempts_remaining(), 0);
+    assert_credentials_hidden(&window);
     // Correct code cannot be used after lockout; a new window is required.
     assert_eq!(
         run_short_code(&mut window, "123456", &nonce, 1_006).unwrap_err(),
@@ -178,41 +295,73 @@ fn wrong_short_code_consumes_attempts_then_locks() {
 #[test]
 fn short_code_handshake_edge_cases() {
     let mut window = fixed_window(1_000);
-    let nonce = *window.nonce();
+    let nonce = *window.nonce().unwrap();
 
     // Finish without start.
     assert_eq!(
-        window.short_code_finish(&[1, 2, 3], &[0u8; 32], 1_001).unwrap_err(),
+        window
+            .short_code_finish(&[1, 2, 3], &[0u8; 32], 1_001)
+            .unwrap_err(),
         PairingError::NotStarted
     );
 
-    // Malformed PAKE message does not consume an attempt.
-    let _server_msg = window.short_code_start(1_001).unwrap();
+    // A second start cannot overwrite or abort the active PAKE handshake.
+    let server_msg = window.short_code_start(1_002).unwrap();
     assert_eq!(
-        window.short_code_finish(&[0u8; 4], &[0u8; 32], 1_002).unwrap_err(),
-        PairingError::InvalidHandshake
+        window.short_code_start(1_003).unwrap_err(),
+        PairingError::HandshakeInProgress
     );
-    assert_eq!(window.attempts_remaining(), 5);
+    let (client, client_msg) = ShortCodeClient::start("123456", &nonce).unwrap();
+    let done = client.finish(&server_msg).unwrap();
+    let accepted = window
+        .short_code_finish(&client_msg, &done.confirm, 1_004)
+        .unwrap();
+    assert!(done.verify_desktop(&accepted.server_confirm));
+    assert_eq!(window.phase(), PairingPhase::Authenticated);
+
+    // Malformed PAKE finish consumes one attempt and ends that handshake
+    // because `Spake2::finish` consumes the state.
+    let mut malformed = fixed_window(2_000);
+    let _server_msg = malformed.short_code_start(2_001).unwrap();
+    assert_eq!(
+        malformed
+            .short_code_finish(&[0u8; 4], &[0u8; 32], 2_002)
+            .unwrap_err(),
+        PairingError::Rejected
+    );
+    assert_eq!(malformed.attempts_remaining(), 4);
+    assert_eq!(malformed.phase(), PairingPhase::Waiting);
+    assert_eq!(
+        malformed
+            .short_code_finish(&[0u8; 4], &[0u8; 32], 2_003)
+            .unwrap_err(),
+        PairingError::NotStarted
+    );
 
     // Valid PAKE message with a bogus confirmation consumes exactly one attempt.
+    let mut fresh = fixed_window(3_000);
     let (client, client_msg) = ShortCodeClient::start("123456", &nonce).unwrap();
-    let server_msg = window.short_code_start(1_003).unwrap();
+    let server_msg = fresh.short_code_start(3_001).unwrap();
     let done = client.finish(&server_msg).unwrap();
     assert!(!done.verify_desktop(&[0u8; 32]));
     assert_eq!(
-        window.short_code_finish(&client_msg, &[0u8; 32], 1_004).unwrap_err(),
+        fresh
+            .short_code_finish(&client_msg, &[0u8; 32], 3_002)
+            .unwrap_err(),
         PairingError::Rejected
     );
-    assert_eq!(window.attempts_remaining(), 4);
+    assert_eq!(fresh.attempts_remaining(), 4);
 
     // Client started with the wrong nonce cannot confirm against this window.
-    let mut fresh = fixed_window(2_000);
+    let mut other = fixed_window(4_000);
     let wrong_nonce = [0x99u8; 16];
     let (client, client_msg) = ShortCodeClient::start("123456", &wrong_nonce).unwrap();
-    let server_msg = fresh.short_code_start(2_001).unwrap();
+    let server_msg = other.short_code_start(4_001).unwrap();
     let done = client.finish(&server_msg).unwrap();
     assert_eq!(
-        fresh.short_code_finish(&client_msg, &done.confirm, 2_002).unwrap_err(),
+        other
+            .short_code_finish(&client_msg, &done.confirm, 4_002)
+            .unwrap_err(),
         PairingError::Rejected
     );
 }
@@ -222,13 +371,18 @@ fn fresh_random_windows_are_unique_and_well_formed() {
     let a = PairingWindow::new(0);
     let b = PairingWindow::new(0);
     assert_ne!(a.qr_payload(), b.qr_payload());
-    assert_ne!(a.code_display(), b.code_display());
     assert_ne!(a.nonce_b64(), b.nonce_b64());
-    assert_eq!(a.qr_payload().len(), "xcall:v1:".len() + 43);
-    assert_eq!(a.code_display().len(), 6);
+    let qr = a.qr_payload().unwrap();
+    let code = a.code_display().unwrap();
+    let nonce = a.nonce_b64().unwrap();
+    assert_eq!(qr.len(), "xcall:v1:".len() + 43);
+    assert_eq!(code.len(), 6);
     assert_eq!(a.attempts_remaining(), 5);
     assert_eq!(a.phase(), PairingPhase::Waiting);
-    assert_eq!(parse_qr(&a.qr_payload()).is_some(), true);
-    assert_eq!(parse_code(&a.code_display()).is_some(), true);
-    assert_eq!(parse_nonce(&a.nonce_b64()).is_some(), true);
+    assert!(parse_qr(&qr).is_some());
+    assert!(parse_code(&code).is_some());
+    assert!(parse_nonce(&nonce).is_some());
+    // Both generated 6-digit codes are valid and parseable (avoid asserting
+    // they differ: a 1-in-a-million collision is not a bug).
+    assert!(parse_code(&b.code_display().unwrap()).is_some());
 }

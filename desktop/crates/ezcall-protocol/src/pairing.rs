@@ -8,8 +8,28 @@
 //!
 //! The window accepts one peer, expires after `ttl_ms` (default 180 s), and
 //! locks after `max_attempts` (default 5) failed QR or short-code attempts.
+//! Credential accessors ([`PairingWindow::qr_payload`],
+//! [`PairingWindow::code_display`], [`PairingWindow::nonce`],
+//! [`PairingWindow::nonce_b64`], [`PairingWindow::beacon`]) return `None`
+//! outside [`PairingPhase::Waiting`]. On `Authenticated`, `Expired` or
+//! `Locked` the secret, code and nonce are zeroized immediately.
+//!
+//! # Time source requirement
+//!
+//! `now_ms` arguments must come from a **monotonic** clock (non-decreasing
+//! milliseconds). This type cannot detect a wall clock jumping backwards,
+//! which would keep a window open longer than its TTL. The Tauri layer derives
+//! `now_ms` from `std::time::Instant` elapsed time to satisfy this.
+//!
+//! # Timing caveat
+//!
+//! SPAKE2 comes from `spake2` 0.4 and is not audited here as constant-time.
+//! Failure paths compute the same confirmation MACs before comparing, and
+//! attempts are strictly rate-limited, but the underlying group operation and
+//! MAC comparison timing may still leak information. Treat short-code pairing
+//! as prototype-only until replaced or audited (see `pake` module docs).
 
-use crate::pair::{self, NONCE_LEN};
+use crate::pair::{self, BeaconError, LanBeacon, NONCE_LEN};
 use crate::pake;
 use crate::wire::ct_eq;
 use spake2::{Ed25519Group, Identity, Password, Spake2};
@@ -39,8 +59,8 @@ pub enum PairingError {
     Rejected,
     #[error("short-code handshake not started")]
     NotStarted,
-    #[error("malformed short-code handshake message")]
-    InvalidHandshake,
+    #[error("short-code handshake already in progress")]
+    HandshakeInProgress,
 }
 
 pub struct ShortCodeAccepted {
@@ -81,6 +101,8 @@ pub struct PairingWindow {
     attempts: u8,
     #[zeroize(skip)]
     phase: PairingPhase,
+    // `spake2::Spake2` does not implement `Zeroize`; dropping it cannot
+    // guarantee wiping internal scalars. Documented prototype gap.
     #[zeroize(skip)]
     pake: Option<Spake2<Ed25519Group>>,
     #[zeroize(skip)]
@@ -130,21 +152,26 @@ impl PairingWindow {
         }
     }
 
-    /// QR credential to display during enrollment only.
-    pub fn qr_payload(&self) -> String {
-        pair::encode_qr(&self.secret)
+    /// QR credential to display during enrollment only. `None` once the window
+    /// leaves `Waiting`.
+    pub fn qr_payload(&self) -> Option<String> {
+        self.is_waiting().then(|| pair::encode_qr(&self.secret))
     }
 
-    pub fn code_display(&self) -> String {
-        pair::format_code(&self.code)
+    /// 6-digit code to display during enrollment only. `None` once the window
+    /// leaves `Waiting`.
+    pub fn code_display(&self) -> Option<String> {
+        self.is_waiting().then(|| pair::format_code(&self.code))
     }
 
-    pub fn nonce(&self) -> &[u8; NONCE_LEN] {
-        &self.nonce
+    /// Desktop session nonce while waiting. `None` after `Authenticated`,
+    /// `Expired` or `Locked`.
+    pub fn nonce(&self) -> Option<&[u8; NONCE_LEN]> {
+        self.is_waiting().then_some(&self.nonce)
     }
 
-    pub fn nonce_b64(&self) -> String {
-        pair::encode_nonce(&self.nonce)
+    pub fn nonce_b64(&self) -> Option<String> {
+        self.is_waiting().then(|| pair::encode_nonce(&self.nonce))
     }
 
     pub fn created_at_ms(&self) -> u64 {
@@ -167,16 +194,33 @@ impl PairingWindow {
         self.phase
     }
 
-    /// Advance the expiry state at `now_ms`.
+    fn is_waiting(&self) -> bool {
+        self.phase == PairingPhase::Waiting
+    }
+
+    /// Zeroizes all credential material held by the window.
+    fn clear_secrets(&mut self) {
+        self.secret.zeroize();
+        self.code.zeroize();
+        self.nonce.zeroize();
+        self.pake_nonce.zeroize();
+        self.pake = None;
+    }
+
+    /// Advance the expiry state at `now_ms` (must be monotonic).
     pub fn refresh(&mut self, now_ms: u64) {
         if self.phase == PairingPhase::Waiting && now_ms >= self.expires_at_ms {
             self.phase = PairingPhase::Expired;
-            self.pake = None;
+            self.clear_secrets();
         }
     }
 
-    pub fn beacon(&self, name: &str, port: u16) -> pair::LanBeacon {
-        pair::LanBeacon::new(name, port, &self.nonce)
+    /// Discovery beacon while waiting; never contains the secret or code.
+    pub fn beacon(&self, name: &str, port: u16) -> Result<Option<LanBeacon>, BeaconError> {
+        if !self.is_waiting() {
+            return Ok(None);
+        }
+        LanBeacon::new(name, port, &self.nonce).map(Some)
     }
 
     fn ensure_waiting(&mut self, now_ms: u64) -> Result<(), PairingError> {
@@ -192,8 +236,10 @@ impl PairingWindow {
     fn record_failure(&mut self) -> PairingError {
         self.attempts = self.attempts.saturating_add(1);
         self.pake = None;
+        self.pake_nonce.zeroize();
         if self.attempts >= self.max_attempts {
             self.phase = PairingPhase::Locked;
+            self.clear_secrets();
             PairingError::Locked
         } else {
             PairingError::Rejected
@@ -201,7 +247,8 @@ impl PairingWindow {
     }
 
     /// Authenticate with the QR credential (`xcall:v1:<secret>`), the same
-    /// PSK the Android Sender would use. Returns the PSK on success.
+    /// PSK the Android Sender would use. Returns the PSK on success and
+    /// clears all credential material from the window.
     pub fn verify_qr(&mut self, qr: &str, now_ms: u64) -> Result<[u8; 32], PairingError> {
         self.ensure_waiting(now_ms)?;
         let parsed = pair::parse_qr(qr);
@@ -212,19 +259,24 @@ impl PairingWindow {
         if !matches {
             return Err(self.record_failure());
         }
+        let psk = self.secret;
+        self.clear_secrets();
         self.phase = PairingPhase::Authenticated;
-        self.pake = None;
-        Ok(self.secret)
+        Ok(psk)
     }
 
     /// Start the desktop side of the SPAKE2 short-code handshake. Returns the
-    /// server PAKE message to send to the peer.
+    /// server PAKE message to send to the peer. Only one PAKE handshake may be
+    /// active at a time; a second `short_code_start` is rejected until the
+    /// first finishes (and consumes an attempt on failure) or the window is
+    /// regenerated. This prevents a second LAN peer from overwriting and
+    /// aborting the first peer's handshake.
     pub fn short_code_start(&mut self, now_ms: u64) -> Result<Vec<u8>, PairingError> {
         self.ensure_waiting(now_ms)?;
-        let id_b = format!(
-            "xcall/v1/desktop/{}",
-            pair::encode_nonce(&self.nonce)
-        );
+        if self.pake.is_some() {
+            return Err(PairingError::HandshakeInProgress);
+        }
+        let id_b = format!("xcall/v1/desktop/{}", pair::encode_nonce(&self.nonce));
         let (state, message) = Spake2::<Ed25519Group>::start_b(
             &Password::new(&self.code),
             &Identity::new(pake::PAKE_ID_A),
@@ -236,8 +288,16 @@ impl PairingWindow {
     }
 
     /// Complete the SPAKE2 handshake. A wrong code yields mismatched keys, so
-    /// the client's confirmation MAC fails and consumes one attempt. Malformed
-    /// PAKE messages are rejected without consuming an attempt.
+    /// the client's confirmation MAC fails and consumes one attempt.
+    ///
+    /// Malformed PAKE messages also consume one attempt and end the active
+    /// handshake: `Spake2::finish` consumes the state, so preserving it is not
+    /// possible without a cloneable/constant-time PAKE implementation. This
+    /// bounds attacker spam to the same 5-attempt lockout as wrong codes.
+    ///
+    /// Both confirmation MACs are always computed before comparing so the
+    /// success/failure branch does not skip MAC work. The underlying SPAKE2
+    /// crate is still not claimed constant-time.
     pub fn short_code_finish(
         &mut self,
         client_message: &[u8],
@@ -247,19 +307,28 @@ impl PairingWindow {
         self.ensure_waiting(now_ms)?;
         let state = self.pake.take().ok_or(PairingError::NotStarted)?;
         let nonce = self.pake_nonce;
-        let mut spake_key = state
-            .finish(client_message)
-            .map_err(|_| PairingError::InvalidHandshake)?;
-        let psk = pake::derive_pair_psk(&spake_key, &nonce);
+        let mut spake_key = match state.finish(client_message) {
+            Ok(key) => key,
+            Err(_) => {
+                self.pake_nonce.zeroize();
+                return Err(self.record_failure());
+            }
+        };
+        let mut psk = pake::derive_pair_psk(&spake_key, &nonce);
         spake_key.zeroize();
         let expected = pake::confirmation_mac(&psk, &nonce, pake::CONFIRM_ANDROID);
-        if !ct_eq(&expected, client_confirm) {
-            let mut psk = psk;
+        // Compute the success-path MAC too, so the confirm branch is uniform.
+        let server_confirm = pake::confirmation_mac(&psk, &nonce, pake::CONFIRM_DESKTOP);
+        let confirmed = ct_eq(&expected, client_confirm);
+        if !confirmed {
             psk.zeroize();
             return Err(self.record_failure());
         }
-        let server_confirm = pake::confirmation_mac(&psk, &nonce, pake::CONFIRM_DESKTOP);
+        self.clear_secrets();
         self.phase = PairingPhase::Authenticated;
-        Ok(ShortCodeAccepted { psk, server_confirm })
+        Ok(ShortCodeAccepted {
+            psk,
+            server_confirm,
+        })
     }
 }

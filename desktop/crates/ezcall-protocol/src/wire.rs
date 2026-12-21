@@ -85,11 +85,21 @@ pub fn random_key() -> [u8; 32] {
     key
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Zeroize, ZeroizeOnDrop)]
 pub struct DerivedKeys {
     pub c2a: [u8; 32],
     pub a2c: [u8; 32],
     pub next: [u8; 32],
+}
+
+impl std::fmt::Debug for DerivedKeys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DerivedKeys")
+            .field("c2a", &"[redacted]")
+            .field("a2c", &"[redacted]")
+            .field("next", &"[redacted]")
+            .finish()
+    }
 }
 
 /// Derive the directional session keys and the rotation key.
@@ -99,7 +109,8 @@ pub struct DerivedKeys {
 /// keys = HKDF-Expand(PRK, info_label, 32) for c2a / a2c / next.
 ///
 /// This is identical to `Wire.derive` in Kotlin (single-block HKDF expand is
-/// `HMAC(PRK, info || 0x01)`).
+/// `HMAC(PRK, info || 0x01)`). Temporary salt/PRK buffers are zeroized before
+/// returning; the returned [`DerivedKeys`] zeroizes itself on drop.
 pub fn derive_keys(
     psk: &[u8],
     shared: &[u8],
@@ -110,16 +121,28 @@ pub fn derive_keys(
     salt_input.extend_from_slice(LABEL_KDF);
     salt_input.extend_from_slice(client);
     salt_input.extend_from_slice(server);
-    let salt = hmac_sha256(psk, &salt_input);
-    let prk = hmac_sha256(&salt, shared);
-    let hk = Hkdf::<Sha256>::from_prk(&prk).map_err(|_| WireError::Crypto)?;
-    let mut c2a = [0u8; 32];
-    let mut a2c = [0u8; 32];
-    let mut next = [0u8; 32];
-    hk.expand(LABEL_C2A, &mut c2a).map_err(|_| WireError::Crypto)?;
-    hk.expand(LABEL_A2C, &mut a2c).map_err(|_| WireError::Crypto)?;
-    hk.expand(LABEL_NEXT, &mut next).map_err(|_| WireError::Crypto)?;
-    Ok(DerivedKeys { c2a, a2c, next })
+    let mut salt = hmac_sha256(psk, &salt_input);
+    salt_input.zeroize();
+    let mut prk = hmac_sha256(&salt, shared);
+    salt.zeroize();
+    let mut keys = DerivedKeys {
+        c2a: [0u8; 32],
+        a2c: [0u8; 32],
+        next: [0u8; 32],
+    };
+    let result = (|| -> Result<(), WireError> {
+        let hk = Hkdf::<Sha256>::from_prk(&prk).map_err(|_| WireError::Crypto)?;
+        hk.expand(LABEL_C2A, &mut keys.c2a)
+            .map_err(|_| WireError::Crypto)?;
+        hk.expand(LABEL_A2C, &mut keys.a2c)
+            .map_err(|_| WireError::Crypto)?;
+        hk.expand(LABEL_NEXT, &mut keys.next)
+            .map_err(|_| WireError::Crypto)?;
+        Ok(())
+    })();
+    prk.zeroize();
+    result?;
+    Ok(keys)
 }
 
 /// Parse and validate a 65-byte uncompressed SEC1 P-256 public key.
@@ -183,7 +206,22 @@ pub fn receiver_hello(request: &[u8], keys: &[&[u8; 32]]) -> Result<Vec<u8>, Wir
     Ok(out)
 }
 
-/// Check whether a 82- or 98-byte receiver hello carries the tag for `secret`.
+/// Parse a client hello of exact length 66 (untagged), 82 (one receiver tag)
+/// or 98 (two tags), validate its `01` prefix and P-256 public key.
+fn parse_client_hello(incoming: &[u8]) -> Result<[u8; 65], WireError> {
+    if !matches!(incoming.len(), 66 | 82 | 98) || incoming[0] != 1 {
+        return Err(WireError::Malformed);
+    }
+    let client: [u8; 65] = incoming[1..66]
+        .try_into()
+        .map_err(|_| WireError::Malformed)?;
+    parse_public_key(&client)?;
+    Ok(client)
+}
+
+/// Check whether an 82- or 98-byte receiver hello is a well-formed client
+/// hello (`01 || valid P-256 point` plus one or two 16-byte tags) carrying the
+/// tag for `secret`.
 pub fn matches_receiver_hello(secret: &[u8; 32], request: &[u8]) -> bool {
     if request.len() != 82 && request.len() != 98 {
         return false;
@@ -191,6 +229,9 @@ pub fn matches_receiver_hello(secret: &[u8; 32], request: &[u8]) -> bool {
     let Ok(base): Result<&[u8; 66], _> = request[..66].try_into() else {
         return false;
     };
+    if base[0] != 1 || parse_public_key(&base[1..66]).is_err() {
+        return false;
+    }
     let tag = receiver_tag(secret, base);
     request[66..]
         .chunks_exact(16)
@@ -253,8 +294,9 @@ impl CentralHello {
 }
 
 /// Android/Sender side of the handshake: parse `01 || c` and reply with
-/// `02 || s || mac` plus the derived session. `incoming` may carry trailing
-/// receiver tags (66, 82 or 98 bytes); the caller checks those separately.
+/// `02 || s || mac` plus the derived session. `incoming` must be exactly 66
+/// (untagged), 82 (one receiver tag) or 98 (two tags) bytes with a `01` prefix
+/// and a valid P-256 public key; trailing garbage is rejected.
 pub fn make_hello(psk: &[u8], incoming: &[u8]) -> Result<([u8; 98], Session), WireError> {
     let secret = SecretKey::random(&mut OsRng);
     make_hello_with_secret(psk, incoming, &secret)
@@ -265,10 +307,7 @@ fn make_hello_with_secret(
     incoming: &[u8],
     secret: &SecretKey,
 ) -> Result<([u8; 98], Session), WireError> {
-    if incoming.len() < 66 || incoming[0] != 1 {
-        return Err(WireError::Malformed);
-    }
-    let client: [u8; 65] = incoming[1..66].try_into().map_err(|_| WireError::Malformed)?;
+    let client = parse_client_hello(incoming)?;
     let client_key = parse_public_key(&client)?;
     let server = encode_public_key(&secret.public_key());
     let shared = diffie_hellman(secret.to_nonzero_scalar(), client_key.as_affine());
@@ -305,16 +344,16 @@ pub struct Session {
 }
 
 impl Session {
-    fn from_keys(keys: DerivedKeys, central: bool) -> Self {
-        let (receive, send) = if central {
-            (keys.a2c, keys.c2a)
-        } else {
-            (keys.c2a, keys.a2c)
-        };
+    fn from_keys(mut keys: DerivedKeys, central: bool) -> Self {
+        let c2a = keys.c2a;
+        let a2c = keys.a2c;
+        let next = keys.next;
+        keys.zeroize();
+        let (receive, send) = if central { (a2c, c2a) } else { (c2a, a2c) };
         Self {
             receive,
             send,
-            next: keys.next,
+            next,
             next_receive: 0,
             next_send: 0,
             closed: false,
@@ -454,12 +493,20 @@ impl AudioSeal {
 
     /// Android -> Receiver seal (direction 1).
     pub fn android_sender(key: &[u8; 32]) -> Result<Self, WireError> {
-        Self::new(key, DIRECTION_ANDROID_TO_RECEIVER, DIRECTION_RECEIVER_TO_ANDROID)
+        Self::new(
+            key,
+            DIRECTION_ANDROID_TO_RECEIVER,
+            DIRECTION_RECEIVER_TO_ANDROID,
+        )
     }
 
     /// Receiver -> Android seal (direction 2).
     pub fn receiver(key: &[u8; 32]) -> Result<Self, WireError> {
-        Self::new(key, DIRECTION_RECEIVER_TO_ANDROID, DIRECTION_ANDROID_TO_RECEIVER)
+        Self::new(
+            key,
+            DIRECTION_RECEIVER_TO_ANDROID,
+            DIRECTION_ANDROID_TO_RECEIVER,
+        )
     }
 
     pub fn seal(&mut self, payload: &[u8]) -> Result<Vec<u8>, WireError> {
@@ -535,7 +582,11 @@ impl AudioSeal {
     /// Two-byte big-endian length for the first packet, then both packets.
     pub fn pair(first: &[u8], second: &[u8]) -> Result<Vec<u8>, WireError> {
         let size = 2 + first.len() + second.len();
-        if first.is_empty() || second.is_empty() || size > AUDIO_MAX || first.len() > u16::MAX as usize {
+        if first.is_empty()
+            || second.is_empty()
+            || size > AUDIO_MAX
+            || first.len() > u16::MAX as usize
+        {
             return Err(WireError::Malformed);
         }
         let mut out = Vec::with_capacity(size);
@@ -591,7 +642,11 @@ impl FrameReader {
         self.payload_target = 0;
     }
 
-    pub fn feed<F: FnMut(&[u8])>(&mut self, mut bytes: &[u8], mut deliver: F) -> Result<(), WireError> {
+    pub fn feed<F: FnMut(&[u8])>(
+        &mut self,
+        mut bytes: &[u8],
+        mut deliver: F,
+    ) -> Result<(), WireError> {
         while !bytes.is_empty() {
             if let Some(payload) = self.payload.as_mut() {
                 let need = self.payload_target - payload.len();
@@ -606,7 +661,8 @@ impl FrameReader {
             } else {
                 let need = 4 - self.header_len;
                 let take = need.min(bytes.len());
-                self.header[self.header_len..self.header_len + take].copy_from_slice(&bytes[..take]);
+                self.header[self.header_len..self.header_len + take]
+                    .copy_from_slice(&bytes[..take]);
                 self.header_len += take;
                 bytes = &bytes[take..];
                 if self.header_len == 4 {
