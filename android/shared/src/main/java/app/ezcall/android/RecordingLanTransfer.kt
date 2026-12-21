@@ -118,6 +118,13 @@ internal fun connectRecordingEndpoint(
     candidate.connect(endpoint, timing.connectTimeoutMs)
 }.isSuccess
 
+/** Validates a decoded one-use offer key and wipes it when the length is wrong. */
+internal fun validRecordingLanKey(key: ByteArray): Boolean {
+    if (key.size == 32) return true
+    key.fill(0)
+    return false
+}
+
 /** Wire offer for an authenticated LAN transfer of one recording. */
 internal data class RecordingLanOffer(
     val recordingId: String,
@@ -142,8 +149,8 @@ internal data class RecordingLanOffer(
             val recordingId = (packet.opt("recording") as? String)?.takeIf(recordingIdPattern::matches) ?: return null
             val bytes = packet.optLong("bytes")
             if (bytes !in 1..500_000_000L) return null
-            val key = runCatching { java.util.Base64.getDecoder().decode(packet.optString("key")) }.getOrNull()
-                ?.takeIf { it.size == 32 } ?: return null
+            // Validate endpoints before decoding the one-use key so no key bytes exist to leak on
+            // malformed offers.
             val array = packet.optJSONArray("endpoints") ?: return null
             if (array.length() !in 1..4) return null
             val endpoints = (0 until array.length()).map { index ->
@@ -153,6 +160,9 @@ internal data class RecordingLanOffer(
                 InetSocketAddress(host, port)
             }.distinct()
             if (endpoints.isEmpty()) return null
+            val key = runCatching { java.util.Base64.getDecoder().decode(packet.optString("key")) }.getOrNull()
+                ?: return null
+            if (!validRecordingLanKey(key)) return null
             return RecordingLanOffer(recordingId, bytes, key, endpoints)
         }
     }

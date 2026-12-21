@@ -195,8 +195,10 @@ private fun recordingStorageDirectory(context: Context): File =
 /**
  * Owns the app-private recording directory and its encrypted metadata index. Only finalized
  * recordings appear in the index. Finalization commits the index and renames the `.part` file in
- * one lock scope; startup recovery promotes a complete indexed `.part` left by a crash between
- * those two disk operations.
+ * one store-wide transition lock scope so `list()`/`clearAll()` cannot observe an indexed entry
+ * without its final file and prune it as an orphan; startup recovery promotes a complete indexed
+ * `.part` left by a crash between those two disk operations. Encrypted stream writes and closes
+ * use per-import/per-recording locks and happen outside that transition lock.
  */
 internal class RecordingStore internal constructor(
     storageDirectory: File,
@@ -248,7 +250,9 @@ internal class RecordingStore internal constructor(
         val ogg: OggOpusWriter,
         val encrypted: EncryptedRecordingOutputStream,
         internal var completed: Boolean = false,
-    )
+    ) {
+        internal val ioLock = Any()
+    }
 
     fun create(callId: String, number: String, name: String?, direction: String?, sim: Int?): ActiveRecording {
         val id = java.util.UUID.randomUUID().toString()
@@ -276,51 +280,58 @@ internal class RecordingStore internal constructor(
         }
     }
 
-    fun finish(active: ActiveRecording, durationMs: Long): RecordingMeta = synchronized(lock) {
-        if (active.completed) error("Recording is already finalized")
-        try {
-            active.ogg.finish()
-            active.encrypted.close()
-        } catch (error: Throwable) {
-            abortLocked(active)
-            throw error
+    fun finish(active: ActiveRecording, durationMs: Long): RecordingMeta {
+        synchronized(active.ioLock) {
+            if (active.completed) error("Recording is already finalized")
+            try {
+                active.ogg.finish()
+                active.encrypted.close()
+            } catch (error: Throwable) {
+                abortActive(active)
+                throw error
+            }
+            val meta = active.meta.copy(endedAt = System.currentTimeMillis(), durationMs = durationMs.coerceAtLeast(0L),
+                bytes = active.partFile.length())
+            // Commit the index and rename the .part file in the same lock scope so list()/clearAll()
+            // cannot observe an indexed entry without its final file and prune it as an orphan. The
+            // encrypted stream is already closed above, outside the store-wide transition lock.
+            val outcome: Result<RecordingMeta> = synchronized(lock) {
+                // Test seam: a process crash after this index commit leaves the complete .part for startup recovery.
+                val previous = try {
+                    readIndexOrThrow()
+                } catch (error: Throwable) {
+                    return@synchronized Result.failure(error)
+                }
+                val entries = previous.toMutableList().apply {
+                    removeAll { it.id == meta.id }
+                    add(meta)
+                }
+                try {
+                    writeIndex(entries)
+                } catch (error: Throwable) {
+                    return@synchronized Result.failure(error)
+                }
+                onIndexCommitted?.invoke()
+                if (!active.partFile.renameTo(active.finalFile)) {
+                    runCatching { writeIndex(previous) }
+                    return@synchronized Result.failure(IOException("Could not finalize recording file"))
+                }
+                val finalized = meta.copy(bytes = active.finalFile.length())
+                active.completed = true
+                Result.success(finalized)
+            }
+            return outcome.getOrElse { error ->
+                abortActive(active)
+                throw error
+            }
         }
-        val meta = active.meta.copy(endedAt = System.currentTimeMillis(), durationMs = durationMs.coerceAtLeast(0L),
-            bytes = active.partFile.length())
-        // Commit the index and rename the .part file in the same lock scope so list()/clearAll()
-        // cannot observe an indexed entry without its final file and prune it as an orphan.
-        val previous = try {
-            readIndexOrThrow()
-        } catch (error: Throwable) {
-            abortLocked(active)
-            throw error
-        }
-        val entries = previous.toMutableList().apply {
-            removeAll { it.id == meta.id }
-            add(meta)
-        }
-        try {
-            writeIndex(entries)
-        } catch (error: Throwable) {
-            abortLocked(active)
-            throw error
-        }
-        // Test seam: a process crash after this index commit leaves the complete .part for startup recovery.
-        onIndexCommitted?.invoke()
-        if (!active.partFile.renameTo(active.finalFile)) {
-            runCatching { writeIndex(previous) }
-            abortLocked(active)
-            throw IOException("Could not finalize recording file")
-        }
-        active.completed = true
-        meta.copy(bytes = active.finalFile.length())
     }
 
     fun abort(active: ActiveRecording) {
-        synchronized(lock) { abortLocked(active) }
+        synchronized(active.ioLock) { abortActive(active) }
     }
 
-    private fun abortLocked(active: ActiveRecording) {
+    private fun abortActive(active: ActiveRecording) {
         if (active.completed) return
         runCatching { active.ogg.finish() }
         runCatching { active.encrypted.close() }
@@ -350,22 +361,27 @@ internal class RecordingStore internal constructor(
         return partFile.isFile && isCompleteEncryptedRecording(partFile) && partFile.renameTo(finalFile)
     }
 
-    fun delete(id: String): Boolean = synchronized(lock) {
-        val entries = when (val state = loadIndex()) {
-            is IndexLoad.Loaded -> state.entries.toMutableList()
-            is IndexLoad.Missing -> mutableListOf()
-            is IndexLoad.Unreadable -> null
+    fun delete(id: String): Boolean {
+        val removed = synchronized(lock) {
+            val entries = when (val state = loadIndex()) {
+                is IndexLoad.Loaded -> state.entries.toMutableList()
+                is IndexLoad.Missing -> mutableListOf()
+                is IndexLoad.Unreadable -> null
+            }
+            val removed = entries?.removeAll { it.id == id } ?: false
+            finalFile(id).delete()
+            if (removed) writeIndex(entries!!)
+            removed
         }
-        val removed = entries?.removeAll { it.id == id } ?: false
-        finalFile(id).delete()
-        if (removed) {
-            writeIndex(entries!!)
-            notifyChanged()
-        }
-        removed
+        if (removed) notifyChanged()
+        return removed
     }
 
-    /** Removes every local recording, for example when the Receiver forgets the Sending phone. */
+    /**
+     * Removes every local recording, for example when the Receiver forgets the Sending phone.
+     * Callers must stop/abort active imports and wait for their I/O tasks to drain first; the
+     * Receiver does this on the recording worker before clearing.
+     */
     fun clearAll() {
         synchronized(lock) {
             directory.listFiles()?.forEach { file ->
@@ -395,7 +411,10 @@ internal class RecordingStore internal constructor(
         val finalFile: File,
         val output: EncryptedRecordingOutputStream,
         internal var completed: Boolean = false,
-    )
+        internal var aborted: Boolean = false,
+    ) {
+        internal val ioLock = Any()
+    }
 
     /** Opens a local encrypted file for a recording downloaded from the paired Sender. */
     fun beginImport(meta: RecordingMeta): ActiveImport {
@@ -413,15 +432,17 @@ internal class RecordingStore internal constructor(
     }
 
     fun appendImport(active: ActiveImport, bytes: ByteArray) {
-        synchronized(lock) {
-            check(!active.completed) { "Recording import is already finalized" }
+        // Encryption and the buffered file write are serialized only with this import's own
+        // finalize/abort, never with the store-wide index transition lock or other imports.
+        synchronized(active.ioLock) {
+            check(!active.completed && !active.aborted) { "Recording import is already finalized" }
             active.output.write(bytes)
         }
     }
 
     fun finishImport(active: ActiveImport): RecordingMeta {
-        val result = synchronized(lock) {
-            if (active.completed) error("Recording import is already finalized")
+        val result = synchronized(active.ioLock) {
+            if (active.completed || active.aborted) error("Recording import is already finalized")
             try {
                 active.output.close()
             } catch (error: Throwable) {
@@ -430,46 +451,52 @@ internal class RecordingStore internal constructor(
             }
             val meta = active.meta.copy(bytes = active.partFile.length(), endedAt = active.meta.endedAt.takeIf { it > 0 }
                 ?: System.currentTimeMillis())
-            val previous = try {
-                readIndexOrThrow()
-            } catch (error: Throwable) {
+            val outcome: Result<RecordingMeta> = synchronized(lock) {
+                val previous = try {
+                    readIndexOrThrow()
+                } catch (error: Throwable) {
+                    return@synchronized Result.failure(error)
+                }
+                val entries = previous.toMutableList().apply {
+                    removeAll { it.id == meta.id }
+                    add(meta)
+                }
+                try {
+                    writeIndex(entries)
+                } catch (error: Throwable) {
+                    return@synchronized Result.failure(error)
+                }
+                if (active.finalFile.exists() || !active.partFile.renameTo(active.finalFile)) {
+                    runCatching { writeIndex(previous) }
+                    return@synchronized Result.failure(IOException("Could not finalize downloaded recording"))
+                }
+                val finalized = meta.copy(bytes = active.finalFile.length())
+                active.completed = true
+                activeImports.remove(meta.id)
+                Result.success(finalized)
+            }
+            outcome.getOrElse { error ->
                 abortImportLocked(active)
                 throw error
             }
-            val entries = previous.toMutableList().apply {
-                removeAll { it.id == meta.id }
-                add(meta)
-            }
-            try {
-                writeIndex(entries)
-            } catch (error: Throwable) {
-                abortImportLocked(active)
-                throw error
-            }
-            if (active.finalFile.exists() || !active.partFile.renameTo(active.finalFile)) {
-                runCatching { writeIndex(previous) }
-                abortImportLocked(active)
-                throw IOException("Could not finalize downloaded recording")
-            }
-            active.completed = true
-            activeImports.remove(meta.id)
-            meta.copy(bytes = active.finalFile.length())
         }
         notifyChanged()
         return result
     }
 
     fun abortImport(active: ActiveImport) {
-        synchronized(lock) { abortImportLocked(active) }
+        synchronized(active.ioLock) { abortImportLocked(active) }
     }
 
+    /** Requires [ActiveImport.ioLock]. Keeps the id reserved until close and delete complete. */
     private fun abortImportLocked(active: ActiveImport) {
-        if (active.completed) return
-        activeImports.remove(active.meta.id)
+        if (active.completed || active.aborted) return
+        active.aborted = true
         runCatching { active.output.close() }
         runCatching { active.partFile.delete() }
         // A finalized file is only created by this import inside finishImport's lock scope; an
         // existing pre-finalized file is refused in beginImport and never deleted here.
+        synchronized(lock) { activeImports.remove(active.meta.id) }
     }
 
     private fun openEncryptedPart(partFile: File): EncryptedRecordingOutputStream {

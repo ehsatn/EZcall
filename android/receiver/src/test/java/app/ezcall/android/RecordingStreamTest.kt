@@ -1,7 +1,9 @@
 package app.ezcall.android
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -60,6 +62,27 @@ class RecordingStreamTest {
         stream.close()
         assertEquals(2, sink.closes)
         assertEquals(expected, sink.bytes.size())
+    }
+
+    @Test
+    fun failedSinkCloseRejectsWritesAndFlushesAndRetryOnlyClosesSink() {
+        val sink = TrackingSink(failCloseTimes = 1)
+        val stream = EncryptedRecordingOutputStream(sink, key)
+        stream.write(byteArrayOf(1, 2, 3, 4, 5))
+        assertTrue(runCatching { stream.close() }.isFailure)
+        assertEquals(1, sink.closes)
+        val writtenAtClose = sink.bytes.toByteArray()
+
+        assertTrue("write must be rejected after close started", runCatching { stream.write(byteArrayOf(6, 7)) }.isFailure)
+        assertTrue("single-byte write must be rejected after close started", runCatching { stream.write(8) }.isFailure)
+        assertTrue("flush must be rejected after close started", runCatching { stream.flush() }.isFailure)
+        assertArrayEquals("rejected writes must not reach the sink", writtenAtClose, sink.bytes.toByteArray())
+
+        stream.close()
+        assertEquals(2, sink.closes)
+        assertArrayEquals("retried close must not drop or duplicate final bytes", writtenAtClose, sink.bytes.toByteArray())
+        stream.close()
+        assertEquals(2, sink.closes)
     }
 
     @Test

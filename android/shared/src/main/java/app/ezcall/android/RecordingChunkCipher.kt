@@ -72,7 +72,7 @@ internal class EncryptedRecordingOutputStream(
     private val buffer = ByteArray(RecordingChunkCipher.CHUNK_BYTES)
     private var used = 0
     private var index = 0
-    private var closed = false
+    private var writeClosed = false
     private var flushed = false
     private var sinkClosed = false
 
@@ -81,13 +81,13 @@ internal class EncryptedRecordingOutputStream(
     }
 
     override fun write(value: Int) {
-        ensureOpen()
+        ensureWritable()
         buffer[used++] = value.toByte()
         if (used == buffer.size) flushChunk()
     }
 
     override fun write(bytes: ByteArray, offset: Int, length: Int) {
-        ensureOpen()
+        ensureWritable()
         require(offset >= 0 && length >= 0 && offset + length <= bytes.size)
         var position = offset
         var remaining = length
@@ -112,39 +112,39 @@ internal class EncryptedRecordingOutputStream(
     }
 
     override fun flush() {
-        ensureOpen()
-        // Do not emit a short chunk on flush; finish() emits the final partial chunk.
+        ensureWritable()
+        // Do not emit a short chunk on flush; close() emits the final partial chunk.
         sink.flush()
     }
 
     override fun close() {
-        if (closed) return
-        // Emit the final partial chunk at most once; a failed sink close stays retryable.
+        // Once closing starts no more bytes may enter the stream, even if sink.close() must be
+        // retried. The final partial chunk is still emitted at most once.
+        writeClosed = true
         if (!flushed) {
             try {
                 flushChunk()
                 flushed = true
             } catch (error: Throwable) {
+                flushed = true
                 runCatching { sink.close() }
                 sinkClosed = true
-                closed = true
                 throw error
             }
         }
+        if (sinkClosed) return
         try {
-            if (!sinkClosed) {
-                sink.close()
-                sinkClosed = true
-            }
-            closed = true
+            sink.close()
+            sinkClosed = true
         } catch (error: Throwable) {
-            // Keep closed=false so a later close() retries only sink.close(), never the final chunk.
+            // Keep sinkClosed=false so a later close() retries only sink.close(), never the final
+            // chunk or any newly written bytes; writes and flushes are already rejected.
             throw error
         }
     }
 
-    private fun ensureOpen() {
-        check(!closed) { "Recording stream is closed" }
+    private fun ensureWritable() {
+        check(!writeClosed) { "Recording stream is closed" }
     }
 }
 

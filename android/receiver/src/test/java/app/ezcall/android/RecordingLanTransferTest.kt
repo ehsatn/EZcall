@@ -3,7 +3,9 @@ package app.ezcall.android
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -37,6 +39,27 @@ class RecordingLanTransferTest {
         assertEquals(offer.endpoints, parsed.endpoints)
         wire.put("bytes", 0)
         assertEquals(null, RecordingLanOffer.read(wire))
+    }
+
+    @Test
+    fun malformedOfferEndpointsAndKeyAreRejectedAndShortKeyIsWiped() {
+        fun wire() = RecordingLanOffer(
+            recordingId = "00000000-0000-0000-0000-000000000004",
+            bytes = 12_345,
+            key = ByteArray(32) { it.toByte() },
+            endpoints = listOf(java.net.InetSocketAddress("192.168.1.5", 49152)),
+        ).write(org.json.JSONObject())
+
+        val badEndpoints = wire().put("endpoints", org.json.JSONArray())
+        assertNull(RecordingLanOffer.read(badEndpoints))
+
+        val shortKey = java.util.Base64.getEncoder().encodeToString(ByteArray(16) { 9 })
+        assertNull(RecordingLanOffer.read(wire().put("key", shortKey)))
+        assertNull(RecordingLanOffer.read(wire().put("key", "not-base64")))
+
+        val decoded = ByteArray(16) { 7 }
+        assertFalse(validRecordingLanKey(decoded))
+        assertTrue("invalid decoded key must be zeroized", decoded.all { it == 0.toByte() })
     }
 
     @Test

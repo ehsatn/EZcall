@@ -4,7 +4,7 @@ import app.ezcall.android.RecordingTransferPolicy
 import app.ezcall.android.saturatingAdd
 import app.ezcall.android.saturatingSub
 
-/** Time budget for a recording download from request offer through LAN bytes. */
+/** Time budget for a recording download from the fetch request through LAN bytes. */
 internal object RecordingDownloadPolicy {
     /** Waiting for the Sender's LAN offer (or a transfer error) after the fetch request. */
     const val WAIT_TIMEOUT_MS = RecordingTransferPolicy.OFFER_WAIT_MS
@@ -12,13 +12,13 @@ internal object RecordingDownloadPolicy {
     /** A transfer that makes no byte progress for this long is abandoned. */
     const val IDLE_TIMEOUT_MS = RecordingTransferPolicy.IDLE_STALL_MS
 
-    /** Generous base allowance once LAN transfer begins. */
+    /** Generous base allowance from the fetch request once LAN transfer begins. */
     const val BASE_TRANSFER_MS = RecordingTransferPolicy.BASE_TRANSFER_MS
 
     /** Additional allowance scaled by recording size at roughly 512 KiB/s. */
     const val PER_MIB_MS = RecordingTransferPolicy.PER_MIB_MS
 
-    /** Upper bound for any single download, regardless of progress or size. */
+    /** Upper bound for any single download from fetch through progress, regardless of size. */
     const val MAX_TRANSFER_MS = RecordingTransferPolicy.MAX_TRANSFER_MS
 
     private const val MIB = 1024L * 1024L
@@ -35,9 +35,11 @@ internal object RecordingDownloadPolicy {
 }
 
 /**
- * Deadline state for one download stage. Progress extends the idle window, while the overall
- * deadline remains fixed from [startedAt] so a slow-but-active transfer is still bounded. All
- * arithmetic saturates so extreme clock values or negative elapsed time cannot wrap deadlines.
+ * Deadline state for one download stage. [startedAt] is the original `recording_fetch` time, so
+ * the offer wait and transfer share one overall budget. Progress extends the idle window (which
+ * starts when the offer/import becomes active), while the overall deadline stays fixed at
+ * [startedAt] so a slow-but-active transfer is still bounded. All arithmetic saturates so extreme
+ * clock values or negative elapsed time cannot wrap deadlines.
  */
 internal data class RecordingDownloadClock(
     val startedAt: Long,

@@ -29,22 +29,30 @@ import com.google.android.material.progressindicator.CircularProgressIndicator
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
  * Lists recordings recorded on the paired Sending phone. Downloads only happen over a direct
  * authenticated Wi-Fi connection and are stored in this phone's encrypted RecordingStore.
  */
 internal class ReceiverRecordingsActivity : AppCompatActivity() {
-    private val state get() = ReceiverState
     private val store by lazy { RecordingStore.get(applicationContext) }
+    private val worker = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "ezcall-receiver-recordings-ui").apply { isDaemon = true }
+    }
+    private val state get() = ReceiverState
     private var content: LinearLayout? = null
     private var toolbar: MaterialToolbar? = null
     private var player: MediaPlayer? = null
     private var source: MediaDataSource? = null
     private var playingId: String? = null
     private var loadingPlayerId: String? = null
+    private var localRecordings: List<RecordingMeta> = emptyList()
+    private var localLoaded = false
+    private var localReloadGeneration = 0L
+    private var playbackGeneration = 0L
     private val stateListener = { render() }
-    private val storeListener = { runOnUiThread { if (!isDestroyed) render() } }
+    private val storeListener = { runOnUiThread { if (!isDestroyed) reloadLocal() } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -80,6 +88,7 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
         if (state.connected && state.recordingSupported && !state.recordingsLoading) {
             ReceiverService.current?.refreshRecordings()
         }
+        reloadLocal()
         render()
     }
 
@@ -90,10 +99,31 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        stopPlayback()
+        worker.shutdown()
+        super.onDestroy()
+    }
+
+    private fun reloadLocal() {
+        val generation = ++localReloadGeneration
+        runCatching {
+            worker.execute {
+                val loaded = runCatching { store.list() }.getOrDefault(emptyList())
+                runOnUiThread {
+                    if (isDestroyed || generation != localReloadGeneration) return@runOnUiThread
+                    localRecordings = loaded
+                    localLoaded = true
+                    render()
+                }
+            }
+        }
+    }
+
     private fun render() {
         val view = content ?: return
         view.removeAllViews()
-        val local = store.list()
+        val local = localRecordings
         if (playingId != null && local.none { it.id == playingId }) stopPlayback()
         val connected = state.connected
         view.addView(label(getString(R.string.r_recordings_detail), M.attr.colorOnSurfaceVariant, 14), fullWidth(bottom = 12))
@@ -109,7 +139,7 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
         (state.recordingsError ?: state.recordingDownloadError)?.takeIf { it.isNotBlank() }?.let { error ->
             view.addView(label(error, androidx.appcompat.R.attr.colorError, 14), fullWidth(bottom = 10))
         }
-        if (state.recordingsLoading) {
+        if (state.recordingsLoading || !localLoaded) {
             view.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -131,7 +161,9 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
             if (meta.id !in merged) merged[meta.id] = meta to false
         }
         if (merged.isEmpty()) {
-            view.addView(label(getString(R.string.r_recordings_empty), M.attr.colorOnSurfaceVariant, 14), fullWidth(top = 8))
+            if (localLoaded) {
+                view.addView(label(getString(R.string.r_recordings_empty), M.attr.colorOnSurfaceVariant, 14), fullWidth(top = 8))
+            }
             return
         }
         val dateFormat = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
@@ -192,11 +224,39 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
             return
         }
         stopPlayback()
+        val generation = ++playbackGeneration
+        loadingPlayerId = meta.id
+        render()
+        val queued = runCatching {
+            worker.execute {
+                val opened = runCatching { store.dataSource(meta.id) }
+                runOnUiThread {
+                    if (isDestroyed || generation != playbackGeneration || loadingPlayerId != meta.id) {
+                        runCatching { opened.getOrNull()?.close() }
+                        return@runOnUiThread
+                    }
+                    val data = opened.getOrNull()
+                    if (data == null) {
+                        loadingPlayerId = null
+                        Toast.makeText(this, R.string.r_recordings_play_failed, Toast.LENGTH_SHORT).show()
+                        render()
+                        return@runOnUiThread
+                    }
+                    startPlayer(meta, data)
+                }
+            }
+        }
+        if (queued.isFailure && generation == playbackGeneration) {
+            loadingPlayerId = null
+            Toast.makeText(this, R.string.r_recordings_play_failed, Toast.LENGTH_SHORT).show()
+            render()
+        }
+    }
+
+    private fun startPlayer(meta: RecordingMeta, data: MediaDataSource) {
         val player = MediaPlayer()
-        val data = store.dataSource(meta.id)
         this.player = player
         this.source = data
-        loadingPlayerId = meta.id
         try {
             player.setAudioAttributes(AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -237,6 +297,7 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
     }
 
     private fun stopPlayback() {
+        playbackGeneration++
         playingId = null
         loadingPlayerId = null
         val active = player
@@ -257,9 +318,22 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
             .setNegativeButton(android.R.string.cancel, null)
             .setPositiveButton(R.string.r_recording_delete) { _, _ ->
                 if (playingId == meta.id || loadingPlayerId == meta.id) stopPlayback()
-                store.delete(meta.id)
-                if (!isDestroyed) render()
+                deleteLocal(meta)
             }.show()
+    }
+
+    private fun deleteLocal(meta: RecordingMeta) {
+        runCatching {
+            worker.execute {
+                runCatching { store.delete(meta.id) }
+                runOnUiThread {
+                    if (!isDestroyed) {
+                        reloadLocal()
+                        render()
+                    }
+                }
+            }
+        }
     }
 
     private fun label(value: String, attribute: Int, sizeSp: Int) = TextView(this).apply {

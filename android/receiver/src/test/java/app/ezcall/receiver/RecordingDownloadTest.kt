@@ -138,7 +138,7 @@ class RecordingDownloadTest {
     }
 
     @Test
-    fun progressTimestampUpdatesAfterAppend() {
+    fun progressUpdatesAfterAppendAndUsesActiveTimeForIdleWindow() {
         var now = 100L
         val download = RecordingDownload(
             generation = 1L,
@@ -155,6 +155,37 @@ class RecordingDownloadTest {
         now = 250L
         assertTrue(download.append(byteArrayOf(1)))
         assertEquals(250L, download.progressAt.get())
+    }
+
+    @Test
+    fun delayedOfferTransferSharesOverallDeadlineFromFetch() {
+        val fetchedAt = 1_000L
+        val offerAt = 31_000L
+        var now = offerAt
+        val download = RecordingDownload(
+            generation = 1L,
+            requestId = "request-delayed-offer",
+            meta = meta,
+            totalBytes = 1024L * 1024L,
+            cancelClient = {},
+            appendImport = {},
+            finishImport = { meta },
+            abortImport = {},
+            elapsed = { now },
+            startedAt = fetchedAt,
+            initialProgressAt = offerAt,
+        )
+        assertEquals(fetchedAt, download.startedAt)
+        assertEquals(offerAt, download.progressAt.get())
+        val clock = RecordingDownloadClock(download.startedAt, download.totalBytes, download.progressAt.get())
+        val progressed = clock.withProgress(fetchedAt + 49_000L)
+        assertFalse(progressed.expired(fetchedAt + 51_999L))
+        assertTrue("offer wait must count against the overall transfer deadline", progressed.expired(fetchedAt + 52_000L))
+
+        // The 30-second idle window starts at offer/active time, not at the fetch request.
+        val idle = RecordingDownloadClock(startedAt = 0L, totalBytes = 1024L * 1024L, lastProgressAt = 5_000L)
+        assertFalse(idle.expired(34_999L))
+        assertTrue(idle.expired(35_000L))
     }
 
     @Test

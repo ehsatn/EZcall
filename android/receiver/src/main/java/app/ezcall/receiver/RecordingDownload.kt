@@ -22,9 +22,10 @@ internal class RecordingDownload(
     private val finishImport: () -> RecordingMeta?,
     private val abortImport: () -> Unit,
     private val elapsed: () -> Long,
+    val startedAt: Long = elapsed(),
+    initialProgressAt: Long = elapsed(),
 ) {
-    val startedAt = elapsed()
-    val progressAt = AtomicLong(startedAt)
+    val progressAt = AtomicLong(initialProgressAt)
     private val lock = Any()
     @Volatile private var cancelled = false
     @Volatile private var finished = false

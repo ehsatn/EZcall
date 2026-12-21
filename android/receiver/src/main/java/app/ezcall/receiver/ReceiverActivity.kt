@@ -2373,8 +2373,15 @@ open class ReceiverActivity : AppCompatActivity() {
             .setMessage(R.string.r_remove_details)
             .setNegativeButton(R.string.ez_cancel, null).setDestructiveButton(R.string.ez_forget) { _, _ ->
                 val running = ReceiverService.current
-                if (running != null) running.forget()
-                else runCatching {
+                if (running != null) {
+                    running.forget { ok ->
+                        if (isDestroyed) return@forget
+                        if (ok) {
+                            statusOverride = null
+                            showSettings(false)
+                        } else render()
+                    }
+                } else runCatching {
                     clearStoredReceiverData(ReceiverVault(this), pairKey)
                 }.onSuccess {
                     RelayConnectionService.unregister(this)
