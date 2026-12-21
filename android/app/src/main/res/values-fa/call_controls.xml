@@ -28,4 +28,5 @@
     <string name="s_native_role_on">پیش‌فرض</string>
     <string name="s_native_open">باز کردن شماره‌گیر</string>
     <string name="s_native_swap">جابه‌جایی تماس‌ها</string>
+    <string name="s_native_record">ضبط تماس</string>
 </resources>

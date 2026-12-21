@@ -29,6 +29,20 @@ internal fun supportsHandsetAudioIsolation(sdk: Int = Build.VERSION.SDK_INT) = s
  * receiving phone microphone into it. This class encodes and decodes Opus and seals each packet for the BLE audio channel.
  */
 internal class CallAudio(private val context: Context, private val events: Events) {
+    /** Optional non-blocking tee for call recording. Implementations must never block the call path. */
+    interface PcmTap {
+        fun downlink(pcm: ByteArray)
+        fun uplink(pcm: ByteArray)
+    }
+
+    private data class RecordingTap(val callId: String, val sink: PcmTap)
+    @Volatile private var recordingTap: RecordingTap? = null
+
+    /** Enables the recording tee for one active call, or clears it with a null call id. */
+    fun setRecordingTap(callId: String?, sink: PcmTap?) {
+        recordingTap = if (callId != null && sink != null) RecordingTap(callId, sink) else null
+    }
+
     interface Events {
         fun onNumberSpoken(attempt: Int, readiness: Int, probe: GuidedNumber, value: Int?, available: Boolean)
         fun onAudioStatus(status: Status)
@@ -51,13 +65,30 @@ internal class CallAudio(private val context: Context, private val events: Event
     @Volatile var status = Status.NONE
         private set
 
-    internal class DownlinkPackets(payloadLimit: Int, supportsPairs: Boolean, media: CallMedia = CallMedia.GATT) {
+    internal class DownlinkPackets(
+        payloadLimit: Int,
+        supportsPairs: Boolean,
+        media: CallMedia = CallMedia.GATT,
+        highQuality: Boolean = false
+    ) {
         // Pair frames so each Bluetooth delivery can replenish 40 ms of playback.
-        val paired = supportsPairs && payloadLimit >= 96
-        val frameLimit = when {
-            paired -> minOf(96, (payloadLimit - 2) / 2)
-            media == CallMedia.COC -> minOf(96, payloadLimit)
-            else -> payloadLimit
+        val paired: Boolean
+        val frameLimit: Int
+        init {
+            if (highQuality && payloadLimit > 0) {
+                // Use enough bytes for 56 kbps Opus and only pair when two full frames still fit.
+                val target = minOf(HQ_FRAME_BYTES, payloadLimit)
+                val pairedLimit = (payloadLimit - 2) / 2
+                paired = supportsPairs && pairedLimit >= target
+                frameLimit = if (paired) minOf(target, pairedLimit) else target
+            } else {
+                paired = supportsPairs && payloadLimit >= 96
+                frameLimit = when {
+                    paired -> minOf(96, (payloadLimit - 2) / 2)
+                    media == CallMedia.COC -> minOf(96, payloadLimit)
+                    else -> payloadLimit
+                }
+            }
         }
         val maximumPayload get() = if (paired) 2 + 2 * frameLimit else frameLimit
         private var pending: ByteArray? = null
@@ -74,12 +105,18 @@ internal class CallAudio(private val context: Context, private val events: Event
         fun reset() {
             pending = null
         }
+
+        private companion object {
+            const val HQ_FRAME_BYTES = 210
+        }
     }
 
     private class Stream(val callId: String, val attempt: Int, val downlink: DownlinkPackets, val lanPcm: Boolean,
-                         val directOpus: Boolean, val preparedWifiReady: () -> Boolean, val liveGatt: Boolean) {
+                         val directOpus: Boolean, val preparedWifiReady: () -> Boolean, val liveGatt: Boolean,
+                         val recordable: Boolean) {
         val key = ByteArray(32).also(SecureRandom()::nextBytes)
         val seal = Wire.AudioSeal(key, Wire.AudioSeal.ANDROID_TO_IPHONE, Wire.AudioSeal.IPHONE_TO_ANDROID)
+        val recordingHalves = CallRecordingPcm.Halves()
         @Volatile var number: GuidedNumber? = null
         @Volatile var playing: GuidedNumber? = null
         var numberBank: GuidedVoice? = null
@@ -104,7 +141,8 @@ internal class CallAudio(private val context: Context, private val events: Event
     fun connect(launch: Boolean) = post { ensureLink(launch) }
 
     fun begin(callId: String, attempt: Int, payloadLimit: Int, media: CallMedia, supportsPairs: Boolean, normal: Boolean,
-              lanPcm: Boolean, calibration: Boolean = false, micTrial: Boolean = false, acoustic: Boolean = false,
+              lanPcm: Boolean, hqDownlink: Boolean = false,
+              calibration: Boolean = false, micTrial: Boolean = false, acoustic: Boolean = false,
               digital: Boolean = false, guidedCall: GuidedCall? = null,
               isolateHandset: Boolean = false, directOpus: Boolean = false,
               method: HandsetMethod = HandsetMethod.DEFAULT, sim: SimPath = SimPath.SYSTEM,
@@ -123,8 +161,10 @@ internal class CallAudio(private val context: Context, private val events: Event
             events.onAudioStopped(attempt, "Audio calibration timed out.", false)
             return@post
         } else null
-        stream = Stream(callId, attempt, DownlinkPackets(payloadLimit, supportsPairs, media), fastCapture,
+        stream = Stream(callId, attempt, DownlinkPackets(payloadLimit, supportsPairs, media, hqDownlink), fastCapture,
             directOpus, preparedWifiReady,
+            // The two calibration handlers rewrite PCM or play prompts and must never reach a recording.
+            recordable = !calibration && guidedCall == null && !digital && !acoustic,
             // A reduced handset level or OEM SIM path was verified only on the calibrated transport.
             liveGatt = media == CallMedia.COC && !calibration && !method.reduced && sim == SimPath.SYSTEM).also {
                 it.guidedCall = guidedCall
@@ -360,6 +400,7 @@ internal class CallAudio(private val context: Context, private val events: Event
         val active = payload.firstOrNull()?.toInt() ?: 0
         val injectionOpened = active and AudioBridge.UPLINK != 0
         val directOpus = synchronized(current) {
+            // libopus gives the same Opus bitstream on every transport, with fullband tuning and FEC.
             if (active and AudioBridge.DOWNLINK != 0) {
                 current.encoder = NativeCallOpus.openEncoderOrNull(current.downlink.frameLimit)
                     ?: runCatching { Opus.Encoder(current.downlink.frameLimit) }.getOrNull()
@@ -380,6 +421,7 @@ internal class CallAudio(private val context: Context, private val events: Event
 
     private fun encode(current: Stream, readiness: Int, pcm: ByteArray) {
         val raw = current.lanPcm && events.lanPcmReady()
+        var recordingFrame: ByteArray? = null
         val packets = synchronized(current) {
             if (!current.open || readiness == 0 || current.readiness != readiness) return
             val feedback = current.feedback
@@ -400,14 +442,19 @@ internal class CallAudio(private val context: Context, private val events: Event
             if (raw) {
                 current.capturedHalves.clear()
                 current.downlink.reset()
+                if (current.recordable) recordingFrame = current.recordingHalves.push(pcm)
                 listOf(pcm)
             } else {
                 val frame = if (current.lanPcm) current.capturedHalves.collect(pcm) ?: return else pcm
+                if (current.recordable) recordingFrame = frame
                 current.capturedDownlinkFrames++
                 val frames = runCatching { current.encoder?.encode(frame) }.getOrNull() ?: return
                 current.encodedDownlinkFrames += frames.size
                 current.downlink.pack(frames)
             }
+        }
+        recordingFrame?.let { frame ->
+            recordingTap?.takeIf { it.callId == current.callId }?.sink?.downlink(frame)
         }
         for (packet in packets) events.onAudioPacket(current.attempt, readiness, current.seal.seal(packet), raw)
     }
@@ -427,6 +474,11 @@ internal class CallAudio(private val context: Context, private val events: Event
             }
         }
         if (frames.isEmpty()) return
+        if (current.recordable) {
+            recordingTap?.takeIf { it.callId == current.callId }?.sink?.let { sink ->
+                for (frame in frames) sink.uplink(frame)
+            }
+        }
         val output = link?.output ?: return
         synchronized(output) {
             if (stream === current && current.activeReadiness == readiness && !current.uplinkExpired(receivedAt)) {

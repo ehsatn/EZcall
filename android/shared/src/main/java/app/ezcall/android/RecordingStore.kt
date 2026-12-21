@@ -1,0 +1,333 @@
+package app.ezcall.android
+
+import android.content.Context
+import android.media.MediaDataSource
+import android.util.AtomicFile
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.RandomAccessFile
+import java.security.SecureRandom
+import java.util.concurrent.CopyOnWriteArrayList
+import javax.crypto.Cipher
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+internal data class RecordingMeta(
+    val id: String,
+    val callId: String,
+    val number: String,
+    val name: String?,
+    val direction: String?,
+    val sim: Int?,
+    val startedAt: Long,
+    val endedAt: Long,
+    val durationMs: Long,
+    val bytes: Long,
+) {
+    fun label(): String = name?.takeIf { it.isNotBlank() } ?: number.takeIf { it.isNotBlank() } ?: "Unknown caller"
+}
+
+internal fun RecordingMeta.toWire(): JSONObject = JSONObject().apply {
+    put("recording", id)
+    put("call_id", callId)
+    put("number", number)
+    if (!name.isNullOrBlank()) put("name", name)
+    direction?.takeIf { it.isNotBlank() }?.let { put("direction", it) }
+    sim?.let { put("sim", it) }
+    put("started_at", startedAt)
+    put("ended_at", endedAt)
+    put("duration_ms", durationMs)
+    put("bytes", bytes)
+}
+
+/**
+ * Owns the app-private recording directory and its encrypted metadata index. Only finalized
+ * recordings appear in the index; an interrupted `.part` file is removed when the store next runs.
+ */
+internal class RecordingStore private constructor(context: Context) {
+    private val context = context.applicationContext
+    private val vault = RecordingVault(this.context)
+    private val directory = File(this.context.noBackupFilesDir, RecordingVault.DIR).also { it.mkdirs() }
+    private val indexFile = AtomicFile(File(directory, "index.ezidx"))
+    private val lock = Any()
+
+    init {
+        // Any abandoned partial recording cannot be trusted after a process crash.
+        runCatching { directory.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() } }
+    }
+
+    data class ActiveRecording(
+        val id: String,
+        val meta: RecordingMeta,
+        val partFile: File,
+        val finalFile: File,
+        val ogg: OggOpusWriter,
+        val encrypted: EncryptedRecordingOutputStream,
+    )
+
+    fun create(callId: String, number: String, name: String?, direction: String?, sim: Int?): ActiveRecording {
+        val id = java.util.UUID.randomUUID().toString()
+        val startedAt = System.currentTimeMillis()
+        val finalFile = File(directory, "$id.ezrec")
+        val partFile = File(directory, "$id.ezrec.part")
+        val encrypted = EncryptedRecordingOutputStream(partFile.outputStream().buffered(16 * 1024), vault.key())
+        val serial = SecureRandom().nextInt()
+        val ogg = OggOpusWriter(encrypted, serial)
+        return ActiveRecording(
+            id = id,
+            meta = RecordingMeta(id, callId, number.take(80), name?.take(160), direction, sim, startedAt, 0L, 0L, 0L),
+            partFile = partFile,
+            finalFile = finalFile,
+            ogg = ogg,
+            encrypted = encrypted,
+        )
+    }
+
+    fun finish(active: ActiveRecording, durationMs: Long): RecordingMeta? {
+        try {
+            active.ogg.finish()
+            active.encrypted.close()
+        } catch (error: Throwable) {
+            abort(active)
+            throw error
+        }
+        if (!active.partFile.renameTo(active.finalFile)) {
+            abort(active)
+            error("Could not finalize recording file")
+        }
+        val meta = active.meta.copy(endedAt = System.currentTimeMillis(), durationMs = durationMs.coerceAtLeast(0L),
+            bytes = active.finalFile.length())
+        synchronized(lock) {
+            val entries = readIndex().toMutableList()
+            entries.removeAll { it.id == meta.id }
+            entries.add(meta)
+            writeIndex(entries)
+        }
+        return meta
+    }
+
+    fun abort(active: ActiveRecording) {
+        runCatching { active.ogg.finish() }
+        runCatching { active.encrypted.close() }
+        runCatching { active.partFile.delete() }
+        runCatching { active.finalFile.delete() }
+    }
+
+    fun list(): List<RecordingMeta> = synchronized(lock) {
+        val entries = readIndex()
+        val existing = entries.filter { finalFile(it.id).exists() }
+        if (existing.size != entries.size) writeIndex(existing)
+        existing.sortedByDescending { it.startedAt }
+    }
+
+    fun delete(id: String): Boolean = synchronized(lock) {
+        val entries = readIndex().toMutableList()
+        val removed = entries.removeAll { it.id == id }
+        finalFile(id).delete()
+        if (removed) {
+            writeIndex(entries)
+            notifyChanged()
+        }
+        removed
+    }
+
+    fun fileFor(id: String): File = finalFile(id)
+
+    /** Opens a decrypted random-access view; the caller must close it. */
+    fun open(id: String): EncryptedRecordingFile {
+        val file = finalFile(id)
+        check(file.exists()) { "Recording is missing" }
+        return EncryptedRecordingFile(RandomAccessFile(file, "r"), vault.key())
+    }
+
+    fun dataSource(id: String): MediaDataSource = RecordingDataSource(this, id)
+
+    class ActiveImport(
+        val meta: RecordingMeta,
+        val partFile: File,
+        val finalFile: File,
+        val output: EncryptedRecordingOutputStream,
+    )
+
+    /** Opens a local encrypted file for a recording downloaded from the paired Sender. */
+    fun beginImport(meta: RecordingMeta): ActiveImport {
+        val id = meta.id
+        require(id.matches(Regex("[0-9a-fA-F-]{36}"))) { "Invalid recording id" }
+        val finalFile = File(directory, "$id.ezrec")
+        val partFile = File(directory, "$id.ezrec.part")
+        val output = EncryptedRecordingOutputStream(partFile.outputStream().buffered(16 * 1024), vault.key())
+        return ActiveImport(meta, partFile, finalFile, output)
+    }
+
+    fun appendImport(active: ActiveImport, bytes: ByteArray) {
+        active.output.write(bytes)
+    }
+
+    fun finishImport(active: ActiveImport): RecordingMeta? {
+        try {
+            active.output.close()
+        } catch (error: Throwable) {
+            abortImport(active)
+            throw error
+        }
+        if (!active.partFile.renameTo(active.finalFile)) {
+            abortImport(active)
+            error("Could not finalize downloaded recording")
+        }
+        val meta = active.meta.copy(bytes = active.finalFile.length(), endedAt = active.meta.endedAt.takeIf { it > 0 }
+            ?: System.currentTimeMillis())
+        synchronized(lock) {
+            val entries = readIndex().toMutableList()
+            entries.removeAll { it.id == meta.id }
+            entries.add(meta)
+            writeIndex(entries)
+        }
+        notifyChanged()
+        return meta
+    }
+
+    fun abortImport(active: ActiveImport) {
+        runCatching { active.output.close() }
+        runCatching { active.partFile.delete() }
+        runCatching { active.finalFile.delete() }
+    }
+
+    private fun finalFile(id: String): File {
+        require(id.matches(Regex("[0-9a-fA-F-]{36}"))) { "Invalid recording id" }
+        return File(directory, "$id.ezrec")
+    }
+
+    private fun readIndex(): List<RecordingMeta> {
+        if (!indexFile.baseFile.exists()) return emptyList()
+        return runCatching {
+            val stored = indexFile.readFully()
+            if (stored.isEmpty()) return emptyList()
+            val plain = openIndex(stored)
+            val array = JSONArray(String(plain, Charsets.UTF_8))
+            buildList {
+                for (i in 0 until array.length()) {
+                    val item = array.optJSONObject(i) ?: continue
+                    add(
+                        RecordingMeta(
+                            id = item.getString("id"),
+                            callId = item.optString("callId"),
+                            number = item.optString("number"),
+                            name = item.optString("name").takeIf { it.isNotBlank() },
+                            direction = item.optString("direction").takeIf { it.isNotBlank() },
+                            sim = item.optInt("sim", -1).takeIf { it >= 0 },
+                            startedAt = item.optLong("startedAt"),
+                            endedAt = item.optLong("endedAt"),
+                            durationMs = item.optLong("durationMs"),
+                            bytes = item.optLong("bytes"),
+                        )
+                    )
+                }
+            }
+        }.getOrElse { emptyList() }
+    }
+
+    private fun writeIndex(entries: List<RecordingMeta>) {
+        val array = JSONArray()
+        entries.forEach { meta ->
+            array.put(JSONObject().apply {
+                put("id", meta.id)
+                put("callId", meta.callId)
+                put("number", meta.number)
+                put("name", meta.name.orEmpty())
+                put("direction", meta.direction.orEmpty())
+                if (meta.sim != null) put("sim", meta.sim)
+                put("startedAt", meta.startedAt)
+                put("endedAt", meta.endedAt)
+                put("durationMs", meta.durationMs)
+                put("bytes", meta.bytes)
+            })
+        }
+        val plain = array.toString().toByteArray(Charsets.UTF_8)
+        val sealed = sealIndex(plain, vault.key())
+        val stream = indexFile.startWrite()
+        try {
+            stream.write(sealed)
+            indexFile.finishWrite(stream)
+        } catch (error: Throwable) {
+            indexFile.failWrite(stream)
+            throw error
+        }
+    }
+
+    private fun sealIndex(plain: ByteArray, key: SecretKey): ByteArray {
+        val nonce = ByteArray(12).also(SecureRandom()::nextBytes)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key, GCMParameterSpec(128, nonce))
+        val body = cipher.doFinal(plain)
+        return byteArrayOf(*INDEX_MAGIC.toByteArray(Charsets.US_ASCII), *nonce, *body)
+    }
+
+    private fun openIndex(stored: ByteArray): ByteArray {
+        require(stored.size >= IndexFormat.HEADER + 16) { "Recording index is incomplete" }
+        require(String(stored, 0, INDEX_MAGIC.length, Charsets.US_ASCII) == INDEX_MAGIC) { "Recording index magic mismatch" }
+        val nonce = stored.copyOfRange(INDEX_MAGIC.length, IndexFormat.HEADER)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, vault.key(), GCMParameterSpec(128, nonce))
+        return cipher.doFinal(stored, IndexFormat.HEADER, stored.size - IndexFormat.HEADER)
+    }
+
+    private object IndexFormat {
+        const val HEADER = 5 + 12
+    }
+
+    companion object {
+        private const val INDEX_MAGIC = "EZIX1"
+        private val listeners = CopyOnWriteArrayList<() -> Unit>()
+        @Volatile private var instance: RecordingStore? = null
+
+        fun readWire(packet: JSONObject): RecordingMeta? {
+            val id = (packet.opt("recording") as? String)?.takeIf { it.matches(Regex("[0-9a-fA-F-]{36}")) }
+                ?: return null
+            val startedAt = packet.optLong("started_at")
+            val durationMs = packet.optLong("duration_ms")
+            val bytes = packet.optLong("bytes")
+            if (startedAt <= 0 || durationMs !in 0..86_400_000L || bytes !in 0..1_000_000_000L) return null
+            return RecordingMeta(
+                id = id,
+                callId = packet.optString("call_id").take(40),
+                number = packet.optString("number").take(80),
+                name = packet.optString("name").takeIf { it.isNotBlank() }?.take(160),
+                direction = packet.optString("direction").takeIf { it.isNotBlank() }?.take(16),
+                sim = (packet.opt("sim") as? Int)?.takeIf { it >= 0 },
+                startedAt = startedAt,
+                endedAt = packet.optLong("ended_at").coerceAtLeast(startedAt),
+                durationMs = durationMs,
+                bytes = bytes,
+            )
+        }
+
+        fun get(context: Context): RecordingStore {
+            instance?.let { return it }
+            synchronized(this) {
+                instance?.let { return it }
+                return RecordingStore(context).also { instance = it }
+            }
+        }
+
+        fun addListener(listener: () -> Unit) { listeners.addIfAbsent(listener) }
+        fun removeListener(listener: () -> Unit) { listeners.remove(listener) }
+        fun notifyChanged() { listeners.forEach { it() } }
+    }
+}
+
+/** MediaDataSource that decrypts recording chunks on demand for MediaPlayer/MediaExtractor. */
+internal class RecordingDataSource(
+    private val store: RecordingStore,
+    private val id: String,
+) : MediaDataSource() {
+    private val reader = store.open(id)
+    private val size = reader.size.toInt()
+
+    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int =
+        reader.readAt(position, buffer, offset, size)
+
+    override fun getSize(): Long = reader.size
+
+    override fun close() = reader.close()
+}

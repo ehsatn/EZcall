@@ -1,0 +1,21 @@
+<resources>
+    <string name="r_recordings">ضبط تماس‌ها</string>
+    <string name="r_recordings_detail">ضبط‌های گوشی فرستندهٔ متصل. برای نگه‌داشتن نسخهٔ رمزنگاری‌شده روی این گوشی، آن‌ها را روی همان Wi-Fi دانلود کنید.</string>
+    <string name="r_recordings_empty">هنوز تماسی ضبط نشده است. از گوشی فرستنده یک تماس منتقل‌شده را ضبط کنید و سپس اینجا تازه‌سازی کنید.</string>
+    <string name="r_recordings_connect">برای دیدن ضبط‌های گوشی فرستنده، به آن وصل شوید.</string>
+    <string name="r_recordings_sender_update">برای دیدن ضبط تماس‌ها، ایزی‌کال را روی گوشی فرستنده به‌روز کنید.</string>
+    <string name="r_recordings_loading">در حال بارگذاری ضبط‌ها…</string>
+    <string name="r_recordings_failed">بارگذاری ضبط‌ها انجام نشد. دوباره تلاش کنید.</string>
+    <string name="r_recordings_refresh">تازه‌سازی</string>
+    <string name="r_recordings_download">دانلود</string>
+    <string name="r_recordings_downloading">در حال دانلود روی Wi-Fi…</string>
+    <string name="r_recordings_downloaded">دانلود شده</string>
+    <string name="r_recordings_on_sender">روی گوشی فرستنده — روی همان Wi-Fi دانلود کنید</string>
+    <string name="r_recordings_transfer_failed">انتقال انجام نشد. هر دو گوشی را روی یک Wi-Fi نگه دارید و دوباره تلاش کنید.</string>
+    <string name="r_recordings_play_failed">پخش این ضبط ممکن نشد.</string>
+    <string name="r_recording_play">پخش</string>
+    <string name="r_recording_stop">توقف</string>
+    <string name="r_recording_delete">حذف نسخه</string>
+    <string name="r_recording_delete_title">نسخهٔ دانلودشده حذف شود؟</string>
+    <string name="r_recording_delete_detail">نسخهٔ رمزنگاری‌شده از این گوشی حذف می‌شود. ضبط روی گوشی فرستنده باقی می‌ماند.</string>
+</resources>

@@ -26,5 +26,6 @@
     <string name="s_guide_choose_access">موارد اشتراک را انتخاب کنید.</string>
     <string name="s_guide_skip_audio">رد کردن صدای تماس</string>
     <string name="s_audio_unsupported_short">صدای دوطرفه به اندروید ۱۳ به‌بالا نیاز دارد.</string>
+    <string name="s_ui_recordings_tab">ضبط‌ها</string>
     <string name="s_qr_high_contrast">کد QR با کنتراست بالا</string>
 </resources>

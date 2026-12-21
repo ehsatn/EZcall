@@ -82,6 +82,11 @@ Messages are UTF-8 JSON objects. Times use Unix epoch milliseconds. Request IDs 
 | Receiver | `diagnostic_report` | Matching `id` and bounded `report` object. |
 | Receiver | `phone_tools_set` | `id`, `action`, and action-specific fields for opt-in phone/radio/Wi-Fi tools. |
 | Android | `phone_tools_result` | Matching `id`, `outcome` and action-specific result fields. |
+| Receiver | `recordings` | `id`. Requests the Sender's call recording metadata list when `capabilities.recordings` is true. |
+| Android | `recordings_batch` | `id`, `items` array of up to 100 recording metadata objects. Each has `recording` (UUID), `call_id`, `number`, optional `name`, `direction` and `sim`, `started_at`, `ended_at`, `duration_ms` and `bytes` (encrypted size on the Sender). |
+| Receiver | `recording_fetch` | `id`, `recording`. Requests one recording over a direct LAN transfer. |
+| Android | `recording_lan` | Matching `id`, `recording`, `bytes` (plaintext Ogg/Opus size), `key` (Base64 32-byte one-use transfer key) and `endpoints` (1–4 `{host, port}` private/link-local IPv4 TCP targets). |
+| Android | `recording_error` | Matching `id` and a bounded `message`; the recording is missing, the Sender cannot read it or the phones need the same Wi-Fi. |
 
 An SMS object has string `id`, `address`, `body`, numeric `date` and `direction` (`in` or `out`). A contact object has string `id`, `name` and string-array `numbers`. Call states are `ringing`, `active` and `ended` with one ID per observed call. An empty call address means the number was unavailable.
 
@@ -229,6 +234,10 @@ A sender advertises `sms_delete: true` only when the owner has enabled deletion 
 A Receiver advertises `sms_tombstones: "1"` in authenticated `ready` to receive confirmed deletions during sync. With SMS sharing enabled, the Sender can send `sms_deleted_batch` for the same snapshot `id` before `sync_end`. Each `ids` array has up to 100 lowercase hexadecimal SMS IDs, with a total of up to 5,000 IDs in the snapshot. Apply the deletions when committing that snapshot. Older Receivers receive no deletion batches.
 
 A sender advertising `call_decline_sms: true` accepts `call_decline_sms` with the ordinary SMS request ID, a ringing call ID in `call`, and the reply in `body`. The sender derives the recipient and SIM from the actual call. After the call is declined, the ordinary `sms_result` and `sms_status` messages report the reply's outcome. Reactions are ordinary SMS, using the same English action phrase and curly-quoted original message on both receivers.
+
+### Call recordings
+
+When the Sender advertises `capabilities.recordings: true`, an authenticated Receiver can request `recordings` and receive one `recordings_batch` containing the Sender's finalized recording metadata. A Receiver that wants a file sends `recording_fetch` with a request UUID and the recording UUID. The Sender opens the encrypted local recording and replies with `recording_lan` if it can bind a direct on-link Wi-Fi TCP endpoint; otherwise it replies `recording_error`. The offer carries a fresh random 32-byte key for this one transfer and private or link-local IPv4 endpoints only. The Receiver connects to an on-link endpoint, sends one `Wire.frame` containing an empty payload sealed with `Wire.smsLanSession(key, central=true)`, then reads `Wire.frame` records. Each record is one `session.open` payload containing up to 16 KiB of the plaintext Ogg/Opus file; the total plaintext is exactly `bytes`. Only the Receiver that requested the transfer can use that one-use key. On the Receiver, the downloaded plaintext is immediately written into the Receiver's own chunk-encrypted RecordingStore (AES-256-GCM with a Keystore-wrapped installation key); no recording is uploaded to the network relay or push services. If the phones are not on the same link-local/private Wi-Fi network the transfer does not start and the Receiver can retry later. A Sender must not send recording contents over the unauthenticated or internet relay channels.
 
 ### Scheduled SMS
 

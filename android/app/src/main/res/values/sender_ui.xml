@@ -27,4 +27,5 @@
     <string name="s_guide_choose_access">Choose what to share.</string>
     <string name="s_guide_skip_audio">Skip call audio</string>
     <string name="s_audio_unsupported_short">Two-way audio needs Android 13+.</string>
+    <string name="s_ui_recordings_tab">Recordings</string>
 </resources>

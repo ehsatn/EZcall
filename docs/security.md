@@ -35,6 +35,10 @@ Call control uses Android's answer-calls and phone permissions under the separat
 
 An onlooker who captures the live pairing QR obtains the pairing credential. Treat it like a password and unpair on Android if it is exposed. Separate session keys protect earlier captured traffic from later exposure of the pairing credential. Device access, Android battery policy, iOS background limits and intentional radio interference affect availability.
 
+### Call recording storage and LAN transfer
+
+The Sender can record an active relayed call only after the owner starts recording from the in-call screen. Frames are mixed from both call directions on a low-priority bounded queue; recording never blocks or delays live call audio. Recordings are written as chunked AES-256-GCM files in app-private `noBackupFilesDir`, with the data key wrapped by an Android Keystore key. Only an authenticated paired Receiver can list metadata (`recordings` request) and request a file (`recording_fetch`). A file transfer uses a fresh random one-use key and a direct authenticated TCP handshake over private/link-local Wi-Fi; the Receiver stores its own encrypted copy. Recordings are not included in diagnostics, reports, backups, push, or internet relays. Deleting a recording on the Sender or Receiver removes only that phone's copy; retention and consent are controlled by the phone owner. The owner must follow local call-recording consent rules before recording a conversation.
+
 ## Threat model for network services and radio exposure
 
 The Bluetooth link protects content between paired phones. The services and radio behavior below reveal metadata to other parties, and each section states what that party learns.

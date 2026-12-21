@@ -19,7 +19,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -37,6 +39,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.content.res.AppCompatResources
@@ -70,6 +73,8 @@ import com.google.android.material.textfield.TextInputLayout
 import com.google.android.material.textview.MaterialTextView
 import rikka.shizuku.Shizuku
 import app.ezcall.android.AudioSetupDiagnostics.ShizukuIssue
+import java.text.DateFormat
+import java.util.Date
 
 @SuppressLint("MissingPermission")
 class MainActivity : AppCompatActivity() {
@@ -120,6 +125,15 @@ class MainActivity : AppCompatActivity() {
     private var connectionIssue: Int? = null
     private var relayStarting = false
     private var relayBeforeStart: RelayState? = null
+    private val recordingStore by lazy { RecordingStore.get(applicationContext) }
+    private var recordingPlayer: MediaPlayer? = null
+    private var playingRecordingId: String? = null
+    private val recordingListener: () -> Unit = {
+        if (!isDestroyed && detail == null && page == Page.RECORDINGS) renderPage()
+    }
+    private val recordingStoreListener: () -> Unit = {
+        if (!isDestroyed && detail == null && page == Page.RECORDINGS) renderPage()
+    }
     private val startTimeout = Runnable {
         if (relayStarting) {
             relayStarting = false
@@ -446,6 +460,111 @@ class MainActivity : AppCompatActivity() {
         audioPanel = stack().also { content.addView(it, space()) }
     }
 
+    private fun renderRecordings() {
+        screenHeading(R.string.s_recordings, R.string.s_recordings_detail)
+        val entries = recordingStore.list()
+        if (entries.isEmpty()) {
+            content.addView(body(getString(R.string.s_recordings_empty)), space(top = 8))
+            return
+        }
+        val dateFormat = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+        entries.forEach { meta ->
+            val playing = playingRecordingId == meta.id
+            val detail = listOf(
+                dateFormat.format(Date(meta.startedAt)),
+                formatRecordingDuration(meta.durationMs),
+                android.text.format.Formatter.formatShortFileSize(this, meta.bytes),
+                getString(if (playing) R.string.s_recording_playing else R.string.s_recording_tap_to_play),
+            ).joinToString(" · ")
+            val actions = row().apply {
+                addView(textButton(getString(if (playing) R.string.s_recording_stop else R.string.s_recording_play)) {
+                    toggleRecordingPlayback(meta)
+                })
+                addView(textButton(getString(R.string.s_recording_delete)) { confirmDeleteRecording(meta) })
+            }
+            val card = surfaceCard(stack().apply {
+                addView(settingsRow(R.drawable.ic_recordings, meta.label(), detail) { toggleRecordingPlayback(meta) }.view)
+                addView(actions, space(top = 2))
+            })
+            content.addView(card, space(top = 12))
+        }
+    }
+
+    private fun toggleRecordingPlayback(meta: RecordingMeta) {
+        if (playingRecordingId == meta.id) {
+            stopRecordingPlayback()
+            renderPage()
+            return
+        }
+        stopRecordingPlayback()
+        val player = MediaPlayer()
+        recordingPlayer = player
+        try {
+            player.setAudioAttributes(AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build())
+            player.setDataSource(recordingStore.dataSource(meta.id))
+            player.setOnPreparedListener {
+                if (recordingPlayer === player) {
+                    playingRecordingId = meta.id
+                    runCatching { player.start() }
+                    if (!isDestroyed) renderPage()
+                }
+            }
+            player.setOnCompletionListener {
+                if (recordingPlayer === player) {
+                    stopRecordingPlayback()
+                    if (!isDestroyed) renderPage()
+                }
+            }
+            player.setOnErrorListener { _, _, _ ->
+                if (recordingPlayer === player) {
+                    stopRecordingPlayback()
+                    if (!isDestroyed) {
+                        Toast.makeText(this, R.string.s_recording_play_failed, Toast.LENGTH_SHORT).show()
+                        renderPage()
+                    }
+                }
+                true
+            }
+            player.prepareAsync()
+        } catch (_: Throwable) {
+            stopRecordingPlayback()
+            Toast.makeText(this, R.string.s_recording_play_failed, Toast.LENGTH_SHORT).show()
+            renderPage()
+        }
+    }
+
+    private fun stopRecordingPlayback() {
+        playingRecordingId = null
+        val player = recordingPlayer ?: return
+        recordingPlayer = null
+        runCatching { player.stop() }
+        runCatching { player.reset() }
+        runCatching { player.release() }
+    }
+
+    private fun confirmDeleteRecording(meta: RecordingMeta) {
+        ModalSheetBuilder(this).setTitle(R.string.s_recording_delete_title)
+            .setMessage(R.string.s_recording_delete_detail)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setPositiveButton(R.string.s_recording_delete) { _, _ ->
+                if (playingRecordingId == meta.id) stopRecordingPlayback()
+                recordingStore.delete(meta.id)
+                if (!isDestroyed) renderPage()
+            }.show()
+    }
+
+    private fun formatRecordingDuration(durationMs: Long): String {
+        val totalSeconds = (durationMs / 1000).coerceAtLeast(1)
+        val hours = totalSeconds / 3600
+        val minutes = totalSeconds % 3600 / 60
+        val seconds = totalSeconds % 60
+        return if (hours > 0) String.format(java.util.Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds)
+        else String.format(java.util.Locale.ROOT, "%d:%02d", minutes, seconds)
+    }
+
     private fun renderPage() {
         pendingForgetReceiver = null
         connectionPanel = null
@@ -527,6 +646,7 @@ class MainActivity : AppCompatActivity() {
                     sharingPanel = stack().also { content.addView(it, space(top = 12)) }
                 }
                 Page.AUDIO -> renderAudioPage()
+                Page.RECORDINGS -> renderRecordings()
             }
         }
         scroll.scrollTo(0, 0)
@@ -565,6 +685,8 @@ class MainActivity : AppCompatActivity() {
         runCatching { SenderSmsOutbox(this).arm() }
         RelayState.listener = ::render
         RelayState.callAudioListeners.add(callAudioNavigation)
+        RelayState.recordingListeners.add(recordingListener)
+        RecordingStore.addListener(recordingStoreListener)
         SenderTasks.listeners.add(taskListener)
         Shizuku.addBinderReceivedListener(shizukuConnected)
         Shizuku.addBinderDeadListener(shizukuDisconnected)
@@ -633,6 +755,9 @@ class MainActivity : AppCompatActivity() {
         stopReconnectSpin()
         if (RelayState.listener == ::render) RelayState.listener = null
         RelayState.callAudioListeners.remove(callAudioNavigation)
+        RelayState.recordingListeners.remove(recordingListener)
+        RecordingStore.removeListener(recordingStoreListener)
+        stopRecordingPlayback()
         SenderTasks.listeners.remove(taskListener)
         Shizuku.removeBinderReceivedListener(shizukuConnected)
         Shizuku.removeBinderDeadListener(shizukuDisconnected)
@@ -3200,7 +3325,8 @@ class MainActivity : AppCompatActivity() {
     private enum class Page(val menuId: Int, val title: Int, val icon: Int) {
         CONNECTION(R.id.sender_nav_connection, R.string.s_connection, R.drawable.ic_link),
         SHARING(R.id.sender_nav_sharing, R.string.s_ui_sharing_tab, R.drawable.ic_devices),
-        AUDIO(R.id.sender_nav_audio, R.string.s_ui_audio_tab, R.drawable.ic_headset)
+        AUDIO(R.id.sender_nav_audio, R.string.s_ui_audio_tab, R.drawable.ic_headset),
+        RECORDINGS(R.id.sender_nav_recordings, R.string.s_ui_recordings_tab, R.drawable.ic_recordings)
     }
 
     private enum class Detail(val title: Int) {

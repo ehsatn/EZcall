@@ -35,6 +35,10 @@ import app.ezcall.android.LanAudio
 import app.ezcall.android.LanPcm
 import app.ezcall.android.NativeCallOpus
 import app.ezcall.android.PairKey
+import app.ezcall.android.RecordingLanClient
+import app.ezcall.android.RecordingLanOffer
+import app.ezcall.android.RecordingMeta
+import app.ezcall.android.RecordingStore
 import app.ezcall.android.PcmCaptureClock
 import app.ezcall.android.SenderNetwork
 import app.ezcall.android.CALL_HISTORY_LIMIT
@@ -166,6 +170,12 @@ internal object ReceiverState {
     var microphoneAvailable = false
     var microphoneLive = false
     var lastCallAudio: AudioTestLog? = null
+    var recordingSupported = false
+    var recordings: List<RecordingMeta>? = null
+    var recordingsLoading = false
+    var recordingsError: String? = null
+    var recordingDownloadId: String? = null
+    var recordingDownloadError: String? = null
     fun changed() { listeners.toList().forEach { it() } }
 }
 
@@ -244,6 +254,11 @@ internal class ReceiverService : Service() {
     }
     private lateinit var vault: ReceiverVault
     private lateinit var key: PairKey
+    private var recordingsRequestId: String? = null
+    private var pendingDownloadRequestId: String? = null
+    private var pendingDownloadMeta: RecordingMeta? = null
+    private var pendingDownloadImport: RecordingStore.ActiveImport? = null
+    private var pendingDownloadClient: RecordingLanClient? = null
     private var link: BleReceiver? = null
     private var secret: ByteArray? = null
     private var enrolling = false
@@ -491,6 +506,10 @@ internal class ReceiverService : Service() {
 
     override fun onDestroy() {
         clearPreparedLanAudio()
+        pendingDownloadImport?.let { runCatching { RecordingStore.get(applicationContext).abortImport(it) } }
+        pendingDownloadImport = null
+        pendingDownloadClient?.close()
+        pendingDownloadClient = null
         closing = true
         updateCallPriority()
         snapshot?.prepared?.discard()
@@ -1191,6 +1210,14 @@ internal class ReceiverService : Service() {
                 if (!state.canWriteContacts) contactWrite?.let { finishContactWrite(it.first, "unconfirmed") }
                 val supportsPages = message.optBoolean("incremental_sync")
                 supportsSmsLan = message.opt(SmsLanSync.CAPABILITY) == true
+                state.recordingSupported = message.opt("recordings") == true
+                if (!state.recordingSupported) {
+                    state.recordingsLoading = false
+                    state.recordings = null
+                    state.recordingDownloadId = null
+                    state.recordingDownloadError = null
+                    recordingsRequestId = null
+                }
                 val workflow = message.optInt("sms_workflow") == 1
                 val workflowChanged = smsWorkflow != workflow
                 smsWorkflow = workflow
@@ -1422,6 +1449,9 @@ internal class ReceiverService : Service() {
                     show(messageText.ifEmpty { getString(R.string.r_call_audio_unavailable) }.take(250))
                 }
             }
+            "recordings_batch" -> receiveRecordings(id, message)
+            "recording_lan" -> receiveRecordingLan(id, message)
+            "recording_error" -> receiveRecordingError(id, message)
             "sync_lan", "sync_begin", "sms_batch", "sms_deleted_batch", "sms_unread_batch",
             "contacts_batch", "calls_batch", "sync_end", "error" -> receiveSyncControl(type, id, message)
             "unpair" -> if (runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)) {
@@ -1555,6 +1585,129 @@ internal class ReceiverService : Service() {
         val saved = updateData(data)
         Log.i("EzcallSms", "receiver live known=$known saved=$saved named=${sms.address.any(Char::isLetter)}")
         if (saved && !known && data.smsLocal.unread(sms)) alertSms(sms)
+    }
+
+    fun refreshRecordings() {
+        val current = state
+        if (!current.connected || !current.recordingSupported) {
+            current.recordingsError = getString(if (!current.connected) R.string.r_recordings_connect
+                else R.string.r_recordings_sender_update)
+            current.recordingsLoading = false
+            current.changed()
+            return
+        }
+        val id = UUID.randomUUID().toString()
+        recordingsRequestId = id
+        current.recordingsLoading = true
+        current.recordingsError = null
+        current.changed()
+        if (!send("recordings", id)) {
+            recordingsRequestId = null
+            current.recordingsLoading = false
+            current.recordingsError = getString(R.string.r_recordings_failed)
+            current.changed()
+        }
+    }
+
+    fun downloadRecording(meta: RecordingMeta) {
+        if (state.recordingDownloadId != null) return
+        if (!state.connected || !state.recordingSupported) {
+            state.recordingDownloadError = getString(R.string.r_recordings_connect)
+            state.changed()
+            return
+        }
+        val request = UUID.randomUUID().toString()
+        pendingDownloadRequestId = request
+        pendingDownloadMeta = meta
+        state.recordingDownloadId = meta.id
+        state.recordingDownloadError = null
+        state.changed()
+        if (!send("recording_fetch", request, JSONObject().put("recording", meta.id))) {
+            failRecordingDownload(getString(R.string.r_recordings_failed))
+        }
+    }
+
+    private fun receiveRecordings(id: String, message: JSONObject) {
+        if (id != recordingsRequestId) return
+        recordingsRequestId = null
+        state.recordingsLoading = false
+        val items = message.optJSONArray("items")
+        if (items == null || items.length() > 100) {
+            state.recordingsError = getString(R.string.r_recordings_failed)
+            state.changed()
+            return
+        }
+        val parsed = ArrayList<RecordingMeta>(items.length())
+        for (index in 0 until items.length()) {
+            val item = items.optJSONObject(index) ?: continue
+            RecordingStore.readWire(item)?.let(parsed::add)
+        }
+        state.recordings = parsed
+        state.recordingsError = null
+        state.changed()
+    }
+
+    private fun receiveRecordingError(id: String, message: JSONObject) {
+        if (id == recordingsRequestId) {
+            recordingsRequestId = null
+            state.recordingsLoading = false
+            state.recordingsError = senderNotice(message.optString("message", "Could not load recordings.").take(250))
+            state.changed()
+            return
+        }
+        if (id != pendingDownloadRequestId) return
+        failRecordingDownload(senderNotice(message.optString("message", "Could not transfer this recording.").take(250)))
+    }
+
+    private fun receiveRecordingLan(id: String, message: JSONObject) {
+        val meta = pendingDownloadMeta?.takeIf { id == pendingDownloadRequestId } ?: return
+        val offer = RecordingLanOffer.read(message)?.takeIf { it.recordingId == meta.id }
+        if (offer == null) {
+            failRecordingDownload(getString(R.string.r_recordings_transfer_failed))
+            return
+        }
+        val store = RecordingStore.get(applicationContext)
+        val imported = runCatching { store.beginImport(meta) }.getOrNull()
+        if (imported == null) {
+            failRecordingDownload(getString(R.string.r_recordings_transfer_failed))
+            return
+        }
+        pendingDownloadImport = imported
+        val client = RecordingLanClient(offer)
+        pendingDownloadClient = client
+        client.start(applicationContext, onChunk = { chunk ->
+            if (pendingDownloadImport === imported) store.appendImport(imported, chunk)
+        }, onFinished = { ok ->
+            val finished = if (ok && pendingDownloadImport === imported) {
+                runCatching { store.finishImport(imported) }.getOrNull() != null
+            } else {
+                runCatching { store.abortImport(imported) }
+                false
+            }
+            handler.post {
+                if (pendingDownloadImport === imported) {
+                    pendingDownloadImport = null
+                    pendingDownloadClient = null
+                    pendingDownloadRequestId = null
+                    pendingDownloadMeta = null
+                    state.recordingDownloadId = null
+                    state.recordingDownloadError = if (finished) null else getString(R.string.r_recordings_transfer_failed)
+                    state.changed()
+                }
+            }
+        })
+    }
+
+    private fun failRecordingDownload(message: String) {
+        pendingDownloadImport?.let { runCatching { RecordingStore.get(applicationContext).abortImport(it) } }
+        pendingDownloadImport = null
+        pendingDownloadClient?.close()
+        pendingDownloadClient = null
+        pendingDownloadRequestId = null
+        pendingDownloadMeta = null
+        state.recordingDownloadId = null
+        state.recordingDownloadError = message
+        state.changed()
     }
 
     private fun receiveSyncControl(type: String, id: String, packet: JSONObject) {

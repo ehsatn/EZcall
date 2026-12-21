@@ -169,4 +169,20 @@
     <string name="s_report_saved">گزارش ذخیره شد</string>
     <string name="s_report_save_failed">ذخیرهٔ گزارش انجام نشد</string>
     <string name="s_mic_trial_passed">صدای دوطرفه فقط در تست میکروفون تأیید شد. تنظیمی ذخیره نشد.</string>
+    <string name="s_recordings">ضبط تماس‌ها</string>
+    <string name="s_recordings_detail">ضبط‌ها به‌صورت رمزنگاری‌شده روی همین گوشی می‌مانند. فقط شما می‌توانید آن‌ها را پخش، خروجی بگیرید یا حذف کنید.</string>
+    <string name="s_recordings_empty">هنوز تماسی ضبط نشده است. وقتی صدای تماس به گوشی گیرنده منتقل می‌شود، از صفحهٔ تماس ضبط را شروع کنید.</string>
+    <string name="s_recording_play">پخش</string>
+    <string name="s_recording_stop">توقف</string>
+    <string name="s_recording_playing">در حال پخش</string>
+    <string name="s_recording_tap_to_play">برای پخش بزنید</string>
+    <string name="s_recording_delete">حذف</string>
+    <string name="s_recording_delete_title">حذف ضبط؟</string>
+    <string name="s_recording_delete_detail">این ضبط رمزنگاری‌شده از این گوشی حذف می‌شود و قابل بازگشت نیست.</string>
+    <string name="s_recording_play_failed">پخش این ضبط ممکن نشد.</string>
+    <string name="s_recording_unavailable">ضبط به صدای دوطرفهٔ فعال تماس روی این گوشی نیاز دارد.</string>
+    <string name="s_recording_failed">شروع ضبط ممکن نشد. فضای خالی را بررسی کنید و دوباره تلاش کنید.</string>
+    <string name="s_recording_busy">تماس دیگری در حال ضبط است. ابتدا آن را متوقف کنید.</string>
+    <string name="s_recording_missing">این ضبط دیگر روی گوشی نیست.</string>
+    <string name="s_recording_need_wifi">برای انتقال این ضبط، هر دو گوشی را به یک Wi-Fi وصل کنید.</string>
 </resources>

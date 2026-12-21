@@ -156,6 +156,10 @@ The helper checks its audio permissions and requires a unique telephony port for
 
 Compare all also saves the lowest-loss verified alternative with full mute and both direct paths absent. A route failure can try this alternative once within the existing retry budget before falling back to the system API or changing automatic mode. A locked mode rejects an alternative in another mode. Recalibration replaces or clears the backup. The saved variant is scoped to the same Android build, Receiver, mode and transport. On an active uplink, one near-silent frame per poll may be trimmed when the queue exceeds the transport reserve and the head is at least one reserve old. Startup buffering stays unchanged. Reports include `rx_channels` (1 or 2) and use `sim_path` values `system`, `rx`, `tx` and `both`. Update the push report validator before rollout.
 
+### Call recording
+
+Sender can record a relayed call after the owner taps **Record call** while two-way call audio is active on the Sending phone. The recording screen and the Sender's **Recordings** tab show encrypted local recordings and let the owner play or delete them. No audio is uploaded to EZcall; recordings are kept in app-private encrypted storage and excluded from backups. A paired Receiver can open **Settings → Call recordings** to list the Sender's recordings and download a copy over the same private Wi-Fi/hotspot link; Bluetooth is only used for the metadata and control messages. Call recording consent is the phone owner's responsibility; check local law before recording a conversation.
+
 ### Pezhvak audio test
 
 The Sender audio page and setup guide offer a single guided test. Start it, call the SIM from a third phone, and answer on the paired Receiver. Ask the caller to repeat each digit in Persian. Enter what you hear on the Receiver call keypad. The Sender verifies playback, the spoken reply and the keypad answer before saving a route. On success both sides hear a closing message. The user controls hangup.

@@ -1,0 +1,21 @@
+<resources>
+    <string name="r_recordings">Call recordings</string>
+    <string name="r_recordings_detail">Recordings from the linked Sender. Download them over the same Wi-Fi to keep an encrypted copy on this phone.</string>
+    <string name="r_recordings_empty">No call recordings yet. Record a relayed call from the Sending phone, then refresh here.</string>
+    <string name="r_recordings_connect">Connect to the Sending phone to load its recordings.</string>
+    <string name="r_recordings_sender_update">Update ezcall on the Sending phone to see its call recordings.</string>
+    <string name="r_recordings_loading">Loading recordings…</string>
+    <string name="r_recordings_failed">Could not load recordings. Try again.</string>
+    <string name="r_recordings_refresh">Refresh</string>
+    <string name="r_recordings_download">Download</string>
+    <string name="r_recordings_downloading">Downloading over Wi-Fi…</string>
+    <string name="r_recordings_downloaded">Downloaded</string>
+    <string name="r_recordings_on_sender">On Sending phone — download over the same Wi-Fi</string>
+    <string name="r_recordings_transfer_failed">Transfer failed. Keep both phones on the same Wi-Fi and try again.</string>
+    <string name="r_recordings_play_failed">Could not play this recording.</string>
+    <string name="r_recording_play">Play</string>
+    <string name="r_recording_stop">Stop</string>
+    <string name="r_recording_delete">Delete copy</string>
+    <string name="r_recording_delete_title">Delete downloaded copy?</string>
+    <string name="r_recording_delete_detail">This removes the encrypted copy from this phone. The recording stays on the Sending phone.</string>
+</resources>

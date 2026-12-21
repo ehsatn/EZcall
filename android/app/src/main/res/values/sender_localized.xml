@@ -169,4 +169,20 @@
     <string name="s_report_saved">Report saved</string>
     <string name="s_report_save_failed">Could not save report</string>
     <string name="s_mic_trial_passed">Two-way audio verified in the microphone test only. No setting was saved.</string>
+    <string name="s_recordings">Call recordings</string>
+    <string name="s_recordings_detail">Recordings stay encrypted on this phone. Only you can play, export or delete them.</string>
+    <string name="s_recordings_empty">No call recordings yet. Start a recording from the in-call screen while call audio is relayed to a receiving phone.</string>
+    <string name="s_recording_play">Play</string>
+    <string name="s_recording_stop">Stop</string>
+    <string name="s_recording_playing">Playing</string>
+    <string name="s_recording_tap_to_play">Tap to play</string>
+    <string name="s_recording_delete">Delete</string>
+    <string name="s_recording_delete_title">Delete recording?</string>
+    <string name="s_recording_delete_detail">This removes the encrypted recording from this phone. It cannot be undone.</string>
+    <string name="s_recording_play_failed">Could not play this recording.</string>
+    <string name="s_recording_unavailable">Recording needs active two-way call audio on this phone.</string>
+    <string name="s_recording_failed">Could not start recording. Check free storage and try again.</string>
+    <string name="s_recording_busy">Another call is being recorded. Stop it first.</string>
+    <string name="s_recording_missing">That recording is no longer on this phone.</string>
+    <string name="s_recording_need_wifi">Connect both phones to the same Wi-Fi to transfer this recording.</string>
 </resources>

@@ -145,6 +145,7 @@ internal class SenderDialerActivity : AppCompatActivity() {
             append("calls:").append(RelayState.handsetAudioCallId).append(':').append(service != null)
             append(':').append(route?.let { it.supportedRouteMask and CallAudioState.ROUTE_SPEAKER != 0 })
             append(':').append(anyActive)
+            append(":${RelayState.recordingCallId}:${RelayState.recordingAvailableCallId}:${RelayState.recordingMessage}")
             live.entries.sortedBy { it.key.stateCompat != Call.STATE_RINGING }.forEach { (call, id) ->
                 append('|').append(id).append(':').append(call.stateCompat)
                 append(':').append(call.details.can(Call.Details.CAPABILITY_HOLD))
@@ -398,6 +399,9 @@ internal class SenderDialerActivity : AppCompatActivity() {
                 start()
             })
         }
+        RelayState.recordingMessage?.takeIf { it.isNotBlank() }?.let { message ->
+            text(message)
+        }
         when (call.stateCompat) {
             Call.STATE_RINGING -> {
                 button(R.string.s_native_answer, primary = true, tag = "answer:$id") { call.answerAudio() }
@@ -441,6 +445,15 @@ internal class SenderDialerActivity : AppCompatActivity() {
                     }
                 }
                 if (call.stateCompat == Call.STATE_ACTIVE) button(R.string.s_native_keypad, tag = "keypad:$id") { openKeypad(call) }
+                if (call.stateCompat == Call.STATE_ACTIVE &&
+                    (RelayState.recordingCallId == id || RelayState.recordingAvailableCallId == id)) {
+                    val address = call.details.handle?.takeIf { it.scheme == "tel" }?.schemeSpecificPart.orEmpty()
+                    val name = SenderInCallService.callerName(this, call)
+                    val record = toggle(R.string.s_native_record, "record:$id") {
+                        RelayService.toggleCallRecording(id, address, name)
+                    }
+                    setToggle(record, RelayState.recordingCallId == id)
+                }
                 button(R.string.s_native_end, tag = "end:$id") { call.disconnect() }
             }
         }

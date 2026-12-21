@@ -29,4 +29,5 @@
     <string name="s_native_role_on">Default</string>
     <string name="s_native_open">Open dial pad</string>
     <string name="s_native_swap">Swap calls</string>
+    <string name="s_native_record">Record call</string>
 </resources>

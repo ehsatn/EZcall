@@ -1943,6 +1943,9 @@ open class ReceiverActivity : AppCompatActivity() {
                     opensPage = true, click = ::openAutofillSettings).apply {
                     updateDetail(getString(R.string.r_sms_autofill_detail))
                 })
+                addView(SettingRow(R.drawable.ic_recordings, getString(R.string.r_recordings), opensPage = true) {
+                    startActivity(Intent(this@ReceiverActivity, ReceiverRecordingsActivity::class.java))
+                }.apply { updateDetail(getString(R.string.r_recordings_detail)) })
             }, fullWidth(top = 6, bottom = 18))
             addView(pairedSettings, fullWidth(bottom = 18))
             addView(settingsHeading(R.string.ez_section_advanced), fullWidth())
