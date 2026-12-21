@@ -206,6 +206,115 @@ internal sealed interface SenderHotspotAction {
     data class Advertise(val offer: HotspotOffer) : SenderHotspotAction
 }
 
+internal enum class LocalHotspotCallPhase { IDLE, RINGING, DIALING, ACTIVE }
+
+internal data class SenderHotspotDemand(
+    val stopped: Boolean = false,
+    val manuallySuppressed: Boolean = false,
+    val configured: Boolean = false,
+    val capableReceiver: Boolean = false,
+    val preferredReceiver: Boolean = false,
+    val callPhase: LocalHotspotCallPhase = LocalHotspotCallPhase.IDLE,
+    val holdActive: Boolean = false,
+    val outageRetained: Boolean = false,
+) {
+    override fun toString() =
+        "SenderHotspotDemand(stopped=$stopped, suppressed=$manuallySuppressed, configured=$configured, " +
+            "capable=$capableReceiver, preferred=$preferredReceiver, call=$callPhase, hold=$holdActive, " +
+            "outage=$outageRetained)"
+}
+
+/** Pure demand policy: no automatic hotspot for an idle link, only calls, bounded holds or outage grace. */
+internal object SenderHotspotPolicy {
+    fun wanted(demand: SenderHotspotDemand): Boolean {
+        if (demand.stopped || demand.manuallySuppressed || !demand.configured) return false
+        if (demand.holdActive && demand.capableReceiver) return true
+        if (demand.callPhase == LocalHotspotCallPhase.IDLE) return false
+        if (demand.capableReceiver && demand.preferredReceiver) return true
+        return demand.outageRetained
+    }
+}
+
+/** Bounded timer helper so a clamp longer than 60 seconds reschedules from the controller's next wake time. */
+internal object LocalHotspotRetryTiming {
+    const val MAX_SCHEDULE_MS = 60_000L
+
+    fun clampedDelay(now: Long, at: Long): Long =
+        (at - now).coerceAtLeast(0L).coerceAtMost(MAX_SCHEDULE_MS)
+
+    fun stillPending(now: Long, nextWakeAt: Long?): Boolean = nextWakeAt != null && nextWakeAt > now
+}
+
+/** Derives manual-network hotspot suppression from the latest reported state, with a pending command override. */
+internal object SenderHotspotSuppression {
+    fun suppressed(pendingCommand: Boolean?, reportedHotspot: Boolean?): Boolean =
+        pendingCommand ?: (reportedHotspot == true)
+}
+
+internal enum class SenderHotspotHealth { HEALTHY, WAITING, STOPPED }
+
+/** Health probe validates the reservation, Wi-Fi radio and hotspot interface address, not just a non-null handle. */
+internal object SenderHotspotHealthPolicy {
+    const val MISSING_INTERFACE_LIMIT = 2
+
+    fun check(reservationPresent: Boolean, wifiEnabled: Boolean, hosts: List<String>,
+              consecutiveMissing: Int): SenderHotspotHealth {
+        if (!reservationPresent || !wifiEnabled) return SenderHotspotHealth.STOPPED
+        if (hosts.none(LocalHotspotProtocol::validHost)) {
+            return if (consecutiveMissing + 1 >= MISSING_INTERFACE_LIMIT) SenderHotspotHealth.STOPPED
+            else SenderHotspotHealth.WAITING
+        }
+        return SenderHotspotHealth.HEALTHY
+    }
+}
+
+/**
+ * Ties an intentional LocalOnlyHotspot close to the specific start token. Closing invalidates pending starts
+ * and marks the active token intentionally stopped so a later real stop for a new reservation is never swallowed.
+ */
+internal class HotspotStartTracker {
+    private var generation = 0
+    private var activeToken: Int? = null
+    private val intentionalStops = mutableSetOf<Int>()
+
+    fun begin(): Int {
+        generation++
+        if (intentionalStops.size > 16) intentionalStops.removeAll { it < generation - 16 }
+        return generation
+    }
+
+    fun isCurrent(token: Int): Boolean = token == generation
+
+    fun invalidate() { generation++ }
+
+    fun activeToken(): Int? = activeToken
+
+    fun markStarted(token: Int): Boolean {
+        if (token != generation) return false
+        activeToken = token
+        return true
+    }
+
+    fun clearActive(token: Int) {
+        if (activeToken == token) activeToken = null
+    }
+
+    /** Invalidates a pending start or marks the active reservation as deliberately closed. */
+    fun stopIntentionally(preferredToken: Int? = activeToken): Boolean {
+        val token = preferredToken ?: activeToken ?: generation.takeIf { it != 0 }
+        val hadReservation = activeToken != null
+        if (token != null) {
+            intentionalStops += token
+            if (token == generation) generation++
+        }
+        activeToken = null
+        return hadReservation
+    }
+
+    /** Returns true for an intentional stop of a known token; stale callbacks are ignored separately. */
+    fun consumeIntentional(token: Int): Boolean = intentionalStops.remove(token)
+}
+
 /**
  * Sender-side hotspot lifecycle. Platform code owns the actual reservation and calls these callbacks.
  * Every start gets fresh system-generated credentials; revision strictly increases for advertisements.
@@ -279,8 +388,7 @@ internal class SenderHotspotCoordinator(
             val offer = HotspotOffer(++revision, HotspotOfferState.STOPPED)
             return listOf(SenderHotspotAction.Stop, SenderHotspotAction.Advertise(offer))
         }
-        if (desired && !restart && phase != Phase.STOPPED && phase != Phase.UNAVAILABLE &&
-            phase != Phase.PERMISSION_REQUIRED && phase != Phase.BACKOFF) return emptyList()
+        if (desired && !restart) return emptyList()
         desired = true
         if (phase == Phase.PERMISSION_REQUIRED && !restart) return emptyList()
         startFailures = 0
@@ -348,10 +456,13 @@ internal class SenderHotspotCoordinator(
     fun onStartFailed(reason: String, now: Long): List<SenderHotspotAction> {
         if (phase != Phase.STARTING) return emptyList()
         val cleanReason = reason.takeIf(LocalHotspotProtocol::validReason) ?: "failed"
-        startFailures++
-        lastError = cleanReason
         credentials = null
         hosts = emptyList()
+        if (cleanReason in terminalReasons) {
+            return onEnvironmentUnavailable(cleanReason, phaseNow = Phase.STARTING)
+        }
+        startFailures++
+        lastError = cleanReason
         val delay = when {
             startFailures <= maxStartFailures ->
                 (initialBackoffMs shl (startFailures - 1).coerceAtMost(10)).coerceAtMost(maxBackoffMs)
@@ -361,6 +472,30 @@ internal class SenderHotspotCoordinator(
         nextRetryAt = now + delay
         val offer = HotspotOffer(++revision, HotspotOfferState.UNAVAILABLE, reason = cleanReason)
         return listOf(SenderHotspotAction.Stop, SenderHotspotAction.Advertise(offer))
+    }
+
+    /**
+     * Terminal unavailable state (unsupported hardware, tethering disabled, Wi-Fi/location restriction).
+     * It does not schedule a 60-second retry loop; an environment change or explicit retry is required.
+     */
+    fun onEnvironmentUnavailable(reason: String): List<SenderHotspotAction> =
+        onEnvironmentUnavailable(reason, phaseNow = phase)
+
+    private fun onEnvironmentUnavailable(reason: String, phaseNow: Phase): List<SenderHotspotAction> {
+        if (!desired) return emptyList()
+        val cleanReason = reason.takeIf(LocalHotspotProtocol::validReason) ?: "unavailable"
+        if (phase == Phase.UNAVAILABLE && lastError == cleanReason && credentials == null && hosts.isEmpty()) {
+            return emptyList()
+        }
+        phase = Phase.UNAVAILABLE
+        credentials = null
+        hosts = emptyList()
+        nextRetryAt = null
+        startFailures = 0
+        lastError = cleanReason
+        val offer = HotspotOffer(++revision, HotspotOfferState.UNAVAILABLE, reason = cleanReason)
+        return if (phaseNow == Phase.STOPPED) listOf(SenderHotspotAction.Advertise(offer))
+        else listOf(SenderHotspotAction.Stop, SenderHotspotAction.Advertise(offer))
     }
 
     fun onUnexpectedStop(now: Long): List<SenderHotspotAction> {
@@ -405,16 +540,13 @@ internal class SenderHotspotCoordinator(
             authFailureRevision = 0
             return emptyList()
         }
-        if (report.outcome != LocalHotspotProtocol.OUTCOME_AUTH_FAILED &&
-            report.outcome != LocalHotspotProtocol.OUTCOME_FAILED) return emptyList()
-        if (report.outcome == LocalHotspotProtocol.OUTCOME_FAILED && authFailureRevision != revision) return emptyList()
+        // Timeouts and generic join failures never rotate credentials; only authentication failures do.
+        if (report.outcome != LocalHotspotProtocol.OUTCOME_AUTH_FAILED) return emptyList()
         if (authFailureRevision != revision || now - authFailureAt > authFailureWindowMs) {
             authFailureRevision = revision
             authFailures = 0
         }
         authFailureAt = now
-        // A failed first attempt can simply mean the receiver saw the old network during a restart.
-        if (report.outcome == LocalHotspotProtocol.OUTCOME_FAILED && authFailures == 0) return emptyList()
         authFailures++
         if (authFailures < authFailureThreshold) return emptyList()
         if (lastRotationAt > 0 && now - lastRotationAt < rotationCooldownMs) return emptyList()
@@ -456,6 +588,10 @@ internal class SenderHotspotCoordinator(
 
     /** True when a platform health probe should verify the active reservation. */
     fun needsHealthCheck() = desired && phase == Phase.ACTIVE
+
+    private companion object {
+        val terminalReasons = setOf("unsupported", "disabled", "location", "restricted", "wifi_off")
+    }
 }
 
 internal sealed interface ReceiverJoinAction {
@@ -467,8 +603,8 @@ internal sealed interface ReceiverJoinAction {
 
 internal enum class ReceiverJoinPhase(val wire: String) {
     IDLE("idle"), WAITING_OFFER("waiting"), WAITING_NEED("waiting"), WAITING_PERMISSION("permission"),
-    WAITING_WIFI("wifi_off"), CONNECTING("connecting"), CONNECTED("connected"), BACKOFF("retrying"),
-    UNSUPPORTED("unsupported")
+    WAITING_LOCATION("location"), WAITING_WIFI("wifi_off"), CONNECTING("connecting"), CONNECTED("connected"),
+    BACKOFF("retrying"), UNSUPPORTED("unsupported"), UNAVAILABLE("unavailable")
 }
 
 internal data class ReceiverHotspotSnapshot(
@@ -479,6 +615,7 @@ internal data class ReceiverHotspotSnapshot(
     val nextRetryAt: Long? = null,
     val reason: String? = null,
     val permissionRequired: Boolean = false,
+    val locationRequired: Boolean = false,
     val hasOffer: Boolean = false,
 ) {
     val connected get() = phase == ReceiverJoinPhase.CONNECTED
@@ -499,11 +636,14 @@ internal class ReceiverHotspotJoinController(
     private var reasons = mutableSetOf<String>()
     private var needed = false
     private var permission = true
+    private var locationAvailable = true
     private var wifiAvailable = true
     private var senderConnected = true
     private var platformUnsupported = false
+    private var restrictedReason: String? = null
     private var phase = ReceiverJoinPhase.IDLE
     private var attempts = 0
+    private var lossCycles = 0
     private var nextRetryAt: Long? = null
     private var joinedRevision = 0
     private var lastReason: String? = null
@@ -515,13 +655,15 @@ internal class ReceiverHotspotJoinController(
     fun snapshot() = ReceiverHotspotSnapshot(
         phase = phase, revision = offerRevision, joinedRevision = joinedRevision, attempts = attempts,
         nextRetryAt = nextRetryAt, reason = lastReason,
-        permissionRequired = !permission, hasOffer = offer?.state == HotspotOfferState.READY,
+        permissionRequired = !permission, locationRequired = !locationAvailable,
+        hasOffer = offer?.state == HotspotOfferState.READY,
     )
 
     fun latestOffer(): HotspotOffer? = offer
 
     fun setNeed(reason: String, active: Boolean, now: Long): List<ReceiverJoinAction> {
-        if (active) reasons.add(reason) else reasons.remove(reason)
+        val changed = if (active) reasons.add(reason) else reasons.remove(reason)
+        if (!changed) return emptyList()
         val want = reasons.isNotEmpty()
         if (want == needed) return if (want) evaluate(now) else emptyList()
         needed = want
@@ -533,6 +675,8 @@ internal class ReceiverHotspotJoinController(
             if (phase == ReceiverJoinPhase.CONNECTED || phase == ReceiverJoinPhase.CONNECTING ||
                 phase == ReceiverJoinPhase.BACKOFF) actions += ReceiverJoinAction.Close
             attempts = 0
+            lossCycles = 0
+            restrictedReason = null
             nextRetryAt = null
             joinedRevision = 0
             connectedCredentials = null
@@ -561,6 +705,7 @@ internal class ReceiverHotspotJoinController(
             if (phase == ReceiverJoinPhase.CONNECTED || phase == ReceiverJoinPhase.CONNECTING ||
                 phase == ReceiverJoinPhase.BACKOFF) actions += ReceiverJoinAction.Close
             attempts = 0
+            lossCycles = 0
             nextRetryAt = null
             joinedRevision = 0
             connectedCredentials = null
@@ -568,6 +713,8 @@ internal class ReceiverHotspotJoinController(
             phase = if (needed) ReceiverJoinPhase.WAITING_OFFER else ReceiverJoinPhase.IDLE
             return actions
         }
+        val freshCredentials = previous?.state != HotspotOfferState.READY || previous.credentials != next.credentials
+        if (freshCredentials) lossCycles = 0
         val sameCredentials = previous?.state == HotspotOfferState.READY &&
             previous.credentials == next.credentials && connectedCredentials == next.credentials
         if (sameCredentials && (phase == ReceiverJoinPhase.CONNECTED || phase == ReceiverJoinPhase.CONNECTING)) {
@@ -599,6 +746,11 @@ internal class ReceiverHotspotJoinController(
             lastReason = "unsupported"
             return emptyList()
         }
+        restrictedReason?.let {
+            phase = ReceiverJoinPhase.UNAVAILABLE
+            lastReason = it
+            return emptyList()
+        }
         if (!senderConnected) {
             phase = ReceiverJoinPhase.WAITING_OFFER
             return emptyList()
@@ -606,6 +758,11 @@ internal class ReceiverHotspotJoinController(
         if (!permission) {
             phase = ReceiverJoinPhase.WAITING_PERMISSION
             lastReason = "permission"
+            return emptyList()
+        }
+        if (!locationAvailable) {
+            phase = ReceiverJoinPhase.WAITING_LOCATION
+            lastReason = "location"
             return emptyList()
         }
         if (!wifiAvailable) {
@@ -639,17 +796,23 @@ internal class ReceiverHotspotJoinController(
         attempts = 0
         nextRetryAt = null
         lastReason = null
+        // Keep lossCycles: a successful reconnect does not erase a flapping-link penalty.
         return listOf(ReceiverJoinAction.Report(current.revision, LocalHotspotProtocol.OUTCOME_JOINED))
     }
 
     fun onUnavailable(now: Long, timeout: Boolean = false): List<ReceiverJoinAction> {
         if (phase != ReceiverJoinPhase.CONNECTING) return emptyList()
         val revision = offerRevision
-        val outcome = if (attempts in 2..maxFastAttempts) LocalHotspotProtocol.OUTCOME_AUTH_FAILED
-            else LocalHotspotProtocol.OUTCOME_FAILED
+        val recoveringLoss = lossCycles > 0
+        val outcome = when {
+            timeout -> LocalHotspotProtocol.OUTCOME_FAILED
+            recoveringLoss -> LocalHotspotProtocol.OUTCOME_FAILED
+            attempts in 2..maxFastAttempts -> LocalHotspotProtocol.OUTCOME_AUTH_FAILED
+            else -> LocalHotspotProtocol.OUTCOME_FAILED
+        }
         lastReason = if (timeout) "timeout" else "unavailable"
         val delay = if (attempts <= maxFastAttempts) {
-            (initialBackoffMs shl (attempts - 1).coerceAtMost(10)).coerceAtMost(maxBackoffMs)
+            (initialBackoffMs shl (attempts - 1).coerceIn(0, 10)).coerceAtMost(maxBackoffMs)
         } else slowRetryMs
         nextRetryAt = now + delay
         phase = ReceiverJoinPhase.BACKOFF
@@ -659,14 +822,19 @@ internal class ReceiverHotspotJoinController(
         )
     }
 
+    private fun lossDelay(cycle: Int): Long =
+        if (cycle >= 5) slowRetryMs
+        else (initialBackoffMs shl cycle.coerceIn(0, 10)).coerceAtMost(slowRetryMs)
+
     fun onLost(now: Long): List<ReceiverJoinAction> {
         if (phase != ReceiverJoinPhase.CONNECTED) return emptyList()
         val revision = joinedRevision
         phase = ReceiverJoinPhase.BACKOFF
         connectedCredentials = null
         joinedRevision = 0
-        attempts = maxOf(attempts, 1)
-        val delay = initialBackoffMs
+        attempts = 0
+        val delay = lossDelay(lossCycles)
+        lossCycles = (lossCycles + 1).coerceAtMost(5)
         nextRetryAt = now + delay
         lastReason = "lost"
         return listOf(
@@ -680,6 +848,8 @@ internal class ReceiverHotspotJoinController(
         offer = null
         offerRevision = 0
         attempts = 0
+        lossCycles = 0
+        restrictedReason = null
         nextRetryAt = null
         joinedRevision = 0
         connectedCredentials = null
@@ -696,7 +866,7 @@ internal class ReceiverHotspotJoinController(
     }
 
     fun setPermission(allowed: Boolean, now: Long): List<ReceiverJoinAction> {
-        if (permission == allowed) return if (allowed) evaluate(now) else emptyList()
+        if (permission == allowed) return emptyList()
         permission = allowed
         if (!allowed) {
             val actions = mutableListOf<ReceiverJoinAction>()
@@ -710,11 +880,36 @@ internal class ReceiverHotspotJoinController(
             lastReason = "permission"
             return actions
         }
+        restrictedReason = null
+        return evaluate(now)
+    }
+
+    fun setLocationAvailable(available: Boolean, now: Long): List<ReceiverJoinAction> {
+        if (locationAvailable == available) return emptyList()
+        locationAvailable = available
+        if (!available) {
+            val actions = mutableListOf<ReceiverJoinAction>()
+            if (phase == ReceiverJoinPhase.CONNECTED) actions += ReceiverJoinAction.Report(joinedRevision, LocalHotspotProtocol.OUTCOME_LEFT)
+            if (phase == ReceiverJoinPhase.CONNECTED || phase == ReceiverJoinPhase.CONNECTING ||
+                phase == ReceiverJoinPhase.BACKOFF) actions += ReceiverJoinAction.Close
+            nextRetryAt = null
+            joinedRevision = 0
+            connectedCredentials = null
+            phase = when {
+                !needed -> ReceiverJoinPhase.IDLE
+                !permission -> ReceiverJoinPhase.WAITING_PERMISSION
+                else -> ReceiverJoinPhase.WAITING_LOCATION
+            }
+            lastReason = if (!permission) "permission" else "location"
+            return actions
+        }
+        attempts = 0
+        restrictedReason = null
         return evaluate(now)
     }
 
     fun setWifiAvailable(available: Boolean, now: Long): List<ReceiverJoinAction> {
-        if (wifiAvailable == available) return if (available) evaluate(now) else emptyList()
+        if (wifiAvailable == available) return emptyList()
         wifiAvailable = available
         if (!available) {
             val actions = mutableListOf<ReceiverJoinAction>()
@@ -724,11 +919,20 @@ internal class ReceiverHotspotJoinController(
             nextRetryAt = null
             joinedRevision = 0
             connectedCredentials = null
-            phase = ReceiverJoinPhase.WAITING_WIFI
-            lastReason = "wifi_off"
+            phase = when {
+                !permission -> ReceiverJoinPhase.WAITING_PERMISSION
+                !locationAvailable -> ReceiverJoinPhase.WAITING_LOCATION
+                else -> ReceiverJoinPhase.WAITING_WIFI
+            }
+            lastReason = when {
+                !permission -> "permission"
+                !locationAvailable -> "location"
+                else -> "wifi_off"
+            }
             return actions
         }
         attempts = 0
+        restrictedReason = null
         return evaluate(now)
     }
 
@@ -743,20 +947,45 @@ internal class ReceiverHotspotJoinController(
         return if (close) listOf(ReceiverJoinAction.Close) else emptyList()
     }
 
+    /** Terminal OEM/policy refusal that is not a missing runtime permission or Location service. */
+    fun onRestricted(reason: String = "restricted"): List<ReceiverJoinAction> {
+        val clean = reason.takeIf(LocalHotspotProtocol::validReason) ?: "restricted"
+        restrictedReason = clean
+        val actions = mutableListOf<ReceiverJoinAction>()
+        if (phase == ReceiverJoinPhase.CONNECTED) {
+            actions += ReceiverJoinAction.Report(joinedRevision, LocalHotspotProtocol.OUTCOME_LEFT)
+        } else if (phase == ReceiverJoinPhase.CONNECTING) {
+            actions += ReceiverJoinAction.Report(offerRevision, LocalHotspotProtocol.OUTCOME_FAILED)
+        }
+        if (phase == ReceiverJoinPhase.CONNECTED || phase == ReceiverJoinPhase.CONNECTING ||
+            phase == ReceiverJoinPhase.BACKOFF) actions += ReceiverJoinAction.Close
+        nextRetryAt = null
+        joinedRevision = 0
+        connectedCredentials = null
+        lastReason = clean
+        phase = if (needed) ReceiverJoinPhase.UNAVAILABLE else ReceiverJoinPhase.IDLE
+        return actions
+    }
+
     fun manualRetry(now: Long): List<ReceiverJoinAction> {
+        if (platformUnsupported) return emptyList()
         attempts = 0
+        lossCycles = 0
         nextRetryAt = null
         lastReported = null
+        restrictedReason = null
         if (phase == ReceiverJoinPhase.CONNECTED) return emptyList()
         val close = phase == ReceiverJoinPhase.CONNECTING || phase == ReceiverJoinPhase.BACKOFF
-        if (close) phase = if (offer?.state == HotspotOfferState.READY) ReceiverJoinPhase.WAITING_NEED
+        if (close || phase == ReceiverJoinPhase.UNAVAILABLE) {
+            phase = if (offer?.state == HotspotOfferState.READY) ReceiverJoinPhase.WAITING_NEED
             else ReceiverJoinPhase.WAITING_OFFER
+        }
         return (if (close) listOf(ReceiverJoinAction.Close) else emptyList()) + evaluate(now)
     }
 
     fun tick(now: Long): List<ReceiverJoinAction> {
         if (phase != ReceiverJoinPhase.BACKOFF && phase != ReceiverJoinPhase.WAITING_WIFI &&
-            phase != ReceiverJoinPhase.WAITING_PERMISSION) return emptyList()
+            phase != ReceiverJoinPhase.WAITING_PERMISSION && phase != ReceiverJoinPhase.WAITING_LOCATION) return emptyList()
         val at = nextRetryAt
         if (phase == ReceiverJoinPhase.BACKOFF && at != null && now < at) return emptyList()
         nextRetryAt = null

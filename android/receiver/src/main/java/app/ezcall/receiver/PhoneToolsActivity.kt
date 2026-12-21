@@ -104,7 +104,7 @@ internal class PhoneToolsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        if (ReceiverHotspotPermissions.granted(this)) ReceiverService.current?.refreshLocalHotspotPermissions()
+        ReceiverService.current?.refreshLocalHotspotPermissions()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, results: IntArray) {
@@ -206,6 +206,13 @@ internal class PhoneToolsActivity : AppCompatActivity() {
                 requestPermissions(ReceiverHotspotPermissions.required(), LOCAL_HOTSPOT)
             }
         }
+        if (ReceiverHotspotPermissions.locationServicesRequired() &&
+            !ReceiverHotspotPermissions.locationEnabled(this@PhoneToolsActivity)) {
+            addRow(R.drawable.receiver_wifi, getString(R.string.r_local_hotspot_open_location),
+                getString(R.string.r_local_hotspot_status_location)) {
+                runCatching { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+            }
+        }
         addRow(R.drawable.receiver_sync, getString(R.string.r_local_hotspot_retry), null) {
             if (ReceiverHotspotPermissions.granted(this@PhoneToolsActivity)) {
                 ReceiverService.current?.refreshLocalHotspotPermissions()
@@ -213,8 +220,13 @@ internal class PhoneToolsActivity : AppCompatActivity() {
             } else requestPermissions(ReceiverHotspotPermissions.required(), LOCAL_HOTSPOT)
         }
         if (snapshot.phase == ReceiverJoinPhase.BACKOFF || snapshot.phase == ReceiverJoinPhase.UNSUPPORTED ||
-            snapshot.phase == ReceiverJoinPhase.WAITING_WIFI) {
+            snapshot.phase == ReceiverJoinPhase.WAITING_WIFI || snapshot.phase == ReceiverJoinPhase.UNAVAILABLE) {
             note(R.drawable.receiver_wifi, R.string.r_local_hotspot_guidance)
+        }
+        if (snapshot.phase == ReceiverJoinPhase.WAITING_LOCATION) {
+            addRow(R.drawable.receiver_wifi, getString(R.string.r_local_hotspot_open_location), null) {
+                runCatching { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+            }
         }
         if (snapshot.phase == ReceiverJoinPhase.UNSUPPORTED || snapshot.phase == ReceiverJoinPhase.WAITING_WIFI ||
             snapshot.phase == ReceiverJoinPhase.WAITING_PERMISSION) {
@@ -229,11 +241,13 @@ internal class PhoneToolsActivity : AppCompatActivity() {
         ReceiverJoinPhase.WAITING_OFFER, ReceiverJoinPhase.WAITING_NEED -> getString(
             if (snapshot.hasOffer) R.string.r_local_hotspot_status_waiting else R.string.r_local_hotspot_status_waiting_need)
         ReceiverJoinPhase.WAITING_PERMISSION -> getString(R.string.r_local_hotspot_status_permission)
+        ReceiverJoinPhase.WAITING_LOCATION -> getString(R.string.r_local_hotspot_status_location)
         ReceiverJoinPhase.WAITING_WIFI -> getString(R.string.r_local_hotspot_status_wifi_off)
         ReceiverJoinPhase.CONNECTING -> getString(R.string.r_local_hotspot_status_connecting)
         ReceiverJoinPhase.CONNECTED -> getString(R.string.r_local_hotspot_status_connected)
         ReceiverJoinPhase.BACKOFF -> getString(R.string.r_local_hotspot_status_retrying)
         ReceiverJoinPhase.UNSUPPORTED -> getString(R.string.r_local_hotspot_status_unsupported)
+        ReceiverJoinPhase.UNAVAILABLE -> getString(R.string.r_local_hotspot_status_unavailable)
     }
 
     private fun showWifiSection() {

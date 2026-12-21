@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
@@ -18,23 +19,50 @@ import android.os.SystemClock
 import app.ezcall.android.HotspotCredentials
 import app.ezcall.android.HotspotOffer
 import app.ezcall.android.HotspotReport
+import app.ezcall.android.LocalHotspotRetryTiming
 import app.ezcall.android.ReceiverHotspotSnapshot
 import app.ezcall.android.ReceiverHotspotJoinController
 import app.ezcall.android.ReceiverJoinAction
 import org.json.JSONObject
 
-/** Runtime permissions needed for an app-scoped Wi-Fi request on the receiving phone. */
+/** Runtime permissions and Location services needed for an app-scoped Wi-Fi request. */
 internal object ReceiverHotspotPermissions {
+    enum class Availability { READY, PERMISSION_MISSING, LOCATION_DISABLED }
+
     fun required(sdk: Int = Build.VERSION.SDK_INT): Array<String> = when {
         sdk >= Build.VERSION_CODES.TIRAMISU -> arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES)
-        else -> arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        else -> arrayOf(
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
+        )
     }
+
+    /** Android 10–12 also requires Location services to be enabled even when permission is granted. */
+    fun locationServicesRequired(sdk: Int = Build.VERSION.SDK_INT) =
+        sdk in Build.VERSION_CODES.Q..Build.VERSION_CODES.S_V2
 
     fun missing(context: Context): List<String> = required().filterNot {
         context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
     }
 
     fun granted(context: Context): Boolean = missing(context).isEmpty()
+
+    fun locationEnabled(context: Context): Boolean {
+        if (!locationServicesRequired()) return true
+        val manager = context.getSystemService(LocationManager::class.java) ?: return false
+        return runCatching { manager.isLocationEnabled }.getOrDefault(false)
+    }
+
+    fun availability(runtimeGranted: Boolean, locationEnabled: Boolean): Availability = when {
+        !runtimeGranted -> Availability.PERMISSION_MISSING
+        !locationEnabled -> Availability.LOCATION_DISABLED
+        else -> Availability.READY
+    }
+
+    fun availability(context: Context): Availability =
+        availability(granted(context), locationEnabled(context))
+
+    fun ready(context: Context): Boolean = availability(context) == Availability.READY
 }
 
 /**
@@ -57,6 +85,14 @@ internal class ReceiverLocalHotspot(
     private var retryRunnable: Runnable? = null
     private var broadcastRegistered = false
     private var closed = false
+    private var refreshing = false
+    private var refreshGeneration = 0
+    private var executing = false
+    private val queuedActions = ArrayDeque<ReceiverJoinAction>()
+    private var lastSnapshot = controller.snapshot()
+    private val pendingReports = mutableListOf<HotspotReport>()
+    private var pendingStateChange = false
+    private var dispatchScheduled = false
 
     private val broadcasts = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -82,6 +118,7 @@ internal class ReceiverLocalHotspot(
                 broadcastRegistered = true
             }
         }
+        execute(controller.setLocationAvailable(ReceiverHotspotPermissions.locationEnabled(appContext), now()))
         execute(controller.setPermission(ReceiverHotspotPermissions.granted(appContext), now()))
         execute(controller.setWifiAvailable(wifi?.isWifiEnabled == true, now()))
     }
@@ -113,13 +150,28 @@ internal class ReceiverLocalHotspot(
     }
 
     fun refreshPermission() {
-        if (closed) return
-        execute(controller.setPermission(ReceiverHotspotPermissions.granted(appContext), now()))
+        if (closed || refreshing) return
+        refreshing = true
+        val generation = ++refreshGeneration
+        try {
+            if (generation != refreshGeneration) return
+            execute(controller.setLocationAvailable(ReceiverHotspotPermissions.locationEnabled(appContext), now()))
+            execute(controller.setPermission(ReceiverHotspotPermissions.granted(appContext), now()))
+        } finally {
+            if (generation == refreshGeneration) refreshing = false
+        }
     }
 
     fun refreshWifi() {
-        if (closed) return
-        execute(controller.setWifiAvailable(wifi?.isWifiEnabled == true, now()))
+        if (closed || refreshing) return
+        refreshing = true
+        val generation = ++refreshGeneration
+        try {
+            if (generation != refreshGeneration) return
+            execute(controller.setWifiAvailable(wifi?.isWifiEnabled == true, now()))
+        } finally {
+            if (generation == refreshGeneration) refreshing = false
+        }
     }
 
     fun manualRetry() {
@@ -140,6 +192,8 @@ internal class ReceiverLocalHotspot(
         }
         retryRunnable?.let(handler::removeCallbacks)
         retryRunnable = null
+        pendingReports.clear()
+        queuedActions.clear()
         closeActive()
         controller.onSenderDisconnected(now())
     }
@@ -147,15 +201,55 @@ internal class ReceiverLocalHotspot(
     private fun now() = SystemClock.elapsedRealtime()
 
     private fun execute(actions: List<ReceiverJoinAction>) {
-        for (action in actions) {
-            when (action) {
-                is ReceiverJoinAction.Close -> closeActive()
-                is ReceiverJoinAction.Open -> open(action.credentials, action.revision)
-                is ReceiverJoinAction.Report -> report(HotspotReport(action.revision, action.outcome))
-                is ReceiverJoinAction.Schedule -> scheduleRetry(action.at)
+        if (closed) return
+        if (actions.isNotEmpty()) queuedActions.addAll(actions)
+        if (executing) return
+        executing = true
+        try {
+            while (true) {
+                val current = mutableListOf<ReceiverJoinAction>()
+                while (queuedActions.isNotEmpty()) current += queuedActions.removeFirst()
+                val reports = mutableListOf<HotspotReport>()
+                for (action in current) {
+                    when (action) {
+                        is ReceiverJoinAction.Close -> closeActive()
+                        is ReceiverJoinAction.Open -> open(action.credentials, action.revision)
+                        is ReceiverJoinAction.Report -> reports += HotspotReport(action.revision, action.outcome)
+                        is ReceiverJoinAction.Schedule -> Unit
+                    }
+                }
+                val snapshot = controller.snapshot()
+                val changed = current.isNotEmpty() || snapshot != lastSnapshot
+                lastSnapshot = snapshot
+                if (reports.isNotEmpty() || changed) dispatch(reports, changed)
+                if (queuedActions.isEmpty()) break
             }
+            syncRetrySchedule()
+        } finally {
+            executing = false
         }
-        onChange()
+    }
+
+    /** Callbacks and status notifications run after the action loop, never inside it. */
+    private fun dispatch(reports: List<HotspotReport>, changed: Boolean) {
+        pendingReports += reports
+        if (changed) pendingStateChange = true
+        if (dispatchScheduled) return
+        dispatchScheduled = true
+        handler.post {
+            dispatchScheduled = false
+            if (closed) {
+                pendingReports.clear()
+                pendingStateChange = false
+                return@post
+            }
+            val outReports = pendingReports.toList()
+            pendingReports.clear()
+            val changedNow = pendingStateChange
+            pendingStateChange = false
+            outReports.forEach(report)
+            if (changedNow) onChange()
+        }
     }
 
     private fun open(credentials: HotspotCredentials, revision: Int) {
@@ -171,6 +265,10 @@ internal class ReceiverLocalHotspot(
         }
         if (!ReceiverHotspotPermissions.granted(appContext)) {
             execute(controller.setPermission(false, now()))
+            return
+        }
+        if (!ReceiverHotspotPermissions.locationEnabled(appContext)) {
+            execute(controller.setLocationAvailable(false, now()))
             return
         }
         closeActive()
@@ -231,13 +329,21 @@ internal class ReceiverLocalHotspot(
             manager.requestNetwork(request, callback, handler)
         } catch (_: SecurityException) {
             closeActive()
-            execute(controller.setPermission(false, now()))
+            val failedAt = now()
+            when {
+                !ReceiverHotspotPermissions.granted(appContext) ->
+                    execute(controller.setPermission(false, failedAt))
+                !ReceiverHotspotPermissions.locationEnabled(appContext) ->
+                    execute(controller.setLocationAvailable(false, failedAt))
+                else -> execute(controller.onRestricted("restricted"))
+            }
         } catch (_: UnsupportedOperationException) {
             closeActive()
             execute(controller.onUnsupported(now()))
         } catch (_: IllegalArgumentException) {
+            // A rejected specifier is a failed join/offer, not a permanently unsupported phone.
             closeActive()
-            execute(controller.onUnsupported(now()))
+            execute(controller.onUnavailable(now()))
         } catch (_: Exception) {
             closeActive()
             execute(controller.onUnavailable(now()))
@@ -257,6 +363,17 @@ internal class ReceiverLocalHotspot(
         requestTimeout = null
     }
 
+    private fun syncRetrySchedule() {
+        if (closed) return
+        val at = controller.nextWakeAt()
+        if (at == null) {
+            retryRunnable?.let(handler::removeCallbacks)
+            retryRunnable = null
+            return
+        }
+        scheduleRetry(at)
+    }
+
     private fun scheduleRetry(at: Long) {
         retryRunnable?.let(handler::removeCallbacks)
         retryRunnable = null
@@ -265,7 +382,7 @@ internal class ReceiverLocalHotspot(
             if (!closed) execute(controller.tick(now()))
         }
         retryRunnable = runnable
-        handler.postDelayed(runnable, (at - now()).coerceAtLeast(0L).coerceAtMost(60_000L))
+        handler.postDelayed(runnable, LocalHotspotRetryTiming.clampedDelay(now(), at))
     }
 
     private companion object {

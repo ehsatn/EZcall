@@ -843,6 +843,7 @@ open class ReceiverActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        ReceiverService.current?.refreshLocalHotspotPermissions()
         if (this is IncomingCallActivity) {
             render()
             return
@@ -2940,19 +2941,18 @@ open class ReceiverActivity : AppCompatActivity() {
         ReceiverJoinPhase.WAITING_OFFER, ReceiverJoinPhase.WAITING_NEED -> getString(
             if (snapshot.hasOffer) R.string.r_local_hotspot_status_waiting else R.string.r_local_hotspot_status_waiting_need)
         ReceiverJoinPhase.WAITING_PERMISSION -> getString(R.string.r_local_hotspot_status_permission)
+        ReceiverJoinPhase.WAITING_LOCATION -> getString(R.string.r_local_hotspot_status_location)
         ReceiverJoinPhase.WAITING_WIFI -> getString(R.string.r_local_hotspot_status_wifi_off)
         ReceiverJoinPhase.CONNECTING -> getString(R.string.r_local_hotspot_status_connecting)
         ReceiverJoinPhase.CONNECTED -> getString(R.string.r_local_hotspot_status_connected)
         ReceiverJoinPhase.BACKOFF -> getString(R.string.r_local_hotspot_status_retrying)
         ReceiverJoinPhase.UNSUPPORTED -> getString(R.string.r_local_hotspot_status_unsupported)
+        ReceiverJoinPhase.UNAVAILABLE -> getString(R.string.r_local_hotspot_status_unavailable)
     }
 
     private fun ensureLocalHotspotPrompt() {
         if (!state.paired || isFinishing || isDestroyed) return
-        if (ReceiverHotspotPermissions.granted(this)) {
-            ReceiverService.current?.refreshLocalHotspotPermissions()
-            return
-        }
+        if (ReceiverHotspotPermissions.granted(this)) return
         val snapshot = state.localHotspot
         if (!snapshot.hasOffer && snapshot.phase != ReceiverJoinPhase.WAITING_PERMISSION) return
         val preferences = getSharedPreferences("receiver_local_hotspot", MODE_PRIVATE)

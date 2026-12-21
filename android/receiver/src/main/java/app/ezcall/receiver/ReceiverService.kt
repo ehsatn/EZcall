@@ -251,6 +251,7 @@ internal class ReceiverService : Service() {
     private lateinit var key: PairKey
     private var link: BleReceiver? = null
     private var localHotspot: ReceiverLocalHotspot? = null
+    private var refreshingLocalHotspot = false
     private var senderSupportsHotspot = false
     private val localHotspotReasons = mutableSetOf<String>()
     private var secret: ByteArray? = null
@@ -428,7 +429,9 @@ internal class ReceiverService : Service() {
     }
 
     private fun updateLocalHotspotState() {
-        state.localHotspot = localHotspot?.snapshot() ?: ReceiverHotspotSnapshot()
+        val next = localHotspot?.snapshot() ?: ReceiverHotspotSnapshot()
+        if (state.localHotspot == next) return
+        state.localHotspot = next
         if (!closing) {
             if (state.connected) runCatching { alerts.notify(LINK_ALERT, linkNotification()) }
             state.changed()
@@ -562,7 +565,6 @@ internal class ReceiverService : Service() {
         clearLocalHotspotNeeds()
         localHotspot?.onSenderDisconnected()
         senderSupportsHotspot = false
-        updateLocalHotspotState()
         enrolling = false
         state.paired = false
         ConnectionCheck.reset(this)
@@ -651,13 +653,17 @@ internal class ReceiverService : Service() {
     /** Retries the local hotspot join after the user grants permission or asks from Advanced. */
     fun retryLocalHotspot() {
         localHotspot?.manualRetry()
-        updateLocalHotspotState()
     }
 
     fun refreshLocalHotspotPermissions() {
-        localHotspot?.refreshPermission()
-        localHotspot?.refreshWifi()
-        updateLocalHotspotState()
+        if (refreshingLocalHotspot) return
+        refreshingLocalHotspot = true
+        try {
+            localHotspot?.refreshPermission()
+            localHotspot?.refreshWifi()
+        } finally {
+            refreshingLocalHotspot = false
+        }
     }
 
     private fun appVisible(): Boolean {
@@ -1250,7 +1256,6 @@ internal class ReceiverService : Service() {
                 if (hotspotSupported != senderSupportsHotspot) {
                     senderSupportsHotspot = hotspotSupported
                     localHotspot?.onSenderCapability(hotspotSupported)
-                    updateLocalHotspotState()
                 } else if (hotspotSupported) {
                     localHotspot?.onSenderConnected()
                 }
@@ -1436,10 +1441,7 @@ internal class ReceiverService : Service() {
             }
             "sms_status" -> if (id == pendingSmsID && message.optString("state") == "unknown") finishSms(SMS_UNCONFIRMED)
             LanAudio.PREPARE_MESSAGE -> prepareLanAudio(id, message)
-            LocalHotspotProtocol.MESSAGE -> {
-                localHotspot?.onOffer(message)
-                updateLocalHotspotState()
-            }
+            LocalHotspotProtocol.MESSAGE -> localHotspot?.onOffer(message)
             "audio_start" -> startAudio(id, message)
             BleAudioChannel.SWITCH_REQUEST -> if (id == audioID && recovery == null && !calibratingAudio &&
                 audioCommitted && audioSession != null && message.optInt("audio_session") == audioSession &&
@@ -2495,7 +2497,6 @@ internal class ReceiverService : Service() {
         clearPreparedLanAudio()
         localHotspot?.onSenderDisconnected()
         senderSupportsHotspot = false
-        updateLocalHotspotState()
         incomingAudioOffer = null
         realAudioLog()?.add("Bluetooth disconnected during call audio")
         val hadUnconfirmedSms = pendingSmsID != null && !pendingSmsRecoverable

@@ -6,6 +6,7 @@ import app.ezcall.android.HotspotOfferState
 import app.ezcall.android.HotspotPolicy
 import app.ezcall.android.HotspotReport
 import app.ezcall.android.LocalHotspotProtocol
+import app.ezcall.android.LocalHotspotRetryTiming
 import app.ezcall.android.ReceiverHotspotJoinController
 import app.ezcall.android.ReceiverJoinAction
 import app.ezcall.android.ReceiverJoinPhase
@@ -63,10 +64,32 @@ class ReceiverLocalHotspotTest {
             .put("reason", "wifi_off"))!!.reason == "wifi_off")
         assertNull(HotspotOffer.read(JSONObject().put("revision", 1).put("state", "stopped")
             .put("ssid", "EZcall-a").put("password", "12345678").put("security", "wpa2")))
-        assertEquals(listOf(android.Manifest.permission.ACCESS_FINE_LOCATION),
-            ReceiverHotspotPermissions.required(32).toList())
+        val location = listOf(android.Manifest.permission.ACCESS_FINE_LOCATION,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION)
+        assertEquals(location, ReceiverHotspotPermissions.required(29).toList())
+        assertEquals(location, ReceiverHotspotPermissions.required(32).toList())
         assertEquals(listOf(android.Manifest.permission.NEARBY_WIFI_DEVICES),
             ReceiverHotspotPermissions.required(33).toList())
+        assertFalse(ReceiverHotspotPermissions.locationServicesRequired(28))
+        assertTrue(ReceiverHotspotPermissions.locationServicesRequired(29))
+        assertTrue(ReceiverHotspotPermissions.locationServicesRequired(32))
+        assertFalse(ReceiverHotspotPermissions.locationServicesRequired(33))
+        assertEquals(ReceiverHotspotPermissions.Availability.PERMISSION_MISSING,
+            ReceiverHotspotPermissions.availability(runtimeGranted = false, locationEnabled = false))
+        assertEquals(ReceiverHotspotPermissions.Availability.LOCATION_DISABLED,
+            ReceiverHotspotPermissions.availability(runtimeGranted = true, locationEnabled = false))
+        assertEquals(ReceiverHotspotPermissions.Availability.READY,
+            ReceiverHotspotPermissions.availability(runtimeGranted = true, locationEnabled = true))
+    }
+
+    @Test fun manifestDeclaresBothLegacyLocationPermissionsForAndroid12() {
+        val manifest = listOf(
+            java.io.File("src/main/AndroidManifest.xml"),
+            java.io.File("receiver/src/main/AndroidManifest.xml"),
+        ).first { it.isFile }.readText()
+        assertTrue(Regex("android.permission.ACCESS_FINE_LOCATION\"\\s+android:maxSdkVersion=\"32\"").containsMatchIn(manifest))
+        assertTrue(Regex("android.permission.ACCESS_COARSE_LOCATION\"\\s+android:maxSdkVersion=\"32\"").containsMatchIn(manifest))
+        assertTrue(manifest.contains("android.permission.NEARBY_WIFI_DEVICES"))
     }
 
     @Test fun credentialsAndGeneratedValuesStayWithinWireBounds() {
@@ -183,7 +206,8 @@ class ReceiverLocalHotspotTest {
         // Manual retry resets a waiting/backoff state without waiting for the long timer.
         controller.onUnavailable(now + 200)
         controller.manualRetry(now + 300)
-        assertTrue(controller.snapshot().phase == ReceiverJoinPhase.CONNECTING || controller.snapshot().attempts == 1)
+        assertEquals(ReceiverJoinPhase.CONNECTING, controller.snapshot().phase)
+        assertEquals(1, controller.snapshot().attempts)
     }
 
     @Test fun losesLinkAndReconnectsWithBackoff() {
@@ -271,5 +295,145 @@ class ReceiverLocalHotspotTest {
         // Manual retry still respects the platform limitation.
         assertTrue(controller.manualRetry(5).isEmpty())
         assertEquals(ReceiverJoinPhase.UNSUPPORTED, controller.snapshot().phase)
+    }
+
+    @Test fun timeoutsReportFailedWhileImmediateAuthFailuresEscalate() {
+        val controller = ReceiverHotspotJoinController(
+            initialBackoffMs = 1_000, maxBackoffMs = 4_000, maxFastAttempts = 3, slowRetryMs = 20_000
+        )
+        controller.onOffer(ready(1), 0)
+        controller.setNeed("call", true, 10)
+        var now = 10L
+        // First timeout reports failed and backs off, not auth_failed.
+        val first = controller.onUnavailable(now, timeout = true)
+        assertEquals("failed", first.filterIsInstance<ReceiverJoinAction.Report>().single().outcome)
+        val at1 = first.filterIsInstance<ReceiverJoinAction.Schedule>().single().at
+        controller.tick(at1)
+        now = at1
+        // Even the second fast attempt is a timeout, so it must still report failed.
+        val second = controller.onUnavailable(now, timeout = true)
+        assertEquals("failed", second.filterIsInstance<ReceiverJoinAction.Report>().single().outcome)
+        val at2 = second.filterIsInstance<ReceiverJoinAction.Schedule>().single().at
+        controller.tick(at2)
+        now = at2
+        // An immediate (non-timeout) second attempt is an authentication failure.
+        val auth = controller.onUnavailable(now, timeout = false)
+        assertEquals("auth_failed", auth.filterIsInstance<ReceiverJoinAction.Report>().single().outcome)
+    }
+
+    @Test fun flappingLinkUsesBoundedExponentialLossLadder() {
+        val controller = ReceiverHotspotJoinController(
+            initialBackoffMs = 1_000, maxBackoffMs = 30_000, slowRetryMs = 60_000
+        )
+        controller.onOffer(ready(1), 0)
+        controller.setNeed("call", true, 10)
+        controller.onAvailable(20)
+        val delays = mutableListOf<Long>()
+        var now = 20L
+        for (cycle in 0..5) {
+            val lost = controller.onLost(now)
+            assertEquals("lost", lost.filterIsInstance<ReceiverJoinAction.Report>().single().outcome)
+            val at = lost.filterIsInstance<ReceiverJoinAction.Schedule>().single().at
+            delays += at - now
+            assertTrue(controller.tick(at - 1).isEmpty())
+            val retry = controller.tick(at)
+            assertTrue(retry.single() is ReceiverJoinAction.Open)
+            // A successful reconnect must not reset the flapping penalty.
+            assertTrue(controller.onAvailable(at).single() is ReceiverJoinAction.Report)
+            now = at
+        }
+        assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 60_000L), delays)
+    }
+
+    @Test fun lossRecoveryReportsFailedNotAuthAndFreshCredentialsResetLadder() {
+        val controller = ReceiverHotspotJoinController(initialBackoffMs = 1_000, slowRetryMs = 60_000)
+        controller.onOffer(ready(1, "a"), 0)
+        controller.setNeed("call", true, 10)
+        controller.onAvailable(20)
+        controller.onLost(30)
+        controller.tick(1_030)
+        // Attempt 2 after a loss is an immediate refusal, not a fresh credential authentication failure.
+        val failure = controller.onUnavailable(2_000, timeout = false)
+        assertEquals("failed", failure.filterIsInstance<ReceiverJoinAction.Report>().single().outcome)
+        val at = failure.filterIsInstance<ReceiverJoinAction.Schedule>().single().at
+        controller.tick(at)
+        controller.onAvailable(at)
+        controller.onLost(at + 10)
+        // New rotated credentials are a fresh failure mode and reset the loss ladder.
+        val rotated = controller.onOffer(ready(2, "b"), at + 20)
+        assertTrue(rotated.any { it is ReceiverJoinAction.Open })
+        controller.onAvailable(at + 30)
+        val lost = controller.onLost(at + 40)
+        assertEquals(1_000L, lost.filterIsInstance<ReceiverJoinAction.Schedule>().single().at - (at + 40))
+    }
+
+    @Test fun unchangedPermissionWifiLocationAndNeedAreNoOps() {
+        val controller = ReceiverHotspotJoinController()
+        val initial = controller.snapshot()
+        assertTrue(controller.setPermission(true, 0).isEmpty())
+        assertTrue(controller.setWifiAvailable(true, 0).isEmpty())
+        assertTrue(controller.setLocationAvailable(true, 0).isEmpty())
+        assertTrue(controller.setNeed("call", false, 1).isEmpty())
+        assertEquals(initial, controller.snapshot())
+        controller.onOffer(ready(1), 2)
+        controller.setNeed("call", true, 3)
+        val before = controller.snapshot()
+        assertTrue(controller.setNeed("call", true, 4).isEmpty())
+        assertEquals(before, controller.snapshot())
+    }
+
+    @Test fun locationServicesGateAndRestrictedStateRequireEnvironmentOrManualRetry() {
+        val controller = ReceiverHotspotJoinController()
+        controller.onOffer(ready(1), 0)
+        controller.setNeed("call", true, 10)
+        assertEquals(ReceiverJoinPhase.CONNECTING, controller.snapshot().phase)
+        val locationOff = controller.setLocationAvailable(false, 20)
+        assertEquals(ReceiverJoinAction.Close, locationOff.first())
+        assertEquals(ReceiverJoinPhase.WAITING_LOCATION, controller.snapshot().phase)
+        assertTrue(controller.snapshot().locationRequired)
+        assertNull(controller.tick(1_000_000).filterIsInstance<ReceiverJoinAction.Open>().firstOrNull())
+        val restored = controller.setLocationAvailable(true, 30)
+        assertTrue(restored.single() is ReceiverJoinAction.Open)
+
+        val restricted = controller.onRestricted("restricted")
+        assertTrue(restricted.contains(ReceiverJoinAction.Close))
+        assertEquals("failed", restricted.filterIsInstance<ReceiverJoinAction.Report>().single().outcome)
+        assertEquals(ReceiverJoinPhase.UNAVAILABLE, controller.snapshot().phase)
+        assertEquals("restricted", controller.snapshot().reason)
+        assertTrue(controller.tick(10_000_000).isEmpty())
+        val manual = controller.manualRetry(40)
+        assertTrue(manual.single() is ReceiverJoinAction.Open)
+    }
+
+    @Test fun rejectedNetworkRequestIsRetriedAsJoinFailureNotUnsupported() {
+        val controller = ReceiverHotspotJoinController()
+        controller.onOffer(ready(1), 0)
+        controller.setNeed("call", true, 10)
+        val failed = controller.onUnavailable(20)
+        assertEquals("failed", failed.filterIsInstance<ReceiverJoinAction.Report>().single().outcome)
+        assertEquals(ReceiverJoinPhase.BACKOFF, controller.snapshot().phase)
+        assertTrue(failed.any { it is ReceiverJoinAction.Schedule })
+    }
+
+    @Test fun retrySchedulingClampReschedulesFromNextWakeAt() {
+        assertTrue(LocalHotspotRetryTiming.stillPending(60_000, 120_000))
+        assertFalse(LocalHotspotRetryTiming.stillPending(120_000, 120_000))
+        assertFalse(LocalHotspotRetryTiming.stillPending(120_000, null))
+        val controller = ReceiverHotspotJoinController(
+            initialBackoffMs = 1_000, maxFastAttempts = 0, slowRetryMs = 120_000
+        )
+        controller.onOffer(ready(1), 0)
+        controller.setNeed("call", true, 10)
+        val failed = controller.onUnavailable(100)
+        val at = failed.filterIsInstance<ReceiverJoinAction.Schedule>().single().at
+        assertEquals(120_100L, at)
+        val first = LocalHotspotRetryTiming.clampedDelay(100, at)
+        assertEquals(60_000L, first)
+        val early = controller.tick(100 + first)
+        assertTrue(early.isEmpty())
+        assertTrue(LocalHotspotRetryTiming.stillPending(100 + first, controller.nextWakeAt()))
+        assertEquals(60_000L, LocalHotspotRetryTiming.clampedDelay(100 + first, controller.nextWakeAt()!!))
+        val due = controller.tick(at)
+        assertTrue(due.single() is ReceiverJoinAction.Open)
     }
 }

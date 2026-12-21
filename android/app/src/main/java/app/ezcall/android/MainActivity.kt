@@ -627,6 +627,7 @@ class MainActivity : AppCompatActivity() {
         renderSharing()
         lastState = null
         render(RelayState.current)
+        RelayService.refreshLocalHotspotPermission()
         ensureLocalHotspotPermissionPrompt()
     }
 
@@ -2099,6 +2100,13 @@ class MainActivity : AppCompatActivity() {
                 requestPermissions(SenderHotspotPermissions.required(), LOCAL_HOTSPOT_PERMISSION)
             }
         }
+        if (SenderHotspotPermissions.locationServicesRequired() &&
+            !SenderHotspotPermissions.locationEnabled(this)) {
+            rows += settingsRow(R.drawable.ic_link, getString(R.string.s_local_hotspot_open_location),
+                getString(R.string.s_local_hotspot_reason_location)) {
+                runCatching { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+            }
+        }
         rows += settingsRow(R.drawable.ic_link, getString(R.string.s_local_hotspot_restart),
             getString(R.string.s_local_hotspot_auto_status)) { RelayService.restartLocalHotspot() }
         if (snapshot.status == LocalHotspotStatus.RETRYING || snapshot.status == LocalHotspotStatus.UNAVAILABLE ||
@@ -2139,15 +2147,14 @@ class MainActivity : AppCompatActivity() {
         "no_channel" -> getString(R.string.s_local_hotspot_reason_no_channel)
         "disabled" -> getString(R.string.s_local_hotspot_reason_disabled)
         "stopped" -> getString(R.string.s_local_hotspot_reason_stopped)
+        "location" -> getString(R.string.s_local_hotspot_reason_location)
+        "restricted" -> getString(R.string.s_local_hotspot_reason_restricted)
         "failed", "timeout", "invalid", "unsupported" -> getString(R.string.s_local_hotspot_reason_failed)
         else -> null
     }
 
     private fun ensureLocalHotspotPermissionPrompt() {
-        if (SenderHotspotPermissions.granted(this)) {
-            RelayService.refreshLocalHotspotPermission()
-            return
-        }
+        if (SenderHotspotPermissions.granted(this)) return
         val configured = CallAudio.Setup.enabled(this) && supportsPstnCallAudio() &&
             Feature.CALLS.active(this) && Feature.CONTROL.active(this) &&
             CallAudio.Setup.mediaPreference(this).let { it == CallMediaPreference.HYBRID || it == CallMediaPreference.WIFI }

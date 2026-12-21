@@ -19,12 +19,34 @@ class SenderLocalHotspotTest {
     }
 
     @Test fun permissionRequirementsFollowAndroidVersions() {
-        assertEquals(listOf(android.Manifest.permission.ACCESS_FINE_LOCATION),
-            SenderHotspotPermissions.required(28).toList())
-        assertEquals(listOf(android.Manifest.permission.ACCESS_FINE_LOCATION),
-            SenderHotspotPermissions.required(32).toList())
+        val location = listOf(android.Manifest.permission.ACCESS_FINE_LOCATION,
+            android.Manifest.permission.ACCESS_COARSE_LOCATION)
+        assertEquals(location, SenderHotspotPermissions.required(26).toList())
+        assertEquals(location, SenderHotspotPermissions.required(28).toList())
+        assertEquals(location, SenderHotspotPermissions.required(29).toList())
+        assertEquals(location, SenderHotspotPermissions.required(32).toList())
         assertEquals(listOf(android.Manifest.permission.NEARBY_WIFI_DEVICES),
             SenderHotspotPermissions.required(33).toList())
+        assertFalse(SenderHotspotPermissions.locationServicesRequired(28))
+        assertTrue(SenderHotspotPermissions.locationServicesRequired(29))
+        assertTrue(SenderHotspotPermissions.locationServicesRequired(32))
+        assertFalse(SenderHotspotPermissions.locationServicesRequired(33))
+        assertEquals(SenderHotspotPermissions.Availability.PERMISSION_MISSING,
+            SenderHotspotPermissions.availability(runtimeGranted = false, locationEnabled = false))
+        assertEquals(SenderHotspotPermissions.Availability.LOCATION_DISABLED,
+            SenderHotspotPermissions.availability(runtimeGranted = true, locationEnabled = false))
+        assertEquals(SenderHotspotPermissions.Availability.READY,
+            SenderHotspotPermissions.availability(runtimeGranted = true, locationEnabled = true))
+    }
+
+    @Test fun manifestDeclaresBothLegacyLocationPermissionsForAndroid12() {
+        val manifest = listOf(
+            java.io.File("src/main/AndroidManifest.xml"),
+            java.io.File("app/src/main/AndroidManifest.xml"),
+        ).first { it.isFile }.readText()
+        assertTrue(Regex("android.permission.ACCESS_FINE_LOCATION\"\\s+android:maxSdkVersion=\"32\"").containsMatchIn(manifest))
+        assertTrue(Regex("android.permission.ACCESS_COARSE_LOCATION\"\\s+android:maxSdkVersion=\"32\"").containsMatchIn(manifest))
+        assertTrue(manifest.contains("android.permission.NEARBY_WIFI_DEVICES"))
     }
 
     @Test fun startsAndStopsWithFreshRevisionAndNoCredentialInStatus() {
@@ -213,5 +235,140 @@ class SenderLocalHotspotTest {
         val stopped = coordinator.setDesired(false, 300)
         assertTrue(stopped.any { it is SenderHotspotAction.Stop })
         assertNull(coordinator.currentOffer())
+    }
+
+    @Test fun terminalUnsupportedAndDisabledDoNotRetryUntilManualOrEnvironmentChange() {
+        for (reason in listOf("unsupported", "disabled", "location", "restricted")) {
+            val coordinator = SenderHotspotCoordinator()
+            coordinator.setDesired(true, 0)
+            val failed = coordinator.onStartFailed(reason, 100)
+            assertTrue(failed.any { it is SenderHotspotAction.Stop })
+            val offer = failed.filterIsInstance<SenderHotspotAction.Advertise>().single().offer
+            assertEquals(HotspotOfferState.UNAVAILABLE, offer.state)
+            assertEquals(reason, offer.reason)
+            assertEquals(LocalHotspotStatus.UNAVAILABLE, coordinator.snapshot(100).status)
+            assertNull(coordinator.nextWakeAt())
+            assertTrue(coordinator.tick(10_000_000).isEmpty())
+
+            val manual = coordinator.retryNow(200)
+            assertTrue(manual.any { it is SenderHotspotAction.Start })
+            assertTrue(coordinator.onStarted(credentials(), emptyList(), 300).single() is SenderHotspotAction.Advertise)
+        }
+        val coordinator = SenderHotspotCoordinator()
+        coordinator.setDesired(true, 0)
+        val missing = coordinator.onEnvironmentUnavailable("location")
+        assertTrue(missing.any { it is SenderHotspotAction.Stop })
+        assertTrue(coordinator.onEnvironmentUnavailable("location").isEmpty())
+        assertNull(coordinator.nextWakeAt())
+        val restored = coordinator.retryNow(500)
+        assertTrue(restored.any { it is SenderHotspotAction.Start })
+    }
+
+    @Test fun repeatedGenericFailuresNeverRotateCredentials() {
+        val coordinator = SenderHotspotCoordinator(authFailureThreshold = 2)
+        val ready = started(coordinator, 0)
+        assertTrue(coordinator.onReceiverReport(HotspotReport(ready.revision, "failed"), 100).isEmpty())
+        assertTrue(coordinator.onReceiverReport(HotspotReport(ready.revision, "failed"), 200).isEmpty())
+        assertTrue(coordinator.onReceiverReport(HotspotReport(ready.revision, "failed"), 300).isEmpty())
+        assertTrue(coordinator.onReceiverReport(HotspotReport(ready.revision, "failed"), 400).isEmpty())
+        assertEquals(ready, coordinator.currentOffer())
+        val auth = coordinator.onReceiverReport(HotspotReport(ready.revision, "auth_failed"), 500)
+        assertTrue(auth.isEmpty())
+        val rotated = coordinator.onReceiverReport(HotspotReport(ready.revision, "auth_failed"), 600)
+        assertTrue(rotated.any { it is SenderHotspotAction.Start })
+    }
+
+    @Test fun desiredIsNoOpWhenAlreadyDesiredAndBackoffIsPreserved() {
+        val coordinator = SenderHotspotCoordinator(
+            maxStartFailures = 5, initialBackoffMs = 1_000, maxBackoffMs = 30_000, slowRetryMs = 60_000
+        )
+        coordinator.setDesired(true, 0)
+        val failed = coordinator.onStartFailed("failed", 100)
+        assertTrue(failed.any { it is SenderHotspotAction.Advertise })
+        val wake = coordinator.nextWakeAt()
+        assertTrue(coordinator.setDesired(true, 200).isEmpty())
+        assertEquals(wake, coordinator.nextWakeAt())
+    }
+
+    @Test fun hotspotPolicyRequiresCallHoldOrOutageNotAnIdleLink() {
+        val base = SenderHotspotDemand(configured = true, capableReceiver = true, preferredReceiver = true)
+        assertFalse(SenderHotspotPolicy.wanted(base))
+        assertTrue(SenderHotspotPolicy.wanted(base.copy(callPhase = LocalHotspotCallPhase.RINGING)))
+        assertTrue(SenderHotspotPolicy.wanted(base.copy(callPhase = LocalHotspotCallPhase.ACTIVE)))
+        assertTrue(SenderHotspotPolicy.wanted(base.copy(callPhase = LocalHotspotCallPhase.DIALING)))
+        assertFalse(SenderHotspotPolicy.wanted(base.copy(manuallySuppressed = true,
+            callPhase = LocalHotspotCallPhase.ACTIVE)))
+        assertFalse(SenderHotspotPolicy.wanted(base.copy(preferredReceiver = false,
+            callPhase = LocalHotspotCallPhase.ACTIVE)))
+        // Explicit bounded pre-call hold works even while idle, but only with a capable receiver.
+        assertTrue(SenderHotspotPolicy.wanted(base.copy(holdActive = true)))
+        assertFalse(SenderHotspotPolicy.wanted(base.copy(holdActive = true, capableReceiver = false)))
+        // Bluetooth outage retention is bounded and only covers an active/ringing call.
+        assertTrue(SenderHotspotPolicy.wanted(SenderHotspotDemand(configured = true,
+            callPhase = LocalHotspotCallPhase.ACTIVE, outageRetained = true)))
+        assertFalse(SenderHotspotPolicy.wanted(SenderHotspotDemand(configured = true,
+            outageRetained = true)))
+        assertFalse(SenderHotspotPolicy.wanted(base.copy(configured = false,
+            callPhase = LocalHotspotCallPhase.ACTIVE)))
+        assertFalse(SenderHotspotPolicy.wanted(base.copy(stopped = true,
+            callPhase = LocalHotspotCallPhase.ACTIVE)))
+    }
+
+    @Test fun manualSuppressionFollowsReportedHotspotState() {
+        assertFalse(SenderHotspotSuppression.suppressed(null, null))
+        assertFalse(SenderHotspotSuppression.suppressed(null, false))
+        assertTrue(SenderHotspotSuppression.suppressed(null, true))
+        assertFalse(SenderHotspotSuppression.suppressed(false, true))
+        assertTrue(SenderHotspotSuppression.suppressed(true, false))
+    }
+
+    @Test fun healthCheckDetectsMissingHotspotInterfaceAfterBound() {
+        assertEquals(SenderHotspotHealth.STOPPED, SenderHotspotHealthPolicy.check(
+            reservationPresent = false, wifiEnabled = true, hosts = listOf("192.168.43.1"), consecutiveMissing = 0))
+        assertEquals(SenderHotspotHealth.STOPPED, SenderHotspotHealthPolicy.check(
+            reservationPresent = true, wifiEnabled = false, hosts = listOf("192.168.43.1"), consecutiveMissing = 0))
+        assertEquals(SenderHotspotHealth.HEALTHY, SenderHotspotHealthPolicy.check(
+            reservationPresent = true, wifiEnabled = true, hosts = listOf("192.168.43.1"), consecutiveMissing = 0))
+        assertEquals(SenderHotspotHealth.WAITING, SenderHotspotHealthPolicy.check(
+            reservationPresent = true, wifiEnabled = true, hosts = emptyList(), consecutiveMissing = 0))
+        assertEquals(SenderHotspotHealth.STOPPED, SenderHotspotHealthPolicy.check(
+            reservationPresent = true, wifiEnabled = true, hosts = listOf("not-an-ip"), consecutiveMissing = 1))
+    }
+
+    @Test fun intentionalStopTrackerNeverSwallowsALaterRealStop() {
+        val tracker = HotspotStartTracker()
+        val first = tracker.begin()
+        assertTrue(tracker.markStarted(first))
+        tracker.stopIntentionally(first)
+        assertFalse(tracker.consumeIntentional(first).not())
+        assertFalse(tracker.isCurrent(first))
+
+        val second = tracker.begin()
+        assertTrue(tracker.isCurrent(second))
+        assertFalse(tracker.consumeIntentional(second))
+        assertTrue(tracker.markStarted(second))
+        // A stale stop callback for the old token cannot consume the new reservation.
+        assertFalse(tracker.consumeIntentional(first))
+        assertTrue(tracker.isCurrent(second))
+        tracker.clearActive(second)
+    }
+
+    @Test fun localHotspotStateUpdateSkipsUnchangedSnapshots() {
+        val previous = RelayState.current
+        try {
+            RelayState.set(RelayState(running = true, connected = true))
+            var changes = 0
+            RelayState.listener = { changes++ }
+            val snapshot = LocalHotspotSnapshot(status = LocalHotspotStatus.ACTIVE, revision = 7)
+            RelayState.setLocalHotspot(snapshot)
+            assertEquals(1, changes)
+            RelayState.setLocalHotspot(snapshot.copy())
+            assertEquals(1, changes)
+            RelayState.setLocalHotspot(snapshot.copy(revision = 8))
+            assertEquals(2, changes)
+        } finally {
+            RelayState.listener = null
+            RelayState.set(previous)
+        }
     }
 }

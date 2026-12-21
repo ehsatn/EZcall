@@ -145,9 +145,15 @@ internal class RelayService : Service() {
     private var networkStatus: JSONObject? = null
     private var localHotspot: SenderLocalHotspot? = null
     private val localHotspotHolds = mutableMapOf<String, Long>()
-    private var manualHotspotActive = false
+    private var manualHotspotPending: Boolean? = null
+    private var outageRetentionUntil = 0L
     private val expireLocalHotspotHolds = Runnable {
         pruneLocalHotspotHolds()
+        scheduleLocalHotspotHoldExpiry()
+        updateLocalHotspot()
+    }
+    private val expireOutageRetention = Runnable {
+        outageRetentionUntil = 0L
         updateLocalHotspot()
     }
     private var lastSenderStatus: String? = null
@@ -1257,6 +1263,7 @@ internal class RelayService : Service() {
             startVisible(connected = true)
             sendEndReceipt(link.id)
             sendCapabilities(link.id)
+            if (link.supportsLanHotspot) clearOutageRetention()
             sendLocalHotspotTo(link)
             updateLocalHotspot()
             val resumingOwnedCall = recoveringCall?.let { owner.owns(it.id, link.id) } == true
@@ -1303,33 +1310,78 @@ internal class RelayService : Service() {
         localHotspotHolds.entries.removeAll { it.value <= now }
     }
 
+    private fun scheduleLocalHotspotHoldExpiry() {
+        handler.removeCallbacks(expireLocalHotspotHolds)
+        val next = localHotspotHolds.values.minOrNull() ?: return
+        handler.postDelayed(expireLocalHotspotHolds, (next - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+    }
+
     private fun holdLocalHotspot(reason: String, durationMs: Long) {
         localHotspotHolds[reason] = SystemClock.elapsedRealtime() + durationMs
-        handler.removeCallbacks(expireLocalHotspotHolds)
-        handler.postDelayed(expireLocalHotspotHolds, durationMs)
+        scheduleLocalHotspotHoldExpiry()
         updateLocalHotspot()
     }
 
     private fun releaseLocalHotspot(reason: String) {
-        if (localHotspotHolds.remove(reason) != null) updateLocalHotspot()
+        if (localHotspotHolds.remove(reason) != null) {
+            scheduleLocalHotspotHoldExpiry()
+            updateLocalHotspot()
+        }
+    }
+
+    private fun retainLocalHotspotDuringOutage() {
+        if (stopped) return
+        val status = localHotspot?.snapshot()?.status ?: return
+        if (status != LocalHotspotStatus.ACTIVE && status != LocalHotspotStatus.STARTING &&
+            status != LocalHotspotStatus.RETRYING) return
+        outageRetentionUntil = SystemClock.elapsedRealtime() + OUTAGE_GRACE_MS
+        handler.removeCallbacks(expireOutageRetention)
+        handler.postDelayed(expireOutageRetention, OUTAGE_GRACE_MS)
+    }
+
+    private fun clearOutageRetention() {
+        if (outageRetentionUntil == 0L) return
+        outageRetentionUntil = 0L
+        handler.removeCallbacks(expireOutageRetention)
+    }
+
+    private fun callHotspotPhase(): LocalHotspotCallPhase = when (call?.state) {
+        "ringing" -> LocalHotspotCallPhase.RINGING
+        "dialing" -> LocalHotspotCallPhase.DIALING
+        "active" -> LocalHotspotCallPhase.ACTIVE
+        else -> LocalHotspotCallPhase.IDLE
+    }
+
+    private fun updateLocalHotspotForCall() {
+        if (callHotspotPhase() == LocalHotspotCallPhase.IDLE) clearOutageRetention()
+        updateLocalHotspot()
     }
 
     private fun localHotspotWanted(): Boolean {
-        if (stopped || manualHotspotActive) return false
+        if (stopped) return false
         pruneLocalHotspotHolds()
-        val links = transport?.links().orEmpty()
-        val capable = links.filter { it.supportsLanHotspot }
-        if (localHotspotHolds.isNotEmpty() && capable.isNotEmpty()) return true
-        val audio = Feature.CALLS.active(this) && Feature.CONTROL.active(this) && CallAudio.Setup.enabled(this) &&
+        val now = SystemClock.elapsedRealtime()
+        if (outageRetentionUntil > 0L && now >= outageRetentionUntil) outageRetentionUntil = 0L
+        val links = transport?.links().orEmpty().filter { it.supportsLanHotspot && it in liveLinks }
+        val configured = Feature.CALLS.active(this) && Feature.CONTROL.active(this) && CallAudio.Setup.enabled(this) &&
             supportsPstnCallAudio()
-        if (!audio) return false
-        if (capable.isNotEmpty()) return capable.any {
+        val preferred = links.any {
             val preference = UplinkHealth.mediaPreference(this, it.id)
             preference == CallMediaPreference.HYBRID || preference == CallMediaPreference.WIFI
         }
-        // Keep a live local path through a short Bluetooth outage when the session may recover.
-        val callNeedsLocal = call?.state == "active" || audioCall != null || recoveringCall != null
-        return links.isEmpty() && callNeedsLocal
+        val reportedHotspot: Boolean? = networkStatus?.opt(SenderNetwork.HOTSPOT.field) as? Boolean
+        val suppressed = SenderHotspotSuppression.suppressed(manualHotspotPending, reportedHotspot)
+        val demand = SenderHotspotDemand(
+            stopped = stopped,
+            manuallySuppressed = suppressed,
+            configured = configured,
+            capableReceiver = links.isNotEmpty(),
+            preferredReceiver = preferred,
+            callPhase = callHotspotPhase(),
+            holdActive = localHotspotHolds.isNotEmpty(),
+            outageRetained = outageRetentionUntil > now && callHotspotPhase() != LocalHotspotCallPhase.IDLE,
+        )
+        return SenderHotspotPolicy.wanted(demand)
     }
 
     private fun updateLocalHotspot() {
@@ -1387,6 +1439,8 @@ internal class RelayService : Service() {
         networkBusy = false
         networkCommand = null
         lastSenderStatus = null
+        manualHotspotPending = null
+        clearOutageRetention()
         snapshots.values.forEach { it.lan?.close() }
         snapshots.clear()
         watchingLinks.clear()
@@ -1420,6 +1474,7 @@ internal class RelayService : Service() {
         val tracked = call?.takeIf { it.id == relayedCall && (it.canRecoverCallLink || it.id == answeringCall) }
         val dialing = pendingDial?.takeIf { it.id == owner.claim?.call && SystemClock.elapsedRealtime() < it.deadline }
         val callId = tracked?.id ?: dialing?.id
+        if (callId != null) retainLocalHotspotDuringOutage()
         val keepWifi = callId != null && link.persistentCall && canKeepWifiAudio(callId, link.id)
         if (!keepWifi) closeLanAudio()
         if (!stopped && callId != null) {
@@ -1496,6 +1551,7 @@ internal class RelayService : Service() {
         if (manualMediaRetry == id) manualMediaRetry = null
         owner.release(id)
         transport?.selectAudioReceiver(owner.claim?.receiver)
+        updateLocalHotspotForCall()
     }
 
     private fun releaseReceiverAudio(receiver: String) {
@@ -1636,11 +1692,10 @@ internal class RelayService : Service() {
                 networkBusy = networkCommand != null
                 networkStatus = status.takeIf { SenderNetworkControl.allowed(this) }
                 if (requestID == null && radioCommand == null) radioStatus = radios
-                if (requestID != null && networkStatus?.opt("ok") != true) {
-                    // A rejected manual command must not keep the automatic local hotspot disabled.
-                    manualHotspotActive = false
-                    updateLocalHotspot()
-                }
+                if (requestID != null) manualHotspotPending = null
+                // Derive manual-hotspot suppression from the current reported radio state; a rejected command
+                // cannot keep the automatic hotspot disabled and a hotspot that reports off clears it.
+                updateLocalHotspot()
                 publishSenderStatus()
                 if (requestID != null) sendNetworkResult(checkNotNull(link), requestID, networkStatus?.opt("ok") == true)
             }
@@ -2031,7 +2086,7 @@ internal class RelayService : Service() {
                 } else {
                     if (setting == SenderNetwork.HOTSPOT || setting == SenderNetwork.INTERNET ||
                         setting == SenderNetwork.INTERNET_TOGGLE) {
-                        manualHotspotActive = enabled
+                        manualHotspotPending = enabled
                         updateLocalHotspot()
                     }
                     refreshNetwork(id, setting.command(enabled), link)
@@ -3902,6 +3957,7 @@ internal class RelayService : Service() {
         if (audioCall != null && audioCall != offered && !stoppingAudio) stopAudio()
         else if (offered != null && audioCall == null &&
             (RelayState.current.connected || recoveringCall?.id == offered)) startAudio(offered)
+        updateLocalHotspotForCall()
         startVisible(RelayState.current.connected)
         if (!enabled) nativeCalls.reset()
         val dialing = controlled.filter { it.call.isReceiverDialing }.map { it.call.id }
@@ -4014,6 +4070,7 @@ internal class RelayService : Service() {
             releaseCall(it.id)
         }
         call = null
+        updateLocalHotspotForCall()
     }
 
     private fun cancelAnonymousRing() {
@@ -4061,6 +4118,7 @@ internal class RelayService : Service() {
         if (update.id != handsetAudioCall || state == "ended") publishCall(update)
         if (state == "ringing") prepareCallWifi(update.id)
         else if (state == "ended" || owner.claim?.call != update.id) clearCallWifiPreparation(update.id)
+        updateLocalHotspotForCall()
         startVisible(RelayState.current.connected)
     }
 
@@ -4080,12 +4138,17 @@ internal class RelayService : Service() {
         wifiPreparations[peer]?.takeIf { it.call == id }?.path?.takeIf { it.ready() }
 
     private fun clearCallWifiPreparation(id: String) {
-        wifiPreparations.values.removeAll {
+        val removed = wifiPreparations.values.removeAll {
             if (it.call != id) false else {
                 it.path?.close()
                 true
             }
         }
+        if (removed) releaseLocalHotspot("precall:$id")
+    }
+
+    private fun releasePrecallHoldIfDone(id: String) {
+        if (wifiPreparations.values.none { it.call == id }) releaseLocalHotspot("precall:$id")
     }
 
     private fun listenCallWifi(key: ByteArray, refresh: Boolean) = LanAudio.listen(this, key,
@@ -4116,8 +4179,12 @@ internal class RelayService : Service() {
                 UplinkHealth.mediaPreference(this, link.id) != CallMediaPreference.HYBRID || wifiPreparations[link]?.call == id) continue
             val preparation = CallWifiPreparation(id)
             wifiPreparations.put(link, preparation)?.path?.close()
+            holdLocalHotspot("precall:$id", LanAudio.PREPARE_TIMEOUT_MS + 5_000L)
             handler.postDelayed({
-                if (wifiPreparations[link] === preparation) wifiPreparations.remove(link)?.path?.close()
+                if (wifiPreparations[link] === preparation) {
+                    wifiPreparations.remove(link)?.path?.close()
+                    releasePrecallHoldIfDone(id)
+                }
             }, LanAudio.PREPARE_TIMEOUT_MS)
             networkWorker.execute {
                 val key = PairKey.random()
@@ -4180,9 +4247,11 @@ internal class RelayService : Service() {
         }
         if (paused) {
             releaseReceiverAudio(id)
+            transport?.links()?.firstOrNull { it.id == id }?.let(liveLinks::remove)
             transport?.disconnectReceiver(id)
         }
         publishLinks()
+        updateLocalHotspot()
     }
 
     private fun forgetPhone(receiver: String) {
@@ -4215,6 +4284,7 @@ internal class RelayService : Service() {
         if (usingNativeCalls) refreshNativeCalls()
         if (liveLinks.isEmpty()) resetLink()
         publishLinks()
+        updateLocalHotspot()
         startVisible(RelayState.current.connected)
     }
 
@@ -4235,9 +4305,12 @@ internal class RelayService : Service() {
         stopped = true
         callAudioBubble.hide()
         networkRecovery.stop()
+        handler.removeCallbacks(expireOutageRetention)
+        outageRetentionUntil = 0L
         localHotspot?.close()
         localHotspot = null
         localHotspotHolds.clear()
+        manualHotspotPending = null
         rikka.shizuku.Shizuku.removeBinderReceivedListener(resumeShizuku)
         SenderInCallService.listeners.remove(nativeCallListener)
         stopOutgoingAnswerMonitor()
@@ -4411,6 +4484,7 @@ internal class RelayService : Service() {
         private const val DIAL_TIMEOUT_MS = 15_000L
         private const val LEGACY_END_RECEIPT_MS = 30_000L
         private const val LEGACY_IDLE_RECHECK_MS = 300L
+        private const val OUTAGE_GRACE_MS = 20_000L
         private const val AUDIO_SETUP_TIMEOUT_MS = 30_000L
         private const val AUDIO_RECEIVER_TIMEOUT_MS = 15_000L
         // An unreachable Wi-Fi path falls back to Bluetooth after this, once per call.
