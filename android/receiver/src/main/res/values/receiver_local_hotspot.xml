@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="r_local_hotspot_title">Local connection</string>
+    <string name="r_local_hotspot_transport">Active connection: %1$s</string>
+    <string name="r_local_hotspot_transport_wifi">Local Wi-Fi</string>
+    <string name="r_local_hotspot_transport_bt">Bluetooth</string>
+    <string name="r_local_hotspot_transport_other">Bluetooth or relay</string>
+    <string name="r_local_hotspot_status_idle">Not in use</string>
+    <string name="r_local_hotspot_status_waiting">Ready when needed</string>
+    <string name="r_local_hotspot_status_waiting_need">Waiting for the sending phone’s local connection…</string>
+    <string name="r_local_hotspot_status_connecting">Preparing local audio…</string>
+    <string name="r_local_hotspot_status_connected">Connected over local Wi-Fi</string>
+    <string name="r_local_hotspot_status_retrying">Reconnecting local connection…</string>
+    <string name="r_local_hotspot_status_permission">Nearby Wi-Fi permission needed</string>
+    <string name="r_local_hotspot_status_wifi_off">Turn on Wi-Fi for local audio</string>
+    <string name="r_local_hotspot_status_unsupported">Automatic local connection isn’t supported on this phone</string>
+    <string name="r_local_hotspot_permission_title">Allow nearby Wi-Fi</string>
+    <string name="r_local_hotspot_permission_message">Allow nearby Wi-Fi so ezcall can join the sending phone’s private local connection during calls. Call audio uses Bluetooth if you skip.</string>
+    <string name="r_local_hotspot_allow">Allow</string>
+    <string name="r_local_hotspot_not_now">Not now</string>
+    <string name="r_local_hotspot_retry">Reconnect local link</string>
+    <string name="r_local_hotspot_guidance">If automatic connection keeps failing, connect both phones to the same Wi-Fi network and try again. Bluetooth audio continues meanwhile.</string>
+    <string name="r_local_hotspot_open_wifi">Open Wi-Fi settings</string>
+    <string name="r_local_hotspot_attempts">Attempts: %1$d</string>
+    <string name="r_local_hotspot_auto_status">Automatic recovery</string>
+    <string name="r_local_hotspot_auto_ready">On</string>
+</resources>

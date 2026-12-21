@@ -36,6 +36,7 @@ import app.ezcall.android.AudioTestMetric
 import app.ezcall.android.BleAudioChannel
 import app.ezcall.android.CallMedia
 import app.ezcall.android.LanAudio
+import app.ezcall.android.LocalHotspotProtocol
 import app.ezcall.android.NativeCallOpus
 import app.ezcall.android.Wire
 import app.ezcall.android.bleWriteRetryDelay
@@ -768,6 +769,7 @@ internal class BleReceiver(
                 .put("handset_isolation", "1")
                 .put("persistent_call", "1")
                 .put("call_controls", "1").put("call_ownership", "1").put("device_name", Build.MODEL).put("lan_audio", "1")
+                .put(LocalHotspotProtocol.CAPABILITY, "1")
                 .put(LanAudio.REFRESH_CAPABILITY, "1").put(LanAudio.PREPARE_CAPABILITY, "1")
                 .put(LanAudio.DIAL_PREPARE_CAPABILITY, "1").put(LanAudio.KEEP_CAPABILITY, "1")
                 .put(SmsLanSync.CAPABILITY, "1")
@@ -777,7 +779,7 @@ internal class BleReceiver(
                 }
             if (remoteOpened) {
                 for (flag in listOf(BleAudioChannel.CAPABILITY, "lan_audio", SmsLanSync.CAPABILITY,
-                    "audio_calibration", "audio_pairs")) ready.remove(flag)
+                    "audio_calibration", "audio_pairs", LocalHotspotProtocol.CAPABILITY)) ready.remove(flag)
             }
             enqueue(keys.seal(ready.toString().toByteArray()))
             return

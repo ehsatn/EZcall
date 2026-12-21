@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="s_local_hotspot_title">Local connection</string>
+    <string name="s_local_hotspot_active_transport">Active connection</string>
+    <string name="s_local_hotspot_status_off">Not active</string>
+    <string name="s_local_hotspot_status_starting">Preparing local connection…</string>
+    <string name="s_local_hotspot_status_active">Ready · %1$s</string>
+    <string name="s_local_hotspot_status_retrying">Reconnecting local connection…</string>
+    <string name="s_local_hotspot_status_permission">Permission needed for local connection</string>
+    <string name="s_local_hotspot_status_unavailable">Local connection unavailable</string>
+    <string name="s_local_hotspot_reason_wifi_off">Turn on Wi-Fi to use a local connection</string>
+    <string name="s_local_hotspot_reason_permission">Allow nearby Wi-Fi to use a local connection</string>
+    <string name="s_local_hotspot_reason_incompatible">Another hotspot or Wi-Fi mode is blocking the local connection</string>
+    <string name="s_local_hotspot_reason_no_channel">No free Wi-Fi channel is available for the local connection</string>
+    <string name="s_local_hotspot_reason_disabled">This phone does not allow a local-only hotspot</string>
+    <string name="s_local_hotspot_reason_stopped">The local connection stopped; reconnecting automatically</string>
+    <string name="s_local_hotspot_reason_failed">The local connection could not start</string>
+    <string name="s_local_hotspot_transport_bluetooth">Bluetooth</string>
+    <string name="s_local_hotspot_transport_wifi">Local Wi-Fi</string>
+    <string name="s_local_hotspot_transport_internet">Internet relay</string>
+    <string name="s_local_hotspot_normal_preparing">Preparing local audio…</string>
+    <string name="s_local_hotspot_normal_ready">Local audio ready</string>
+    <string name="s_local_hotspot_normal_bluetooth">Using Bluetooth · local audio recovers automatically</string>
+    <string name="s_local_hotspot_restart">Restart local connection</string>
+    <string name="s_local_hotspot_retry">Retry</string>
+    <string name="s_local_hotspot_allow">Allow nearby Wi-Fi</string>
+    <string name="s_local_hotspot_permission_title">Allow nearby Wi-Fi</string>
+    <string name="s_local_hotspot_permission_message">To start a private local connection for call audio, allow ezcall to find nearby Wi-Fi networks. Calls continue over Bluetooth if you skip.</string>
+    <string name="s_local_hotspot_not_now">Not now</string>
+    <string name="s_local_hotspot_security">Security</string>
+    <string name="s_local_hotspot_auto_status">Automatic recovery</string>
+    <string name="s_local_hotspot_auto_ready">On</string>
+    <string name="s_local_hotspot_restarts">Restarts: %1$d</string>
+</resources>

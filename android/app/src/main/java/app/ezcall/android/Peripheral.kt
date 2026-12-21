@@ -640,7 +640,8 @@ internal class Peripheral(
             val role = message.getString("diagnostics")
             require(role in setOf("iphone_receiver","android_receiver"))
             val newLink = ReceiverLink(id,supportsPingReply=true,supportsSmsTombstones=true,
-                supportsEndReceipt=message.optString("call_end_ack") == "1",diagnosticRole=role,persistentCall=true)
+                supportsEndReceipt=message.optString("call_end_ack") == "1",diagnosticRole=role,persistentCall=true,
+                supportsLanHotspot=message.optString(LocalHotspotProtocol.CAPABILITY) == "1")
             require(onReady(ReceiverCredential(id,key,false),newLink,null,null))
             handler.removeCallbacks(deadline)
             retries.remove(id)
@@ -998,7 +999,8 @@ internal class Peripheral(
                 supportsEndReceipt = readyFlag("call_end_ack"),
                 persistentCall = message.optString("persistent_call") == "1",
                 diagnosticRole = (message.opt("diagnostics") as? String)
-                    ?.takeIf { it == "android_receiver" || it == "iphone_receiver" })
+                    ?.takeIf { it == "android_receiver" || it == "iphone_receiver" },
+                supportsLanHotspot = message.optString(LocalHotspotProtocol.CAPABILITY) == "1")
             try {
                 require(onReady(credential, link, next, receiverName))
             } finally {

@@ -7,6 +7,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputFilter
 import android.text.InputType
 import android.text.TextUtils
@@ -29,6 +30,8 @@ import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.AccessibilityDelegateCompat
 import com.google.android.material.color.MaterialColors
 import app.ezcall.android.ModalSheetBuilder
+import app.ezcall.android.ReceiverJoinPhase
+import app.ezcall.android.ReceiverHotspotSnapshot
 import com.google.android.material.divider.MaterialDivider
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.progressindicator.CircularProgressIndicator
@@ -99,12 +102,26 @@ internal class PhoneToolsActivity : AppCompatActivity() {
         super.onStop()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (ReceiverHotspotPermissions.granted(this)) ReceiverService.current?.refreshLocalHotspotPermissions()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, results: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, results)
+        if (requestCode == LOCAL_HOTSPOT) {
+            ReceiverService.current?.refreshLocalHotspotPermissions()
+            rendered = null
+            render()
+        }
+    }
+
     private fun render() {
         presentRingingCall()
         val status = state.phoneTools
         val signature = listOf(state.connected, state.senderStatusSeen, status?.toString(), state.phoneToolOutcome,
             state.carrierSession, state.carrierText, state.phoneToolsPending, state.wifiTools, state.senderWifi,
-            state.wifiNetworks, state.senderNetworkAllowed, busy)
+            state.wifiNetworks, state.senderNetworkAllowed, state.localHotspot, busy)
         if (signature == rendered) return
         rendered = signature
         content.removeAllViews()
@@ -130,7 +147,10 @@ internal class PhoneToolsActivity : AppCompatActivity() {
             return
         }
         if (status == null) {
-            if (keypadEntry == null) showWifiSection()
+            if (keypadEntry == null) {
+                showLocalHotspotSection()
+                showWifiSection()
+            }
             return
         }
 
@@ -141,6 +161,7 @@ internal class PhoneToolsActivity : AppCompatActivity() {
             group { mobileNetwork(status, lines) }
             heading(R.string.ez_tools_handset)
             group { handset(status) }
+            showLocalHotspotSection()
             showWifiSection()
         }
         if (!status.optBoolean("phone_allowed")) {
@@ -159,6 +180,60 @@ internal class PhoneToolsActivity : AppCompatActivity() {
             val line = preferredLine ?: ussdLines.singleOrNull()
             if (line != null) sendCode(line, typed, line.optBoolean("menu"))
         }
+    }
+
+    private fun showLocalHotspotSection() {
+        heading(R.string.r_local_hotspot_title)
+        group { localHotspotSection() }
+    }
+
+    private fun LinearLayout.localHotspotSection() {
+        val snapshot = state.localHotspot
+        val transport = when {
+            state.callTransport == ReceiverCallTransport.WIFI || snapshot.connected -> getString(R.string.r_local_hotspot_transport_wifi)
+            state.connected -> getString(R.string.r_local_hotspot_transport_bt)
+            else -> getString(R.string.r_local_hotspot_transport_other)
+        }
+        addRow(R.drawable.receiver_wifi, getString(R.string.r_local_hotspot_transport, transport), null, null)
+        val status = localHotspotStatusText(snapshot)
+        val detail = if (snapshot.attempts > 0 && (snapshot.phase == ReceiverJoinPhase.BACKOFF || snapshot.phase == ReceiverJoinPhase.CONNECTING)) {
+            getString(R.string.r_local_hotspot_attempts, snapshot.attempts)
+        } else null
+        addRow(R.drawable.receiver_wifi, status, detail, null)
+        if (!ReceiverHotspotPermissions.granted(this@PhoneToolsActivity)) {
+            addRow(R.drawable.receiver_wifi, getString(R.string.r_local_hotspot_allow),
+                getString(R.string.r_local_hotspot_status_permission)) {
+                requestPermissions(ReceiverHotspotPermissions.required(), LOCAL_HOTSPOT)
+            }
+        }
+        addRow(R.drawable.receiver_sync, getString(R.string.r_local_hotspot_retry), null) {
+            if (ReceiverHotspotPermissions.granted(this@PhoneToolsActivity)) {
+                ReceiverService.current?.refreshLocalHotspotPermissions()
+                ReceiverService.current?.retryLocalHotspot()
+            } else requestPermissions(ReceiverHotspotPermissions.required(), LOCAL_HOTSPOT)
+        }
+        if (snapshot.phase == ReceiverJoinPhase.BACKOFF || snapshot.phase == ReceiverJoinPhase.UNSUPPORTED ||
+            snapshot.phase == ReceiverJoinPhase.WAITING_WIFI) {
+            note(R.drawable.receiver_wifi, R.string.r_local_hotspot_guidance)
+        }
+        if (snapshot.phase == ReceiverJoinPhase.UNSUPPORTED || snapshot.phase == ReceiverJoinPhase.WAITING_WIFI ||
+            snapshot.phase == ReceiverJoinPhase.WAITING_PERMISSION) {
+            addRow(R.drawable.receiver_wifi, getString(R.string.r_local_hotspot_open_wifi), null) {
+                runCatching { startActivity(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+            }
+        }
+    }
+
+    private fun localHotspotStatusText(snapshot: ReceiverHotspotSnapshot): String = when (snapshot.phase) {
+        ReceiverJoinPhase.IDLE -> getString(R.string.r_local_hotspot_status_idle)
+        ReceiverJoinPhase.WAITING_OFFER, ReceiverJoinPhase.WAITING_NEED -> getString(
+            if (snapshot.hasOffer) R.string.r_local_hotspot_status_waiting else R.string.r_local_hotspot_status_waiting_need)
+        ReceiverJoinPhase.WAITING_PERMISSION -> getString(R.string.r_local_hotspot_status_permission)
+        ReceiverJoinPhase.WAITING_WIFI -> getString(R.string.r_local_hotspot_status_wifi_off)
+        ReceiverJoinPhase.CONNECTING -> getString(R.string.r_local_hotspot_status_connecting)
+        ReceiverJoinPhase.CONNECTED -> getString(R.string.r_local_hotspot_status_connected)
+        ReceiverJoinPhase.BACKOFF -> getString(R.string.r_local_hotspot_status_retrying)
+        ReceiverJoinPhase.UNSUPPORTED -> getString(R.string.r_local_hotspot_status_unsupported)
     }
 
     private fun showWifiSection() {
@@ -712,6 +787,7 @@ internal class PhoneToolsActivity : AppCompatActivity() {
         else -> R.string.ez_tools_unconfirmed
     }
     companion object {
+        private const val LOCAL_HOTSPOT = 201
         const val KEYPAD_CODE = "carrier_code"
         const val KEYPAD_SIM = "carrier_sim"
         const val KEYPAD_SIM_EXPLICIT = "carrier_sim_explicit"

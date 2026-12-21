@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="r_local_hotspot_title">اتصال محلی</string>
+    <string name="r_local_hotspot_transport">اتصال فعال: %1$s</string>
+    <string name="r_local_hotspot_transport_wifi">وای‌فای محلی</string>
+    <string name="r_local_hotspot_transport_bt">بلوتوث</string>
+    <string name="r_local_hotspot_transport_other">بلوتوث یا رله</string>
+    <string name="r_local_hotspot_status_idle">بدون استفاده</string>
+    <string name="r_local_hotspot_status_waiting">در صورت نیاز آماده می‌شود</string>
+    <string name="r_local_hotspot_status_waiting_need">در انتظار اتصال محلی گوشی فرستنده…</string>
+    <string name="r_local_hotspot_status_connecting">در حال آماده‌سازی صدای محلی…</string>
+    <string name="r_local_hotspot_status_connected">متصل از طریق وای‌فای محلی</string>
+    <string name="r_local_hotspot_status_retrying">در حال برقراری دوبارهٔ اتصال محلی…</string>
+    <string name="r_local_hotspot_status_permission">اجازهٔ وای‌فای نزدیک لازم است</string>
+    <string name="r_local_hotspot_status_wifi_off">برای صدای محلی، وای‌فای را روشن کنید</string>
+    <string name="r_local_hotspot_status_unsupported">اتصال محلی خودکار در این گوشی پشتیبانی نمی‌شود</string>
+    <string name="r_local_hotspot_permission_title">اجازهٔ وای‌فای نزدیک</string>
+    <string name="r_local_hotspot_permission_message">برای اینکه ezcall هنگام تماس به اتصال محلی خصوصی گوشی فرستنده وصل شود، وای‌فای نزدیک را مجاز کنید. اگر رد کنید، صدای تماس از طریق بلوتوث ادامه پیدا می‌کند.</string>
+    <string name="r_local_hotspot_allow">اجازه دادن</string>
+    <string name="r_local_hotspot_not_now">فعلاً نه</string>
+    <string name="r_local_hotspot_retry">اتصال دوبارهٔ پیوند محلی</string>
+    <string name="r_local_hotspot_guidance">اگر اتصال خودکار پشت سر هم ناموفق بود، هر دو گوشی را به یک شبکهٔ وای‌فای وصل کنید و دوباره تلاش کنید. در این مدت صدای تماس از طریق بلوتوث ادامه دارد.</string>
+    <string name="r_local_hotspot_open_wifi">باز کردن تنظیمات وای‌فای</string>
+    <string name="r_local_hotspot_attempts">تلاش‌ها: %1$d</string>
+    <string name="r_local_hotspot_auto_status">بازیابی خودکار</string>
+    <string name="r_local_hotspot_auto_ready">روشن</string>
+</resources>

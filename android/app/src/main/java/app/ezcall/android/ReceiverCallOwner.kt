@@ -4,7 +4,7 @@ internal class ReceiverCredential(val id: String, val key: ByteArray, val legacy
 internal class ReceiverLink(val id: String, val supportsPingReply: Boolean = false, val supportsSmsTombstones: Boolean = false,
                             val supportsSmsLan: Boolean = false, val supportsCalibration: Boolean = false,
                             val supportsEndReceipt: Boolean = false, val diagnosticRole: String? = null,
-                            val persistentCall: Boolean = false) {
+                            val persistentCall: Boolean = false, val supportsLanHotspot: Boolean = false) {
     var supportsAudioRetry = false
     var cocRetryAfter = 0L
 

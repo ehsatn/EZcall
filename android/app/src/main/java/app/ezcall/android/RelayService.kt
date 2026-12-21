@@ -51,7 +51,8 @@ internal data class RelayState(
     val detail: String? = null,
     val tested: Boolean = false,
     val pairingExpiresAt: Long? = null,
-    val receivers: List<ReceiverDevice> = emptyList()
+    val receivers: List<ReceiverDevice> = emptyList(),
+    val localHotspot: LocalHotspotSnapshot = LocalHotspotSnapshot()
 ) {
     val waitingForBluetooth get() = detail == "Waiting for Bluetooth to turn on."
     val reconnectingReceiver get() =
@@ -95,6 +96,12 @@ internal data class RelayState(
             audio = status
             listener?.invoke(current)
         }
+
+        fun setLocalHotspot(snapshot: LocalHotspotSnapshot) {
+            if (current.localHotspot == snapshot) return
+            current = current.copy(localHotspot = snapshot)
+            listener?.invoke(current)
+        }
     }
 }
 
@@ -136,6 +143,13 @@ internal class RelayService : Service() {
     private var pairingExpiresAt = 0L
     @Volatile private var activeGeneration = 0
     private var networkStatus: JSONObject? = null
+    private var localHotspot: SenderLocalHotspot? = null
+    private val localHotspotHolds = mutableMapOf<String, Long>()
+    private var manualHotspotActive = false
+    private val expireLocalHotspotHolds = Runnable {
+        pruneLocalHotspotHolds()
+        updateLocalHotspot()
+    }
     private var lastSenderStatus: String? = null
     private var networkBusy = false
     private var networkCommand: String? = null
@@ -321,6 +335,7 @@ internal class RelayService : Service() {
                     ConnectionJournal.Code.AUDIO_COMPONENT, status.wire)
                 RelayState.setAudio(status)
                 sendCapabilities()
+                updateLocalHotspot()
                 if (usingNativeCalls) refreshNativeCalls(force = true)
                 refreshNetwork()
             }
@@ -836,6 +851,16 @@ internal class RelayService : Service() {
             started = true
             ConnectionJournal.relayStarted(this)
             listen()
+            localHotspot = SenderLocalHotspot(applicationContext, handler, object : SenderLocalHotspotCallbacks {
+                override fun onOffer(offer: HotspotOffer) {
+                    publishLocalHotspotOffer(offer)
+                }
+
+                override fun onStatusChanged() {
+                    publishLocalHotspotStatus()
+                }
+            })
+            updateLocalHotspot()
             networkRecovery.start()
             rikka.shizuku.Shizuku.addBinderReceivedListener(resumeShizuku)
             SenderInCallService.listeners.add(nativeCallListener)
@@ -858,6 +883,7 @@ internal class RelayService : Service() {
             RelayState.refreshAudio = {
                 if (CallAudio.Setup.enabled(this)) callAudio?.connect(launch = false)
                 refreshNetwork()
+                updateLocalHotspot()
             }
             RelayState.refreshSharing = ::refreshSharing
             RelayState.useHandsetAudio = { useHandsetAudio(it) }
@@ -1231,6 +1257,8 @@ internal class RelayService : Service() {
             startVisible(connected = true)
             sendEndReceipt(link.id)
             sendCapabilities(link.id)
+            sendLocalHotspotTo(link)
+            updateLocalHotspot()
             val resumingOwnedCall = recoveringCall?.let { owner.owns(it.id, link.id) } == true
             if (!resumingOwnedCall) publishSenderStatus(link.id)
             radioCommand?.takeIf { it.acceptsAcknowledgement(link, it.id) }?.let {
@@ -1250,6 +1278,69 @@ internal class RelayService : Service() {
         return true
     }
 
+    private fun publishLocalHotspotStatus() {
+        val snapshot = localHotspot?.snapshot() ?: LocalHotspotSnapshot()
+        RelayState.setLocalHotspot(snapshot)
+    }
+
+    private fun publishLocalHotspotOffer(offer: HotspotOffer) {
+        val packet = offer.write(JSONObject().put("type", LocalHotspotProtocol.MESSAGE))
+        if (stopped) return
+        transport?.links()?.filter { it.supportsLanHotspot }?.forEach { link ->
+            transport?.sendTo(link.id, packet)
+        }
+    }
+
+    private fun sendLocalHotspotTo(link: ReceiverLink) {
+        if (!link.supportsLanHotspot) return
+        val offer = localHotspot?.currentOffer() ?: return
+        val packet = offer.write(JSONObject().put("type", LocalHotspotProtocol.MESSAGE))
+        transport?.sendTo(link.id, packet)
+    }
+
+    private fun pruneLocalHotspotHolds() {
+        val now = SystemClock.elapsedRealtime()
+        localHotspotHolds.entries.removeAll { it.value <= now }
+    }
+
+    private fun holdLocalHotspot(reason: String, durationMs: Long) {
+        localHotspotHolds[reason] = SystemClock.elapsedRealtime() + durationMs
+        handler.removeCallbacks(expireLocalHotspotHolds)
+        handler.postDelayed(expireLocalHotspotHolds, durationMs)
+        updateLocalHotspot()
+    }
+
+    private fun releaseLocalHotspot(reason: String) {
+        if (localHotspotHolds.remove(reason) != null) updateLocalHotspot()
+    }
+
+    private fun localHotspotWanted(): Boolean {
+        if (stopped || manualHotspotActive) return false
+        pruneLocalHotspotHolds()
+        val links = transport?.links().orEmpty()
+        val capable = links.filter { it.supportsLanHotspot }
+        if (localHotspotHolds.isNotEmpty() && capable.isNotEmpty()) return true
+        val audio = Feature.CALLS.active(this) && Feature.CONTROL.active(this) && CallAudio.Setup.enabled(this) &&
+            supportsPstnCallAudio()
+        if (!audio) return false
+        if (capable.isNotEmpty()) return capable.any {
+            val preference = UplinkHealth.mediaPreference(this, it.id)
+            preference == CallMediaPreference.HYBRID || preference == CallMediaPreference.WIFI
+        }
+        // Keep a live local path through a short Bluetooth outage when the session may recover.
+        val callNeedsLocal = call?.state == "active" || audioCall != null || recoveringCall != null
+        return links.isEmpty() && callNeedsLocal
+    }
+
+    private fun updateLocalHotspot() {
+        val manager = localHotspot ?: return
+        if (stopped) {
+            manager.setDesired(false)
+            return
+        }
+        manager.setDesired(localHotspotWanted())
+    }
+
     private fun publishLinks(detail: String? = null) {
         transport?.setPairingVisible(enrollment != null)
         val connected = transport?.links().orEmpty().map { it.id }.toSet()
@@ -1259,7 +1350,8 @@ internal class RelayService : Service() {
         RelayState.set(RelayState(running = !stopped, connected = connected.isNotEmpty(),
             qr = enrollment?.takeIf { advertised }?.key?.let { PairKey.qr(it) }, detail = detail,
             tested = connected.isNotEmpty() && RelayState.current.tested,
-            pairingExpiresAt = pairingExpiresAt.takeIf { enrollment != null }, receivers = receivers))
+            pairingExpiresAt = pairingExpiresAt.takeIf { enrollment != null }, receivers = receivers,
+            localHotspot = localHotspot?.snapshot() ?: RelayState.current.localHotspot))
     }
 
     private fun disconnected(link: ReceiverLink) {
@@ -1276,6 +1368,7 @@ internal class RelayService : Service() {
         if (!stopped) {
             publishLinks()
             startVisible(RelayState.current.connected)
+            updateLocalHotspot()
         }
     }
 
@@ -1463,6 +1556,7 @@ internal class RelayService : Service() {
             .put("contact_write", SenderContacts.allowed(this))
             .put("contact_photo", contacts)
             .put("send_sms", Feature.SEND_SMS.active(this))
+            .put(LocalHotspotProtocol.CAPABILITY, true)
         if (liveLinks.any { it.id == receiver && it.supportsSmsLan }) packet.put(LanSmsSync.CAPABILITY, true)
         transport?.sendTo(receiver, packet)
     }
@@ -1542,6 +1636,11 @@ internal class RelayService : Service() {
                 networkBusy = networkCommand != null
                 networkStatus = status.takeIf { SenderNetworkControl.allowed(this) }
                 if (requestID == null && radioCommand == null) radioStatus = radios
+                if (requestID != null && networkStatus?.opt("ok") != true) {
+                    // A rejected manual command must not keep the automatic local hotspot disabled.
+                    manualHotspotActive = false
+                    updateLocalHotspot()
+                }
                 publishSenderStatus()
                 if (requestID != null) sendNetworkResult(checkNotNull(link), requestID, networkStatus?.opt("ok") == true)
             }
@@ -1930,8 +2029,16 @@ internal class RelayService : Service() {
                     networkStatus?.opt(setting.field) !is Boolean) {
                     sendNetworkResult(link, id, false)
                 } else {
+                    if (setting == SenderNetwork.HOTSPOT || setting == SenderNetwork.INTERNET ||
+                        setting == SenderNetwork.INTERNET_TOGGLE) {
+                        manualHotspotActive = enabled
+                        updateLocalHotspot()
+                    }
                     refreshNetwork(id, setting.command(enabled), link)
                 }
+            }
+            LocalHotspotProtocol.REPORT -> if (link.supportsLanHotspot) {
+                HotspotReport.read(message)?.let { localHotspot?.onReceiverReport(it) }
             }
             "phone_tools_set" -> usePhoneTool(link, id, message)
             "sync" -> {
@@ -2889,6 +2996,7 @@ internal class RelayService : Service() {
     }
 
     private fun changeCallMedia(receiverId: String? = null) {
+        updateLocalHotspot()
         val preference = receiverId?.let { UplinkHealth.mediaPreference(this, it) } ?: CallAudio.Setup.mediaPreference(this)
         if (preference.usesCoC) transport?.prepareCoC()
         if (usingNativeCalls && owner.claim == null) refreshNativeCalls(force = true)
@@ -4115,6 +4223,7 @@ internal class RelayService : Service() {
         stopped = true
         failure = message
         handler.removeCallbacks(retryTransport)
+        localHotspot?.setDesired(false)
         closeTransport()
         stopSelf()
     }
@@ -4126,6 +4235,9 @@ internal class RelayService : Service() {
         stopped = true
         callAudioBubble.hide()
         networkRecovery.stop()
+        localHotspot?.close()
+        localHotspot = null
+        localHotspotHolds.clear()
         rikka.shizuku.Shizuku.removeBinderReceivedListener(resumeShizuku)
         SenderInCallService.listeners.remove(nativeCallListener)
         stopOutgoingAnswerMonitor()
@@ -4222,6 +4334,31 @@ internal class RelayService : Service() {
             else if (!retry) ConnectionCheck.signal(LinkStage.ROUND_TRIP, LinkIssue.SEND_FAILED)
             return sent
         }
+
+        fun localHotspotStatus(): LocalHotspotSnapshot = instance?.localHotspot?.snapshot() ?: LocalHotspotSnapshot()
+
+        fun restartLocalHotspot() {
+            instance?.localHotspot?.restart()
+            instance?.updateLocalHotspot()
+        }
+
+        fun retryLocalHotspot() {
+            instance?.localHotspot?.retry()
+            instance?.updateLocalHotspot()
+        }
+
+        fun refreshLocalHotspotPermission() {
+            instance?.localHotspot?.refreshPermission()
+            instance?.updateLocalHotspot()
+        }
+
+        fun localHotspotEnabled(): Boolean = instance?.localHotspotWanted() == true
+
+        fun localWifiAudioActive(): Boolean = instance?.let {
+            it.lanAudio?.ready() == true && it.pinnedMedia?.second == CallMedia.WIFI
+        } == true
+
+        fun internetAudioActive(): Boolean = instance?.transport?.internetAudio() == true
 
         fun internetPath() = instance?.transport?.internetPath()
         fun internetState(): RouteState {

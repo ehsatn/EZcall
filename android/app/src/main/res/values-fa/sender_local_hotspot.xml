@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="s_local_hotspot_title">اتصال محلی</string>
+    <string name="s_local_hotspot_active_transport">اتصال فعال</string>
+    <string name="s_local_hotspot_status_off">فعال نیست</string>
+    <string name="s_local_hotspot_status_starting">در حال آماده‌سازی اتصال محلی…</string>
+    <string name="s_local_hotspot_status_active">آماده · %1$s</string>
+    <string name="s_local_hotspot_status_retrying">در حال برقراری دوبارهٔ اتصال محلی…</string>
+    <string name="s_local_hotspot_status_permission">برای اتصال محلی اجازه لازم است</string>
+    <string name="s_local_hotspot_status_unavailable">اتصال محلی در دسترس نیست</string>
+    <string name="s_local_hotspot_reason_wifi_off">برای اتصال محلی، وای‌فای را روشن کنید</string>
+    <string name="s_local_hotspot_reason_permission">برای اتصال محلی، وای‌فای نزدیک را مجاز کنید</string>
+    <string name="s_local_hotspot_reason_incompatible">هات‌اسپات یا حالت وای‌فای دیگری جلوی اتصال محلی را گرفته است</string>
+    <string name="s_local_hotspot_reason_no_channel">کانال وای‌فای آزادی برای اتصال محلی پیدا نشد</string>
+    <string name="s_local_hotspot_reason_disabled">این گوشی هات‌اسپات محلی را مجاز نمی‌داند</string>
+    <string name="s_local_hotspot_reason_stopped">اتصال محلی قطع شد و خودکار دوباره وصل می‌شود</string>
+    <string name="s_local_hotspot_reason_failed">اتصال محلی شروع نشد</string>
+    <string name="s_local_hotspot_transport_bluetooth">بلوتوث</string>
+    <string name="s_local_hotspot_transport_wifi">وای‌فای محلی</string>
+    <string name="s_local_hotspot_transport_internet">رلهٔ اینترنت</string>
+    <string name="s_local_hotspot_normal_preparing">در حال آماده‌سازی صدای محلی…</string>
+    <string name="s_local_hotspot_normal_ready">صدای محلی آماده است</string>
+    <string name="s_local_hotspot_normal_bluetooth">استفاده از بلوتوث · صدای محلی خودکار برمی‌گردد</string>
+    <string name="s_local_hotspot_restart">راه‌اندازی دوبارهٔ اتصال محلی</string>
+    <string name="s_local_hotspot_retry">تلاش دوباره</string>
+    <string name="s_local_hotspot_allow">اجازه دادن به وای‌فای نزدیک</string>
+    <string name="s_local_hotspot_permission_title">اجازهٔ وای‌فای نزدیک</string>
+    <string name="s_local_hotspot_permission_message">برای شروع اتصال محلی خصوصی برای صدای تماس، به ezcall اجازه دهید شبکه‌های وای‌فای نزدیک را پیدا کند. اگر رد کنید، تماس‌ها از طریق بلوتوث ادامه پیدا می‌کنند.</string>
+    <string name="s_local_hotspot_not_now">فعلاً نه</string>
+    <string name="s_local_hotspot_security">امنیت</string>
+    <string name="s_local_hotspot_auto_status">بازیابی خودکار</string>
+    <string name="s_local_hotspot_auto_ready">روشن</string>
+    <string name="s_local_hotspot_restarts">راه‌اندازی دوباره: %1$d</string>
+</resources>

@@ -37,6 +37,10 @@ import app.ezcall.android.NativeCallOpus
 import app.ezcall.android.PairKey
 import app.ezcall.android.PcmCaptureClock
 import app.ezcall.android.SenderNetwork
+import app.ezcall.android.LocalHotspotProtocol
+import app.ezcall.android.HotspotReport
+import app.ezcall.android.ReceiverHotspotSnapshot
+import app.ezcall.android.ReceiverJoinPhase
 import app.ezcall.android.CALL_HISTORY_LIMIT
 import app.ezcall.android.SimRoutes
 import app.ezcall.android.SmsCursor
@@ -143,6 +147,7 @@ internal object ReceiverState {
     var audioMode = "none"
     var inCall: ReceivedCall? = null
     var callTransport: ReceiverCallTransport? = null
+    var localHotspot: ReceiverHotspotSnapshot = ReceiverHotspotSnapshot()
     var managedCalls: Map<String, ReceivedCall> = emptyMap()
     var callControls = false
     var perSimAccounts = false
@@ -245,6 +250,9 @@ internal class ReceiverService : Service() {
     private lateinit var vault: ReceiverVault
     private lateinit var key: PairKey
     private var link: BleReceiver? = null
+    private var localHotspot: ReceiverLocalHotspot? = null
+    private var senderSupportsHotspot = false
+    private val localHotspotReasons = mutableSetOf<String>()
     private var secret: ByteArray? = null
     private var enrolling = false
     @Volatile private var leaving = false
@@ -407,6 +415,35 @@ internal class ReceiverService : Service() {
         updateChannels()
     }
 
+    private fun ensureLocalHotspot() {
+        if (localHotspot == null) {
+            localHotspot = ReceiverLocalHotspot(this, handler,
+                report = { report ->
+                    if (state.connected && senderSupportsHotspot) {
+                        send(LocalHotspotProtocol.REPORT, id(), report.write(JSONObject()))
+                    }
+                },
+                onChange = { updateLocalHotspotState() })
+        }
+    }
+
+    private fun updateLocalHotspotState() {
+        state.localHotspot = localHotspot?.snapshot() ?: ReceiverHotspotSnapshot()
+        if (!closing) {
+            if (state.connected) runCatching { alerts.notify(LINK_ALERT, linkNotification()) }
+            state.changed()
+        }
+    }
+
+    private fun localHotspotNeed(reason: String, active: Boolean) {
+        if (active) localHotspotReasons.add(reason) else localHotspotReasons.remove(reason)
+        localHotspot?.setNeed(reason, active)
+    }
+
+    private fun clearLocalHotspotNeeds() {
+        localHotspotReasons.toList().forEach { localHotspotNeed(it, false) }
+    }
+
     private fun loadSavedState() {
         key = PairKey(this)
         vault = ReceiverVault(this)
@@ -457,6 +494,8 @@ internal class ReceiverService : Service() {
         }
         alerts.cancel(RESUME_NOTICE_ID)
         if (current !== this) loadSavedState()
+        ensureLocalHotspot()
+        localHotspot?.start()
         if (link == null) {
             val pairing = intent?.getByteArrayExtra(PAIR)
             intent?.removeExtra(PAIR)
@@ -490,8 +529,10 @@ internal class ReceiverService : Service() {
     }
 
     override fun onDestroy() {
-        clearPreparedLanAudio()
         closing = true
+        localHotspot?.close()
+        localHotspot = null
+        clearPreparedLanAudio()
         updateCallPriority()
         snapshot?.prepared?.discard()
         syncWriter.shutdown()
@@ -518,6 +559,10 @@ internal class ReceiverService : Service() {
             return
         }
         RelayConnectionService.unregister(this)
+        clearLocalHotspotNeeds()
+        localHotspot?.onSenderDisconnected()
+        senderSupportsHotspot = false
+        updateLocalHotspotState()
         enrolling = false
         state.paired = false
         ConnectionCheck.reset(this)
@@ -601,6 +646,18 @@ internal class ReceiverService : Service() {
     /** Restarts the search for the Sender at once, for an explicit Reconnect request. */
     fun reconnectNow() {
         if (!state.connected && !leaving && !closing) link?.reconnectNow()
+    }
+
+    /** Retries the local hotspot join after the user grants permission or asks from Advanced. */
+    fun retryLocalHotspot() {
+        localHotspot?.manualRetry()
+        updateLocalHotspotState()
+    }
+
+    fun refreshLocalHotspotPermissions() {
+        localHotspot?.refreshPermission()
+        localHotspot?.refreshWifi()
+        updateLocalHotspotState()
     }
 
     private fun appVisible(): Boolean {
@@ -1189,6 +1246,14 @@ internal class ReceiverService : Service() {
                 if (!state.canWriteContacts) contactWrite?.let { finishContactWrite(it.first, "unconfirmed") }
                 val supportsPages = message.optBoolean("incremental_sync")
                 supportsSmsLan = message.opt(SmsLanSync.CAPABILITY) == true
+                val hotspotSupported = message.optBoolean(LocalHotspotProtocol.CAPABILITY)
+                if (hotspotSupported != senderSupportsHotspot) {
+                    senderSupportsHotspot = hotspotSupported
+                    localHotspot?.onSenderCapability(hotspotSupported)
+                    updateLocalHotspotState()
+                } else if (hotspotSupported) {
+                    localHotspot?.onSenderConnected()
+                }
                 val workflow = message.optInt("sms_workflow") == 1
                 val workflowChanged = smsWorkflow != workflow
                 smsWorkflow = workflow
@@ -1371,6 +1436,10 @@ internal class ReceiverService : Service() {
             }
             "sms_status" -> if (id == pendingSmsID && message.optString("state") == "unknown") finishSms(SMS_UNCONFIRMED)
             LanAudio.PREPARE_MESSAGE -> prepareLanAudio(id, message)
+            LocalHotspotProtocol.MESSAGE -> {
+                localHotspot?.onOffer(message)
+                updateLocalHotspotState()
+            }
             "audio_start" -> startAudio(id, message)
             BleAudioChannel.SWITCH_REQUEST -> if (id == audioID && recovery == null && !calibratingAudio &&
                 audioCommitted && audioSession != null && message.optInt("audio_session") == audioSession &&
@@ -1952,6 +2021,7 @@ internal class ReceiverService : Service() {
     private fun clearPreparedLanAudio() {
         preparedLanAudio?.second?.close()
         preparedLanAudio = null
+        localHotspotNeed("prepare", false)
     }
 
     private fun prepareLanAudio(id: String, message: JSONObject) {
@@ -1960,15 +2030,23 @@ internal class ReceiverService : Service() {
         if (!state.call(id).canPrepareWifi(isDialing(id))) return
         val encoded = (message.opt("key") as? String)?.takeIf { it.length == 44 } ?: return
         val key = runCatching { java.util.Base64.getDecoder().decode(encoded) }.getOrNull() ?: return
+        if (key.size != 32) {
+            key.fill(0)
+            return
+        }
+        localHotspotNeed("prepare", true)
         val path = try {
-            if (key.size != 32) return
             LanAudio.connect(this, message, key, onAudio = { candidate, packet ->
                 val receivedAt = SystemClock.elapsedRealtime()
                 handler.post { if (lanAudio === candidate) playPacket(packet, ReceiverCallTransport.WIFI, receivedAt) }
             }, onFallback = { _, _, _ -> })
         } finally {
             key.fill(0)
-        } ?: return
+        }
+        if (path == null) {
+            localHotspotNeed("prepare", false)
+            return
+        }
         clearPreparedLanAudio()
         preparedLanAudio = id to path
         handler.postDelayed({
@@ -2006,6 +2084,7 @@ internal class ReceiverService : Service() {
         audioDiagnosticId = diagnosticId
         audioIntentID = id
         audioSession = session
+        localHotspotNeed("call", true)
         calibratingAudio = session != null && message.optBoolean("audio_calibration")
         digitalAudioTest = calibratingAudio && message.optBoolean("audio_digital")
         numberTest = calibratingAudio && !digitalAudioTest && message.optBoolean("audio_number")
@@ -2015,6 +2094,7 @@ internal class ReceiverService : Service() {
         dtmfOffered = message.optBoolean("dtmf")
         if (session != null) latestAudioSession = session
         val offeredLanPcm = message.optBoolean(LanPcm.CAPABILITY)
+        localHotspotNeed("prepare", false)
         if (preparedLanAudio?.first == id) {
             if (media == CallMedia.WIFI && message.optBoolean(LanAudio.PREPARED_FIELD)) {
                 lanAudio = preparedLanAudio?.second
@@ -2384,6 +2464,7 @@ internal class ReceiverService : Service() {
 
     private fun stopAudio(notifySender: Boolean = true) {
         stopPlayback(notifySender)
+        localHotspotNeed("call", false)
         incomingAudioOffer = null
         audioIntentID = null
         releaseMicrophone()
@@ -2412,6 +2493,9 @@ internal class ReceiverService : Service() {
             handler.removeCallbacks(linkWarning)
         } else if (state.connected) handler.postDelayed(linkWarning, 120_000L)
         clearPreparedLanAudio()
+        localHotspot?.onSenderDisconnected()
+        senderSupportsHotspot = false
+        updateLocalHotspotState()
         incomingAudioOffer = null
         realAudioLog()?.add("Bluetooth disconnected during call audio")
         val hadUnconfirmedSms = pendingSmsID != null && !pendingSmsRecoverable
@@ -2646,11 +2730,18 @@ internal class ReceiverService : Service() {
         val localized = ezcallContext()
         val transport = state.callTransport
         val signal = senderSignal.takeIf { state.connected && transport == null }
-        val detail = if (transport != null) {
-            localized.getString(transport.label)
-        } else if (signal != null) {
-            localized.getString(R.string.r_sender_cellular_signal, signal, SenderNetwork.MAX_SIGNAL_LEVEL)
-        } else localized.getString(if (state.connected) R.string.r_bt_connected else R.string.r_wait_sender)
+        val local = state.localHotspot
+        val preparing = if (state.inCall?.state == "active" && transport == null) when (local.phase) {
+            ReceiverJoinPhase.CONNECTING -> R.string.r_local_hotspot_status_connecting
+            ReceiverJoinPhase.BACKOFF -> R.string.r_local_hotspot_status_retrying
+            else -> null
+        } else null
+        val detail = when {
+            transport != null -> localized.getString(transport.label)
+            preparing != null -> localized.getString(preparing)
+            signal != null -> localized.getString(R.string.r_sender_cellular_signal, signal, SenderNetwork.MAX_SIGNAL_LEVEL)
+            else -> localized.getString(if (state.connected) R.string.r_bt_connected else R.string.r_wait_sender)
+        }
         return Notification.Builder(this, "link")
             .setSmallIcon(transport?.icon ?: R.drawable.ic_ezcall_notification)
             .setContentTitle(localized.getString(R.string.r_receiver_name))
