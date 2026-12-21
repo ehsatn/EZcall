@@ -157,6 +157,13 @@ class CallAudioServer private constructor(private val token: ByteArray) {
     private fun start(output: DataOutputStream, attempt: Int, request: AudioBridge.CallStart,
                       calibration: Boolean, acoustic: Boolean, digital: Boolean): Media? {
         val redirect = request.mode == AudioBridge.MODE_REDIRECT
+        // Older or modified clients must not weaken an ordinary isolated relay with reduced gain/volume.
+        if (!calibration && request.isolateHandset && request.method.reduced) {
+            log("Rejected reduced handset method during isolated relay")
+            AudioBridge.write(output, AudioBridge.ROUTE_FAILED,
+                AudioBridge.tagged(attempt, AudioBridge.HANDSET_ISOLATION_FAILED.toByteArray()))
+            return null
+        }
         val next = Media(output, attempt, redirect, request.fastCapture, calibration, request.isolateHandset,
             request.allowsMicTrial(calibration, supportsHandsetAudioIsolation()), request.method, request.sim, acoustic, digital)
         synchronized(this) {
@@ -218,7 +225,9 @@ class CallAudioServer private constructor(private val token: ByteArray) {
 
         @Volatile private var running = true
         private val isolateHandset = supportsHandsetAudioIsolation()
-        private val forceFullMute = requireIsolation && !isolateHandset
+        // Ordinary relayed calls always isolate with full mute, including Android 14+ devices with old
+        // reduced calibrations. Only an explicit calibration trial may request reduced attenuation.
+        private val forceFullMute = requireIsolation && (!calibration || !isolateHandset)
         private val holdHandsetSilence = fastCapture && isolateHandset && !requireIsolation
         private val firmware = SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL)
         private val extraUplinkFrames = if (allowRedirect) 0 else firmware.normalUplinkExtraFrames

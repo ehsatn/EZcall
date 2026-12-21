@@ -10,6 +10,9 @@ internal enum class CallAudioMode { REDIRECT, NORMAL }
 internal fun relayRequiresHandsetIsolation(receiverOwnsAudio: Boolean, setupEnabled: Boolean) =
     receiverOwnsAudio && setupEnabled
 
-/** Android 13 lacks verified handset isolation, so persisted reduced calibrations must not weaken full mute. */
-internal fun relayHandsetMethod(selected: HandsetMethod, isolationSupported: Boolean) =
-    if (!isolationSupported && selected.reduced) HandsetMethod.DEFAULT else selected
+/**
+ * Persisted reduced-volume/gain calibrations are historical only. Whenever receiver-owned audio is relayed,
+ * an ordinary call must fully mute both handset playback and microphone on every Android version.
+ */
+internal fun relayHandsetMethod(selected: HandsetMethod, isolationSupported: Boolean, testing: Boolean = false) =
+    if (selected.reduced && (!isolationSupported || !testing)) HandsetMethod.MUTE else selected

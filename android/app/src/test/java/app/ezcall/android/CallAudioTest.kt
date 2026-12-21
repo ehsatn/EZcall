@@ -190,12 +190,19 @@ class CallAudioTest {
         assertFalse(relayRequiresHandsetIsolation(receiverOwnsAudio = true, setupEnabled = false))
     }
 
-    @Test fun android13IgnoresPersistedReducedVolumeCalibration() {
-        assertEquals(HandsetMethod.DEFAULT, relayHandsetMethod(HandsetMethod.LOW, isolationSupported = false))
-        assertEquals(HandsetMethod.DEFAULT, relayHandsetMethod(HandsetMethod.GAIN, isolationSupported = false))
+    @Test fun ordinaryRelayedCallsNeverUseReducedHandsetMethods() {
+        assertEquals(HandsetMethod.MUTE, relayHandsetMethod(HandsetMethod.LOW, isolationSupported = false))
+        assertEquals(HandsetMethod.MUTE, relayHandsetMethod(HandsetMethod.GAIN, isolationSupported = false))
+        assertEquals(HandsetMethod.MUTE, relayHandsetMethod(HandsetMethod.LOW, isolationSupported = true))
+        assertEquals(HandsetMethod.MUTE, relayHandsetMethod(HandsetMethod.GAIN, isolationSupported = true))
         assertEquals(HandsetMethod.MUTE, relayHandsetMethod(HandsetMethod.MUTE, isolationSupported = false))
-        assertEquals(HandsetMethod.LOW, relayHandsetMethod(HandsetMethod.LOW, isolationSupported = true))
-        assertEquals(HandsetMethod.GAIN, relayHandsetMethod(HandsetMethod.GAIN, isolationSupported = true))
+        assertEquals(HandsetMethod.MUTE, relayHandsetMethod(HandsetMethod.MUTE, isolationSupported = true))
+        assertEquals(HandsetMethod.DEFAULT, relayHandsetMethod(HandsetMethod.DEFAULT, isolationSupported = true))
+        // Only an explicit calibration trial on a device with verified isolation may try reduced levels.
+        assertEquals(HandsetMethod.LOW, relayHandsetMethod(HandsetMethod.LOW, isolationSupported = true, testing = true))
+        assertEquals(HandsetMethod.GAIN, relayHandsetMethod(HandsetMethod.GAIN, isolationSupported = true, testing = true))
+        assertEquals(HandsetMethod.MUTE, relayHandsetMethod(HandsetMethod.LOW, isolationSupported = false, testing = true))
+        assertEquals(HandsetMethod.MUTE, relayHandsetMethod(HandsetMethod.GAIN, isolationSupported = false, testing = true))
     }
 
     @Test fun onlyAndroid14AndLaterAllowHandsetAudioIsolation() {

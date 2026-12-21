@@ -2752,7 +2752,7 @@ internal class RelayService : Service() {
         } else fixed
         val selectedMethod = selected?.methodFor(plan.normal, media, channel.internetAudio()) ?: HandsetMethod.DEFAULT
         val isolate = isolationSupported || relayRequiresHandsetIsolation(receiverHasAudio(id), CallAudio.Setup.enabled(this))
-        val method = relayHandsetMethod(selectedMethod, isolationSupported)
+        val method = relayHandsetMethod(selectedMethod, isolationSupported, testing)
         activeSimPath = if (plan.useSystem) SimPath.SYSTEM else selected?.simFor(plan.normal, media) ?: SimPath.SYSTEM
         if (isolate) silentRecoveryCall = id
         audio.begin(id, audioAttempt, payloadLimit, media, supportsPairs = pairedDownlink,
