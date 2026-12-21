@@ -7,16 +7,39 @@ import java.util.Locale
  * Persian/Arabic aware text normalization and extraction helpers used by the SMS guard.
  * Everything here is pure Kotlin and independent of Android resources.
  */
+internal object SmsGuardLinkVocabulary {
+    val suspiciousTlds: Set<String> = setOf(
+        "invalid", "test", "xyz", "top", "click", "link", "live", "icu", "buzz", "monster", "rest",
+        "cfd", "sbs", "bond", "cyou", "tk", "ml", "ga", "cf", "gq", "work", "support", "win", "bid",
+        "loan", "download", "stream", "racing", "review", "country", "kim", "men", "date", "party",
+        "faith", "accountant", "science", "zip", "mov", "example"
+    )
+    val shortenerDomains: Set<String> = setOf(
+        "bit.ly", "bitly.com", "tinyurl.com", "goo.gl", "t.co", "ow.ly", "is.gd", "buff.ly",
+        "rebrand.ly", "cutt.ly", "shorturl.at", "rb.gy", "s.id", "clck.ru", "v.gd", "shorte.st",
+        "adf.ly", "bc.vc", "tiny.cc", "lnkd.in", "bl.ink", "soo.gd", "t.ly", "yun.ir", "zarin.link"
+    )
+    val bareTlds: Set<String> = linkedSetOf(
+        "com", "net", "org", "ir", "info", "biz", "co", "me", "app", "io", "dev", "site", "online",
+        "shop", "store", "pro", "club", "vip", "wang", "tech", "space", "website", "fit", "life",
+        "world", "today", "news", "email", "services", "solutions", "agency", "digital", "media",
+        "network", "systems", "ly", "gd", "st", "cc", "ru", "ink", "lat", "gl"
+    ).apply {
+        addAll(suspiciousTlds)
+        for (domain in shortenerDomains) add(domain.substringAfterLast('.'))
+    }.toSet()
+}
+
 object SmsGuardText {
     private val whitespace = Regex("[\\s\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]+")
     private val tokenPattern = Regex("[\\p{L}\\p{M}\\p{N}]+")
     private val schemeLink = Regex("(?i)(?<![A-Za-z0-9])(?:https?://|www\\.)[^\\s<>\"']+")
+    private val bareSuffixes = SmsGuardLinkVocabulary.bareTlds
+        .sortedByDescending { it.length }
+        .joinToString("|")
     private val bareLink = Regex(
         "(?i)(?<![A-Za-z0-9@._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+" +
-            "(?:com|net|org|ir|info|biz|co|me|app|io|dev|site|online|shop|store|xyz|top|click|link|live|" +
-            "icu|buzz|monster|rest|cfd|sbs|bond|cyou|tk|ml|ga|cf|gq|invalid|test|example|work|support|" +
-            "win|bid|loan|download|stream|zip|mov|pro|club|vip|wang|tech|space|website|fit|life|world|" +
-            "today|news|email|services|solutions|agency|digital|media|network|systems|ly|gd|st|cc|ru|ink|lat|gl)" +
+            "(?:$bareSuffixes)" +
             "(?![\\p{L}\\p{N}-])(?:/[^\\s<>\"']*)?"
     )
     private val iranianMobile = Regex("(?<![0-9+])(?:(?:\\+98|0098|98|0)?9[0-9]{9})(?![0-9])")
@@ -154,8 +177,18 @@ object SmsGuardText {
     private fun addLink(target: MutableSet<String>, raw: String) {
         var value = raw.trim().trimEnd(*trailingLinkPunctuation)
         // Keep balanced closing parentheses that belong to the URL; trim only unmatched ones.
-        while (value.endsWith(")") && value.count { it == '(' } < value.count { it == ')' }) {
-            value = value.dropLast(1)
+        if (value.endsWith(")")) {
+            var balance = 0
+            for (character in value) {
+                if (character == '(') balance++
+                else if (character == ')') balance--
+            }
+            var end = value.length
+            while (balance < 0 && end > 0 && value[end - 1] == ')') {
+                end--
+                balance++
+            }
+            if (end != value.length) value = value.substring(0, end)
         }
         if (value.length >= 4) target.add(value.lowercase(Locale.ROOT))
     }
@@ -174,15 +207,24 @@ object SmsGuardText {
 
     /** Returns the host part of a link without scheme, userinfo, port or path. */
     fun linkHost(link: String): String {
-        val withoutScheme = link.substringAfter("://", link)
+        // Browsers treat backslashes as path separators in http(s) URLs, so they end authority.
+        val withoutBackslash = link.replace('\\', '/')
+        val withoutScheme = withoutBackslash.substringAfter("://", withoutBackslash)
         val authority = withoutScheme.substringBefore('/').substringBefore('?').substringBefore('#')
         // Userinfo ends at the last '@'; a decoy before it must not replace the real host.
         val hostPort = authority.substringAfterLast('@')
         val host = if (hostPort.startsWith('[')) {
             // IPv6 literals are bracketed; split the port after the closing bracket.
             val end = hostPort.indexOf(']')
-            if (end > 0) hostPort.substring(0, end + 1) else hostPort.substringBefore(':')
+            if (end <= 1) return ""
+            val remainder = hostPort.substring(end + 1)
+            if (remainder.isNotEmpty() && (remainder[0] != ':' || remainder.length == 1 ||
+                    !remainder.substring(1).all(Char::isDigit))) return ""
+            val inner = hostPort.substring(1, end)
+            if (inner.isEmpty() || '[' in inner || ']' in inner || ':' !in inner) return ""
+            hostPort.substring(0, end + 1)
         } else {
+            if ('[' in hostPort || ']' in hostPort) return ""
             hostPort.substringBefore(':')
         }
         return host.lowercase(Locale.ROOT).trimEnd('.').removePrefix("www.")

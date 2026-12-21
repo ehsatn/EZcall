@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import app.ezcall.android.SmsGuardPolicyStore
+import app.ezcall.android.SmsGuardText
 import app.ezcall.android.SnapshotSmsGuardPolicyStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -44,7 +45,29 @@ internal data class SmsLocal(
         for ((address, folder) in folders) if (key(address) == address) mergedFolders[address] = folder
         return copy(muted = muted.mapTo(mutableSetOf(), ::key), blocked = blocked.mapTo(mutableSetOf(), ::key),
             pinned = pinned.mapTo(mutableSetOf(), ::key), archived = archived.mapTo(mutableSetOf(), ::key),
-            folders = mergedFolders)
+            folders = mergedFolders,
+            guardBlacklist = normalizeGuardSenders(guardBlacklist),
+            guardWhitelist = normalizeGuardSenders(guardWhitelist))
+    }
+
+    fun allowGuardSender(address: String): SmsLocal {
+        val key = SmsGuardText.normalizeSender(address)
+        if (key.isEmpty()) return this
+        fun matches(value: String) = SmsGuardText.normalizeSender(value) == key
+        return copy(
+            guardWhitelist = guardWhitelist.filterNot(::matches).toSet() + key,
+            guardBlacklist = guardBlacklist.filterNot(::matches).toSet(),
+        )
+    }
+
+    fun blockGuardSender(address: String): SmsLocal {
+        val key = SmsGuardText.normalizeSender(address)
+        if (key.isEmpty()) return this
+        fun matches(value: String) = SmsGuardText.normalizeSender(value) == key
+        return copy(
+            guardWhitelist = guardWhitelist.filterNot(::matches).toSet(),
+            guardBlacklist = guardBlacklist.filterNot(::matches).toSet() + key,
+        )
     }
 
     fun unread(sms: ReceivedSms) = sms.direction == "in" && !(read[sms.id] ?: sms.read ?: true)
@@ -79,10 +102,17 @@ internal data class SmsLocal(
                         (0 until rows.length()).mapNotNull { rows.optLong(it, -1).takeIf { row -> row > 0 } }.toSet()
                     }
                 }, json.opt("readGeneration") as? String,
-                set("guardBlacklist"), set("guardWhitelist"), set("guardAllowed"))
+                normalizeGuardSenders(set("guardBlacklist")),
+                normalizeGuardSenders(set("guardWhitelist")),
+                set("guardAllowed"))
         }
     }
 }
+
+private fun normalizeGuardSenders(values: Iterable<String>): Set<String> =
+    values.mapNotNullTo(mutableSetOf()) { value ->
+        SmsGuardText.normalizeSender(value).takeIf(String::isNotEmpty)
+    }
 
 internal fun matchingSms(messages: List<ReceivedSms>, name: String, query: String): ReceivedSms? =
     messages.firstOrNull { it.body.contains(query, ignoreCase = true) }

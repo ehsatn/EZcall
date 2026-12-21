@@ -92,21 +92,20 @@ internal object SmsGuardLexicon {
     val otpSendAway: Regex = Regex(
         "(?:" +
             // Persian/Arabic: require imperative/request verb at a word boundary so first-person or
-            // future forms such as "ارسال کنم" and "بفرستم" do not match.
+            // future forms such as "ارسال کنم" and "بفرستم" do not match. "بخوانید" is not
+            // solicitation when it asks the user to read the code from the received message.
             "(?<![\\p{L}\\p{M}])(?:کد|رمز)(?![\\p{L}\\p{M}])[^.!?\\n]{0,90}?" +
             "(?:ارسال کنید|ارسال نمایید|بفرستید|اعلام کنید|به اشتراک بگذارید|" +
-            "در اختیار (?:ما|دیگران|کسی)?\\s*(?:قرار دهید|قرار بدهید|بگذارید)|بازگو کنید|بخوانید|" +
+            "در اختیار (?:ما|دیگران|کسی)?\\s*(?:قرار دهید|قرار بدهید|بگذارید)|بازگو کنید|" +
+            "(?<!از پیامک )(?<!از این پیامک )(?<!پیامک )(?<!پیام )(?<!اس ام اس )(?<!sms )بخوانید|" +
             "ارسال کن|بفرست|اعلام کن)(?![\\p{L}\\p{M}])|" +
-            // English: require a request/imperative context at the start of a sentence or after a
-            // polite/modal marker, so "I will send you the code" is not treated as a request.
+            // English: require a request/imperative verb that takes the code as its object, at the
+            // start of a sentence or after a polite/modal marker, so "I will send you the code" or
+            // "OTP 12345 reply STOP" are not treated as requests.
             "(?:please\\s+|pls\\s+|kindly\\s+|can\\s+you\\s+|could\\s+you\\s+|would\\s+you\\s+|will\\s+you\\s+|" +
             "you\\s+(?:must|should|need\\s+to|have\\s+to)\\s+|(?:^|[.!?;:,\\n]\\s*))" +
             "(?:send|share|reply|provide|give|tell|forward|text)\\b[^.!?\\n]{0,45}?" +
-            "(?:code|otp|password|pin)\\b|" +
-            "(?:please\\s+|pls\\s+|kindly\\s+|can\\s+you\\s+|could\\s+you\\s+|would\\s+you\\s+|will\\s+you\\s+|" +
-            "(?:^|[.!?;:,\\n]\\s*))" +
-            "(?:the\\s+)?(?:code|otp|password|pin)\\b[^.!?\\n]{0,45}?" +
-            "(?:send|share|reply|provide|give|tell|forward|text)\\b" +
+            "(?:code|otp|password|pin)\\b" +
             ")",
         RegexOption.IGNORE_CASE
     )
@@ -151,17 +150,8 @@ internal object SmsGuardLexicon {
     val greeting: Regex = regexOf(listOf(
         "سلام", "سلام علیکم", "خوبی", "چطوری", "ممنون", "مرسی", "hello", "hi", "how are you", "thanks"
     ))
-    val suspiciousTlds: Set<String> = setOf(
-        "invalid", "test", "xyz", "top", "click", "link", "live", "icu", "buzz", "monster", "rest",
-        "cfd", "sbs", "bond", "cyou", "tk", "ml", "ga", "cf", "gq", "work", "support", "win", "bid",
-        "loan", "download", "stream", "racing", "review", "country", "kim", "men", "date", "party",
-        "faith", "accountant", "science", "zip", "mov", "example"
-    )
-    val shortenerDomains: Set<String> = setOf(
-        "bit.ly", "bitly.com", "tinyurl.com", "goo.gl", "t.co", "ow.ly", "is.gd", "buff.ly",
-        "rebrand.ly", "cutt.ly", "shorturl.at", "rb.gy", "s.id", "clck.ru", "v.gd", "shorte.st",
-        "adf.ly", "bc.vc", "tiny.cc", "lnkd.in", "bl.ink", "soo.gd", "t.ly", "yun.ir", "zarin.link"
-    )
+    val suspiciousTlds: Set<String> = SmsGuardLinkVocabulary.suspiciousTlds
+    val shortenerDomains: Set<String> = SmsGuardLinkVocabulary.shortenerDomains
 
     data class Hits(val count: Int, val distinct: Int)
     private val warningWhitespace = Regex("\\s+")

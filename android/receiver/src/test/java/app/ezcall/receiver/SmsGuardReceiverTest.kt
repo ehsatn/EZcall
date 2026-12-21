@@ -132,6 +132,36 @@ class SmsGuardReceiverTest {
         assertNull(classified[2].guardDecision)
     }
 
+    @Test fun legacyGuardListsNormalizeAndAllowActionClearsNormalizedBlacklist() {
+        val legacyJson = JSONObject()
+            .put("guardBlacklist", org.json.JSONArray(listOf("۰۹۱۲۱۲۳۴۵۶۷", "09121234567", "  ")))
+            .put("guardWhitelist", org.json.JSONArray(listOf("Bank Melli")))
+        val decoded = SmsLocal.decode(legacyJson)
+        assertEquals(setOf("+989121234567"), decoded.guardBlacklist)
+        assertEquals(setOf("bankmelli"), decoded.guardWhitelist)
+        val normalized = SmsLocal(guardBlacklist = setOf("09121234567", "۰۹۱۲۱۲۳۴۵۶۷"))
+            .normalizedThreads("IR")
+        assertEquals(setOf("+989121234567"), normalized.guardBlacklist)
+
+        val allowed = decoded.allowGuardSender("09121234567")
+        assertTrue(allowed.guardBlacklist.isEmpty())
+        assertTrue("+989121234567" in allowed.guardWhitelist)
+        assertFalse(allowed.isGuardBlacklisted("۰۹۱۲۱۲۳۴۵۶۷"))
+        assertTrue(allowed.isGuardWhitelisted("09121234567"))
+        val rawAllowed = SmsLocal(guardBlacklist = setOf("09121234567", "09120000000"))
+            .allowGuardSender("۰۹۱۲۱۲۳۴۵۶۷")
+        assertEquals(setOf("09120000000"), rawAllowed.guardBlacklist)
+        assertFalse(rawAllowed.isGuardBlacklisted("+989121234567"))
+        val blocked = allowed.blockGuardSender("۰۹۱۲۱۲۳۴۵۶۷")
+        assertEquals(setOf("bankmelli"), blocked.guardWhitelist)
+        assertTrue("+989121234567" in blocked.guardBlacklist)
+        assertTrue(blocked.isGuardBlacklisted("09121234567"))
+        val rawBlocked = SmsLocal(guardWhitelist = setOf("۰۹۱۲۱۲۳۴۵۶۷", "09121234567", "bankmelli"))
+            .blockGuardSender("09121234567")
+        assertEquals(setOf("bankmelli"), rawBlocked.guardWhitelist)
+        assertEquals(setOf("+989121234567"), rawBlocked.guardBlacklist)
+    }
+
     @Test fun guardAllowedMovesToAliasAndIsRemovedOnDeletion() {
         val old = ReceivedSms("old", "09350000000", "body", 1000L, "in", row = 7L, guardDecision = "SPAM")
         val data = ReceiverData(
@@ -150,6 +180,33 @@ class SmsGuardReceiverTest {
         assertFalse("old" in deleted.smsLocal.guardAllowed)
         assertTrue(deleted.messages.isEmpty())
         assertFalse("old" in SmsLocal(guardAllowed = setOf("old")).deleting(setOf("old")).guardAllowed)
+    }
+
+    @Test fun trimmingUnpagedPagePrunesStaleGuardAllowedAndKeepsRowAliases() {
+        val messages = (0..100).map { index ->
+            ReceivedSms("m$index", "09350000000", "body", index.toLong(), "in")
+        }
+        val data = ReceiverData(
+            messages = messages,
+            smsLocal = SmsLocal(guardAllowed = setOf("m0", "m100")),
+        )
+        val trimmed = data.mergeSmsPage(emptyList(), null)
+        assertEquals(100, trimmed.messages.size)
+        assertEquals(setOf("m100"), trimmed.smsLocal.guardAllowed)
+
+        val retained = ReceivedSms("new", "09350000000", "body", 1000L, "in", row = 7L)
+        val fillers = (0 until 100).map { index ->
+            ReceivedSms("f$index", "09350000000", "body", index.toLong(), "in")
+        }
+        val aliased = ReceiverData(
+            messages = listOf(retained) + fillers,
+            smsLocal = SmsLocal(deletedRows = mapOf("old" to setOf(7L)), guardAllowed = setOf("old", "gone")),
+        )
+        val pruned = aliased.mergeSmsPage(emptyList(), null)
+        assertEquals(100, pruned.messages.size)
+        assertEquals(setOf("new"), pruned.smsLocal.guardAllowed)
+        assertFalse(pruned.smsLocal.isGuardSpam(pruned.messages.single { it.id == "new" }
+            .copy(guardDecision = "SPAM")))
     }
 
     @Test fun guardBadgeUsesCategoryAndSpamMarker() {

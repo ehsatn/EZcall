@@ -547,18 +547,12 @@ internal class ConversationActivity : AppCompatActivity() {
             val senderKey = local.senderKey(destination)
             if (senderKey.isNotEmpty() && !local.isGuardWhitelisted(destination)) {
                 actions += R.string.sms_guard_allow_sender to {
-                    changeSmsLocal {
-                        it.copy(guardWhitelist = it.guardWhitelist + senderKey,
-                            guardBlacklist = it.guardBlacklist - senderKey)
-                    }
+                    changeSmsLocal { it.allowGuardSender(destination) }
                 }
             }
             if (senderKey.isNotEmpty() && !local.isGuardBlacklisted(destination)) {
                 actions += R.string.sms_guard_block_sender to {
-                    changeSmsLocal {
-                        it.copy(guardBlacklist = it.guardBlacklist + senderKey,
-                            guardWhitelist = it.guardWhitelist - senderKey)
-                    }
+                    changeSmsLocal { it.blockGuardSender(destination) }
                 }
             }
             actions += R.string.sms_mark_read to { markSmsLocal(ids, true) }

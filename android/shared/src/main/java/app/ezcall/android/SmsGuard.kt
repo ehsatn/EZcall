@@ -86,8 +86,9 @@ class SmsGuard(
         val hasCodeToken = codeTokens.isNotEmpty()
         val hasCodeTokenNearKeyword = hasCodeToken
         val hasOtpKeyword = keywordRanges.isNotEmpty()
-        val solicitationText = stripOtpWarnings(normalized)
-        val hasOtpWarning = solicitationText != normalized
+        val warningStrippedText = stripOtpWarnings(normalized)
+        val hasOtpWarning = warningStrippedText != normalized
+        val solicitationText = stripOtpOptOut(warningStrippedText)
         val otpSendAway = SmsGuardLexicon.matches(SmsGuardLexicon.otpSendAway, solicitationText)
         val enterCode = SmsGuardLexicon.matches(SmsGuardLexicon.enterCodeAction, normalized)
         val suspiciousLink = linkAnalysis.hasSuspicious
@@ -130,8 +131,16 @@ class SmsGuard(
         val percentOff = SmsGuardLexicon.percentOff.findAll(normalized).count()
         val accountThreat = SmsGuardLexicon.matches(SmsGuardLexicon.accountThreat, normalized)
 
-        val hasPromoSignal = promoHigh.count > 0 || percentOff > 0 || urgency.count > 0 ||
-            promoGeneric.count > cta.count
+        // Urgency words ("expires", "فوری") are common in genuine OTP delivery messages and do
+        // not by themselves make a delivered code promotional. Generic promo evidence also needs
+        // a CTA and a promo term distinct from the CTA wording itself.
+        val ctaRanges = SmsGuardLexicon.cta.findAll(normalized).map { it.range }.toList()
+        val genericPromoWithCta = ctaRanges.isNotEmpty() &&
+            SmsGuardLexicon.promoGeneric.findAll(normalized).any { match ->
+                val hit = match.range
+                ctaRanges.none { range -> hit.first <= range.last && hit.last >= range.first }
+            }
+        val hasPromoSignal = promoHigh.count > 0 || percentOff > 0 || genericPromoWithCta
         val strongOtpContext = otpStrong.count > 0 || loneCodeLabel.isNotEmpty() ||
             genericCodeLabelRegex.containsMatchIn(normalized)
         val nonLoginFallback = nonLogin.count > 0 && otpStrong.count == 0
@@ -316,7 +325,8 @@ class SmsGuard(
         } else if (trusted == null && risk >= config.reviewThreshold) {
             reasons.add(SmsReason.UNKNOWN_SENDER)
         }
-        val strongService = serviceCategory != null && !significantPhishing && phishingScore < 50
+        val strongService = serviceCategory != null && !significantPhishing && phishingScore == 0 &&
+            !linkAnalysis.hasSuspicious
         if (strongService && promoHigh.count == 0) {
             risk = (risk - 15).coerceAtLeast(0)
         }
@@ -381,6 +391,13 @@ class SmsGuard(
     private fun stripOtpWarnings(normalized: String): String {
         var text = normalized
         for (regex in otpWarningRegexes) text = regex.replace(text, " ")
+        return text
+    }
+
+    /** Removes standard opt-out instructions such as "reply STOP to opt out". */
+    private fun stripOtpOptOut(normalized: String): String {
+        var text = normalized
+        for (regex in otpOptOutRegexes) text = regex.replace(text, " ")
         return text
     }
 
@@ -458,6 +475,12 @@ class SmsGuard(
                 "(?:do not|don't|never|should not|must not)\\s+(?:share|send|give|tell|provide|reveal)"),
             Regex("(?i)(?:we\\s+)?(?:will\\s+never|never|do not|don't)\\s+" +
                 "(?:ask|request|contact|message)[^.!?\\n]{0,80}(?:code|otp|password|pin)"),
+        )
+        private val otpOptOutRegexes = listOf(
+            Regex("(?i)\\b(?:reply|text|send|call)\\s+(?:stop|unsubscribe|cancel|end|quit)\\b[^.!?\\n]*"),
+            Regex("(?i)\\b(?:to\\s+)?opt\\s*out\\b[^.!?\\n]*"),
+            Regex("(?i)\\bunsubscribe\\b[^.!?\\n]*"),
+            Regex("(?i)\\bstop\\s+to\\s+(?:opt\\s*out|unsubscribe|cancel|end)\\b[^.!?\\n]*"),
         )
         private val codeTokenRegex = Regex(
             "(?<![\\p{L}\\p{M}\\p{N}+])([0-9]{4,8}|(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{4,10})(?![\\p{L}\\p{M}\\p{N}])"

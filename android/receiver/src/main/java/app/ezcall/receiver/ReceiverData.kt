@@ -290,8 +290,13 @@ internal data class ReceiverData(
         }
         val keepAll = cursor != null || smsWorkflow
         val provisional = merged.asReversed().filter { it.direction == "out" && it.id.startsWith("sent:") }
-        if (provisional.isEmpty()) return copy(messages = if (keepAll) merged else merged.take(100),
-            smsCursor = cursor, smsLocal = local)
+        if (provisional.isEmpty()) {
+            val retained = if (keepAll) merged else merged.take(100)
+            val allowed = if (keepAll) local.guardAllowed
+            else pruneGuardAllowed(local.guardAllowed, retained, local)
+            return copy(messages = retained, smsCursor = cursor,
+                smsLocal = if (allowed == local.guardAllowed) local else local.copy(guardAllowed = allowed))
+        }
 
         val copiesByID = mutableMapOf<String, String>()
         val matchedRequests = mutableMapOf<String, String>()
@@ -310,10 +315,47 @@ internal data class ReceiverData(
         val reconciled = merged.filterNot { it.id in copiesByID }.map { sms ->
             matchedRequests[sms.id]?.let { sms.copy(confirmedRequest = it) } ?: sms
         }
+        val retained = if (keepAll) reconciled else reconciled.take(100)
         val starred = local.starred.mapTo(mutableSetOf()) { copiesByID[it] ?: it }
-        val allowed = local.guardAllowed.mapTo(mutableSetOf()) { copiesByID[it] ?: it }
-        return copy(messages = if (keepAll) reconciled else reconciled.take(100), smsCursor = cursor,
+        val mappedAllowed = local.guardAllowed.mapTo(mutableSetOf()) { copiesByID[it] ?: it }
+        val allowed = if (keepAll) mappedAllowed else pruneGuardAllowed(mappedAllowed, retained, local)
+        return copy(messages = retained, smsCursor = cursor,
             smsLocal = local.copy(starred = starred, guardAllowed = allowed))
+    }
+
+    /**
+     * Drops IDs that are no longer present after an unpaged merge trims to the newest 100 messages,
+     * while carrying an allowed old ID over to a retained message that shares its deleted row alias.
+     */
+    private fun pruneGuardAllowed(
+        allowed: Set<String>,
+        retained: List<ReceivedSms>,
+        local: SmsLocal,
+    ): Set<String> {
+        if (allowed.isEmpty()) return allowed
+        val retainedIds = retained.mapTo(HashSet()) { it.id }
+        if (retainedIds.containsAll(allowed)) return allowed
+        val rowIds = HashMap<Long, String>()
+        for (sms in retained) {
+            val row = sms.row ?: continue
+            rowIds.putIfAbsent(row, sms.id)
+        }
+        val result = HashSet<String>(minOf(allowed.size, retainedIds.size))
+        for (id in allowed) {
+            if (id in retainedIds) {
+                result.add(id)
+                continue
+            }
+            val aliases = local.deletedRows[id] ?: continue
+            for (row in aliases) {
+                val mapped = rowIds[row]
+                if (mapped != null) {
+                    result.add(mapped)
+                    break
+                }
+            }
+        }
+        return result
     }
 
     private val contactsByNumber by lazy {
