@@ -2,9 +2,13 @@
 //! Raw client IPs are never stored.
 
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
 use std::time::Instant;
+
+/// Even when configured with zero refill, allow one token per hour so a client
+/// cannot be permanently locked out until process restart.
+const MIN_REFILL_PER_SEC: f64 = 1.0 / 3600.0;
 
 #[derive(Clone, Copy, Debug)]
 struct Bucket {
@@ -12,20 +16,36 @@ struct Bucket {
     last: Instant,
 }
 
+#[derive(Default)]
+struct LimiterState {
+    buckets: HashMap<[u8; 32], Bucket>,
+    order: VecDeque<[u8; 32]>,
+}
+
 pub struct TokenBucketLimiter {
     capacity: f64,
     refill_per_sec: f64,
     max_keys: usize,
-    buckets: Mutex<HashMap<[u8; 32], Bucket>>,
+    state: Mutex<LimiterState>,
 }
 
 impl TokenBucketLimiter {
     pub fn new(capacity: f64, refill_per_sec: f64, max_keys: usize) -> Self {
+        let capacity = if capacity.is_finite() && capacity > 0.0 {
+            capacity.max(1.0)
+        } else {
+            1.0
+        };
+        let refill_per_sec = if refill_per_sec.is_finite() {
+            refill_per_sec.max(MIN_REFILL_PER_SEC)
+        } else {
+            MIN_REFILL_PER_SEC
+        };
         Self {
-            capacity: capacity.max(1.0),
-            refill_per_sec: refill_per_sec.max(0.0),
+            capacity,
+            refill_per_sec,
             max_keys: max_keys.max(1),
-            buckets: Mutex::new(HashMap::new()),
+            state: Mutex::new(LimiterState::default()),
         }
     }
 
@@ -34,25 +54,27 @@ impl TokenBucketLimiter {
     }
 
     fn check_at(&self, key: [u8; 32], now: Instant) -> Result<(), f64> {
-        let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
-        if map.len() >= self.max_keys && !map.contains_key(&key) {
-            // Evict fully refilled buckets first; if still full, fail closed for
-            // new keys so memory stays bounded.
-            let capacity = self.capacity;
-            let refill = self.refill_per_sec;
-            map.retain(|_, b| {
-                let elapsed = now.saturating_duration_since(b.last).as_secs_f64();
-                let refilled = (b.tokens + elapsed * refill).min(capacity);
-                refilled < capacity - 1e-9
-            });
-            if map.len() >= self.max_keys {
-                return Err(1.0);
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.buckets.contains_key(&key) {
+            // O(1) amortized FIFO eviction keeps both memory and per-request cost bounded.
+            while state.buckets.len() >= self.max_keys {
+                let Some(oldest) = state.order.pop_front() else {
+                    break;
+                };
+                if state.buckets.remove(&oldest).is_some() {
+                    break;
+                }
             }
+            state.order.push_back(key);
+            state.buckets.insert(
+                key,
+                Bucket {
+                    tokens: self.capacity,
+                    last: now,
+                },
+            );
         }
-        let entry = map.entry(key).or_insert(Bucket {
-            tokens: self.capacity,
-            last: now,
-        });
+        let entry = state.buckets.get_mut(&key).expect("bucket inserted");
         let elapsed = now.saturating_duration_since(entry.last).as_secs_f64();
         entry.tokens = (entry.tokens + elapsed * self.refill_per_sec).min(self.capacity);
         entry.last = now;
@@ -60,11 +82,7 @@ impl TokenBucketLimiter {
             entry.tokens -= 1.0;
             Ok(())
         } else {
-            let wait = if self.refill_per_sec > 0.0 {
-                ((1.0 - entry.tokens) / self.refill_per_sec).max(0.001)
-            } else {
-                3600.0
-            };
+            let wait = ((1.0 - entry.tokens) / self.refill_per_sec).max(0.001);
             Err(wait)
         }
     }
@@ -105,16 +123,57 @@ mod tests {
     }
 
     #[test]
-    fn bucket_map_is_bounded() {
+    fn bucket_map_is_bounded_with_fifo_eviction() {
         let limiter = TokenBucketLimiter::new(1.0, 0.0, 2);
         let t0 = Instant::now();
-        assert!(limiter.check_at(hash_client_key("r", "a"), t0).is_ok());
-        assert!(limiter.check_at(hash_client_key("r", "b"), t0).is_ok());
-        // Capacity map is full with active (empty) buckets: third key is rejected.
-        assert!(limiter.check_at(hash_client_key("r", "c"), t0).is_err());
+        let a = hash_client_key("r", "a");
+        let b = hash_client_key("r", "b");
+        let c = hash_client_key("r", "c");
+        assert!(limiter.check_at(a, t0).is_ok());
+        assert!(limiter.check_at(b, t0).is_ok());
+        // New key evicts the oldest bucket instead of failing closed or scanning all keys.
+        assert!(limiter.check_at(c, t0).is_ok());
         {
-            let map = limiter.buckets.lock().unwrap();
-            assert!(map.len() <= 2);
+            let state = limiter.state.lock().unwrap();
+            assert_eq!(state.buckets.len(), 2);
+            assert_eq!(state.order.len(), 2);
+            assert!(!state.buckets.contains_key(&a));
+            assert!(state.buckets.contains_key(&b));
+            assert!(state.buckets.contains_key(&c));
+        }
+        // Evicted key starts fresh on its next request (and evicts another).
+        assert!(limiter.check_at(a, t0).is_ok());
+    }
+
+    #[test]
+    fn zero_refill_is_guarded_against_permanent_lockout() {
+        let limiter = TokenBucketLimiter::new(1.0, 0.0, 10);
+        let key = hash_client_key("r", "a");
+        let t0 = Instant::now();
+        assert!(limiter.check_at(key, t0).is_ok());
+        assert!(limiter.check_at(key, t0).is_err());
+        // One token becomes available after the minimum refill interval (1 hour).
+        assert!(limiter
+            .check_at(key, t0 + Duration::from_secs(3600))
+            .is_ok());
+    }
+
+    #[test]
+    fn constructor_rejects_non_finite_values() {
+        for (cap, refill) in [
+            (f64::NAN, 1.0),
+            (f64::INFINITY, 1.0),
+            (-5.0, 1.0),
+            (2.0, f64::NAN),
+            (2.0, f64::INFINITY),
+            (2.0, f64::NEG_INFINITY),
+        ] {
+            let limiter = TokenBucketLimiter::new(cap, refill, 10);
+            assert!(limiter.capacity.is_finite() && limiter.capacity >= 1.0);
+            assert!(limiter.refill_per_sec.is_finite() && limiter.refill_per_sec > 0.0);
+            let key = hash_client_key("r", "x");
+            let t0 = Instant::now();
+            assert!(limiter.check_at(key, t0).is_ok());
         }
     }
 

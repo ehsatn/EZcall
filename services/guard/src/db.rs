@@ -1,18 +1,20 @@
 //! SQLite storage layer with WAL, prepared statement cache, and a bounded
-//! connection pool. All methods are synchronous and are called from
-//! `tokio::task::spawn_blocking` by the HTTP layer.
+//! connection pool with checkout timeout. All methods are synchronous and are
+//! called from `tokio::task::spawn_blocking` by the HTTP layer.
 
 use crate::scoring::{compute_score, round4, ScoringParams};
 use crate::snapshot::SnapshotEntry;
-use rusqlite::{params, params_from_iter, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub type BoxError = Box<dyn Error + Send + Sync>;
 pub type DbResult<T> = Result<T, BoxError>;
+
+pub const DEFAULT_CHECKOUT_TIMEOUT: Duration = Duration::from_millis(5_000);
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -80,6 +82,7 @@ pub struct Db {
 struct DbInner {
     path: PathBuf,
     max_conns: usize,
+    checkout_timeout: Duration,
     state: Mutex<PoolState>,
     available: Condvar,
 }
@@ -172,6 +175,15 @@ CREATE INDEX IF NOT EXISTS idx_reports_number ON reports(number, created_at);
 impl Db {
     /// Open a SQLite database, initialize the schema and bounded connection pool.
     pub fn open(path: impl AsRef<Path>, max_conns: usize, now: i64) -> DbResult<Self> {
+        Self::open_with_timeout(path, max_conns, now, DEFAULT_CHECKOUT_TIMEOUT)
+    }
+
+    pub fn open_with_timeout(
+        path: impl AsRef<Path>,
+        max_conns: usize,
+        now: i64,
+        checkout_timeout: Duration,
+    ) -> DbResult<Self> {
         let path = path.as_ref().to_path_buf();
         if let Some(parent) = path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -195,6 +207,11 @@ impl Db {
         let inner = Arc::new(DbInner {
             path,
             max_conns,
+            checkout_timeout: if checkout_timeout.is_zero() {
+                Duration::from_millis(1)
+            } else {
+                checkout_timeout
+            },
             state: Mutex::new(PoolState {
                 idle: vec![conn],
                 open: 1,
@@ -204,7 +221,9 @@ impl Db {
         Ok(Self { inner })
     }
 
+    /// Check out a connection, waiting at most the configured checkout timeout.
     pub fn checkout(&self) -> DbResult<PooledConn> {
+        let deadline = Instant::now() + self.inner.checkout_timeout;
         let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             if let Some(conn) = state.idle.pop() {
@@ -231,11 +250,20 @@ impl Db {
                     }
                 }
             }
-            state = self
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "database connection pool checkout timed out",
+                )));
+            }
+            let wait_for = deadline.saturating_duration_since(now);
+            let (guard, _) = self
                 .inner
                 .available
-                .wait(state)
+                .wait_timeout(state, wait_for)
                 .unwrap_or_else(|e| e.into_inner());
+            state = guard;
         }
     }
 
@@ -245,6 +273,8 @@ impl Db {
         Ok(())
     }
 
+    /// Batched lookup in one query using `json_each` (single cached statement,
+    /// no per-batch-size statement cache churn).
     pub fn lookup_batch(
         &self,
         numbers: &[String],
@@ -254,10 +284,10 @@ impl Db {
         if numbers.is_empty() {
             return Ok(Vec::new());
         }
+        let requested_json = serde_json::to_string(numbers)?;
         let conn = self.checkout()?;
-        let placeholders = vec!["(?)"; numbers.len()].join(",");
-        let sql = format!(
-            "WITH requested(number) AS (VALUES {placeholders}) \
+        let mut stmt = conn.prepare_cached(
+            "WITH requested(number) AS (SELECT value FROM json_each(?1)) \
              SELECT r.number AS number, \
                     COALESCE(a.label, d.label) AS label, \
                     COALESCE(a.category, d.category, 'unknown') AS category, \
@@ -268,10 +298,9 @@ impl Db {
                     MAX(COALESCE(a.updated_at, 0), COALESCE(d.updated_at, 0)) AS updated_at \
              FROM requested r \
              LEFT JOIN directory d ON d.number = r.number \
-             LEFT JOIN report_aggregates a ON a.number = r.number"
-        );
-        let mut stmt = conn.prepare_cached(&sql)?;
-        let rows = stmt.query_map(params_from_iter(numbers.iter()), |row| {
+             LEFT JOIN report_aggregates a ON a.number = r.number",
+        )?;
+        let rows = stmt.query_map(params![requested_json], |row| {
             Ok(RowData {
                 number: row.get(0)?,
                 label: row.get(1)?,
@@ -484,8 +513,14 @@ impl Db {
     }
 
     /// Admin import upserts directory labels and optionally seeds absolute
-    /// spam/not_spam counts. Runs in one IMMEDIATE transaction.
-    pub fn admin_import(&self, entries: &[ImportEntry], now: i64) -> DbResult<(usize, u64)> {
+    /// spam/not_spam counts. Unspecified counts/weights are preserved (decayed
+    /// to the later timestamp) rather than zeroed. Runs in one IMMEDIATE txn.
+    pub fn admin_import(
+        &self,
+        entries: &[ImportEntry],
+        now: i64,
+        scoring: &ScoringParams,
+    ) -> DbResult<(usize, u64)> {
         let mut conn = self.checkout()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         {
@@ -495,16 +530,24 @@ impl Db {
                  ON CONFLICT(number) DO UPDATE SET \
                     label = COALESCE(?2, directory.label), \
                     category = COALESCE(?3, directory.category), \
-                    updated_at = excluded.updated_at",
+                    updated_at = CASE WHEN excluded.updated_at > directory.updated_at \
+                                      THEN excluded.updated_at ELSE directory.updated_at END",
             )?;
-            let mut agg_stmt = tx.prepare_cached(
+            let mut agg_select = tx.prepare_cached(
+                "SELECT spam_count, not_spam_count, label_count, correction_count, \
+                        total_reports, spam_weight, not_spam_weight, last_report_at \
+                 FROM report_aggregates WHERE number = ?1",
+            )?;
+            let mut agg_upsert = tx.prepare_cached(
                 "INSERT INTO report_aggregates( \
-                    number, spam_count, not_spam_count, total_reports, \
-                    spam_weight, not_spam_weight, last_report_at, updated_at \
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+                    number, spam_count, not_spam_count, label_count, correction_count, \
+                    total_reports, spam_weight, not_spam_weight, last_report_at, updated_at \
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) \
                  ON CONFLICT(number) DO UPDATE SET \
                     spam_count = excluded.spam_count, \
                     not_spam_count = excluded.not_spam_count, \
+                    label_count = excluded.label_count, \
+                    correction_count = excluded.correction_count, \
                     total_reports = excluded.total_reports, \
                     spam_weight = excluded.spam_weight, \
                     not_spam_weight = excluded.not_spam_weight, \
@@ -520,18 +563,71 @@ impl Db {
                     entry_updated
                 ])?;
                 if entry.spam_count.is_some() || entry.not_spam_count.is_some() {
-                    let spam = entry.spam_count.unwrap_or(0);
-                    let not_spam = entry.not_spam_count.unwrap_or(0);
-                    let last = entry.updated_at.unwrap_or(now);
-                    agg_stmt.execute(params![
+                    #[derive(Default)]
+                    struct ExistingAgg {
+                        spam_count: i64,
+                        not_spam_count: i64,
+                        label_count: i64,
+                        correction_count: i64,
+                        spam_weight: f64,
+                        not_spam_weight: f64,
+                        last_report_at: i64,
+                    }
+                    let existing = agg_select
+                        .query_row([&entry.number], |row| {
+                            Ok(ExistingAgg {
+                                spam_count: row.get(0)?,
+                                not_spam_count: row.get(1)?,
+                                label_count: row.get(2)?,
+                                correction_count: row.get(3)?,
+                                spam_weight: row.get(5)?,
+                                not_spam_weight: row.get(6)?,
+                                last_report_at: row.get(7)?,
+                            })
+                        })
+                        .optional()?
+                        .unwrap_or_default();
+                    let ts = entry_updated;
+                    let at = ts.max(existing.last_report_at);
+                    let decay_existing = if existing.last_report_at > 0
+                        && at > existing.last_report_at
+                    {
+                        0.5_f64.powf((at - existing.last_report_at) as f64 / scoring.half_life_secs)
+                    } else {
+                        1.0
+                    };
+                    let decay_from_ts = if at > ts {
+                        0.5_f64.powf((at - ts) as f64 / scoring.half_life_secs)
+                    } else {
+                        1.0
+                    };
+                    let mut spam_count = existing.spam_count;
+                    let mut not_spam_count = existing.not_spam_count;
+                    let mut spam_weight = existing.spam_weight * decay_existing;
+                    let mut not_spam_weight = existing.not_spam_weight * decay_existing;
+                    if let Some(value) = entry.spam_count {
+                        spam_count = value;
+                        spam_weight = value as f64 * decay_from_ts;
+                    }
+                    if let Some(value) = entry.not_spam_count {
+                        not_spam_count = value;
+                        not_spam_weight = value as f64 * decay_from_ts;
+                    }
+                    let total_reports = spam_count
+                        + not_spam_count
+                        + existing.label_count
+                        + existing.correction_count;
+                    agg_upsert.execute(params![
                         entry.number,
-                        spam,
-                        not_spam,
-                        spam + not_spam,
-                        spam as f64,
-                        not_spam as f64,
-                        last,
-                        last
+                        spam_count,
+                        not_spam_count,
+                        existing.label_count,
+                        existing.correction_count,
+                        total_reports,
+                        spam_weight,
+                        not_spam_weight,
+                        at,
+                        at,
                     ])?;
                 }
             }
@@ -564,6 +660,7 @@ impl Db {
         Ok(raw.parse::<u64>().unwrap_or(1))
     }
 
+    /// Lightweight fast-path meta read for cache lookups (not for snapshot content).
     pub fn snapshot_meta(&self) -> DbResult<(u64, i64)> {
         let conn = self.checkout()?;
         let version = Self::read_version(&conn)?;
@@ -575,13 +672,32 @@ impl Db {
         Ok((version, updated.parse::<i64>().unwrap_or(0)))
     }
 
-    /// All known numbers (directory or aggregate) evaluated at `eval_now`.
-    pub fn snapshot_entries(
+    /// Atomic snapshot read: meta + entries in one deferred transaction on one
+    /// connection, so version/created_at and entries always come from the same
+    /// SQLite snapshot.
+    pub fn snapshot_data(
         &self,
+        scoring: &ScoringParams,
+    ) -> DbResult<(u64, i64, Vec<SnapshotEntry>)> {
+        let mut conn = self.checkout()?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let version = Self::read_version(&tx)?;
+        let updated: String = tx.query_row(
+            "SELECT value FROM meta WHERE key = 'snapshot_updated_at'",
+            [],
+            |row| row.get(0),
+        )?;
+        let eval_now = updated.parse::<i64>().unwrap_or(0);
+        let entries = Self::read_snapshot_entries(&tx, eval_now, scoring)?;
+        tx.commit()?;
+        Ok((version, eval_now, entries))
+    }
+
+    fn read_snapshot_entries(
+        conn: &Connection,
         eval_now: i64,
         scoring: &ScoringParams,
     ) -> DbResult<Vec<SnapshotEntry>> {
-        let conn = self.checkout()?;
         let mut stmt = conn.prepare_cached(
             "SELECT n.number AS number, \
                     COALESCE(a.label, d.label) AS label, \
@@ -684,4 +800,70 @@ pub fn temp_db_path(tag: &str) -> PathBuf {
         "ezcall-guard-{tag}-{}-{nanos}-{n}.sqlite3",
         std::process::id()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cleanup(path: &Path) {
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", path.display()));
+    }
+
+    #[test]
+    fn checkout_times_out_when_pool_is_saturated() {
+        let path = temp_db_path("checkout");
+        let db = Db::open_with_timeout(&path, 1, 1_700_000_000, Duration::from_millis(60)).unwrap();
+        let held = db.checkout().unwrap();
+        let started = Instant::now();
+        let err = match db.checkout() {
+            Ok(_) => panic!("second checkout should time out"),
+            Err(err) => err,
+        };
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let io_err = err
+            .downcast_ref::<std::io::Error>()
+            .expect("io timeout error");
+        assert_eq!(io_err.kind(), std::io::ErrorKind::TimedOut);
+        drop(held);
+        // Pool recovers once the connection is returned.
+        assert!(db.checkout().is_ok());
+        drop(db);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn snapshot_data_reads_consistent_meta_and_entries() {
+        let path = temp_db_path("snapdata");
+        let db = Db::open(&path, 2, 1_700_000_000).unwrap();
+        let scoring = ScoringParams::default();
+        let (version, created_at, entries) = db.snapshot_data(&scoring).unwrap();
+        assert_eq!(version, 1);
+        assert_eq!(created_at, 1_700_000_000);
+        assert!(entries.is_empty());
+        db.admin_import(
+            &[ImportEntry {
+                number: "+989123456789".into(),
+                label: Some("Bank".into()),
+                category: Some("verified".into()),
+                spam_count: Some(2),
+                not_spam_count: None,
+                updated_at: Some(1_700_000_010),
+            }],
+            1_700_000_010,
+            &scoring,
+        )
+        .unwrap();
+        let (version, created_at, entries) = db.snapshot_data(&scoring).unwrap();
+        assert_eq!(version, 2);
+        assert_eq!(created_at, 1_700_000_010);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].number, "+989123456789");
+        assert_eq!(entries[0].label.as_deref(), Some("Bank"));
+        assert_eq!(entries[0].reports, 2);
+        drop(db);
+        cleanup(&path);
+    }
 }

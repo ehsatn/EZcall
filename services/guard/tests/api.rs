@@ -1,15 +1,21 @@
 use axum::body::Body;
-use axum::http::{HeaderMap, Request, StatusCode};
+use axum::extract::ConnectInfo;
+use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::Router;
-use ed25519_dalek::Signature;
 use ezcall_guard::ratelimit::TokenBucketLimiter;
 use ezcall_guard::scoring::ScoringParams;
-use ezcall_guard::snapshot::{decode_snapshot, sha256_hex, verify_snapshot};
-use ezcall_guard::{build_app, unix_now, AppConfig, RuntimeConfig};
+use ezcall_guard::snapshot::{
+    decode_snapshot, sha256_hex, verify_manifest_and_snapshot, SnapshotManifest,
+};
+use ezcall_guard::{build_app, unix_now, AppConfig, LogSink, RuntimeConfig};
+use futures_util::future::join_all;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tower::ServiceExt;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -43,6 +49,52 @@ fn unique_path(tag: &str) -> PathBuf {
 }
 
 #[allow(clippy::too_many_arguments)]
+fn build_server_full(
+    admin: Option<&str>,
+    seed: Option<&str>,
+    report_cap: f64,
+    report_refill: f64,
+    lookup_cap: f64,
+    lookup_refill: f64,
+    snapshot_cap: f64,
+    snapshot_refill: f64,
+    admin_fail_cap: f64,
+    admin_fail_refill: f64,
+    trust_proxy: bool,
+    log_sink: Option<LogSink>,
+) -> TestServer {
+    let path = unique_path("api");
+    let mut app_config = AppConfig::new(
+        admin,
+        seed,
+        ScoringParams::default(),
+        TokenBucketLimiter::new(report_cap, report_refill, 10_000),
+        TokenBucketLimiter::new(lookup_cap, lookup_refill, 10_000),
+        TokenBucketLimiter::new(snapshot_cap, snapshot_refill, 10_000),
+        TokenBucketLimiter::new(admin_fail_cap, admin_fail_refill, 10_000),
+        trust_proxy,
+        Duration::from_secs(15),
+    )
+    .unwrap();
+    if let Some(sink) = log_sink {
+        app_config = app_config.with_log_sink(sink);
+    }
+    let runtime = RuntimeConfig {
+        host: "127.0.0.1".into(),
+        port: 0,
+        db_path: path.clone(),
+        pool_size: 4,
+        header_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(15),
+        shutdown_timeout: Duration::from_secs(10),
+        db_checkout_timeout: Duration::from_millis(5_000),
+        app: app_config,
+    };
+    let app = build_app(&runtime, unix_now()).unwrap();
+    TestServer { app, path }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn server_with(
     admin: Option<&str>,
     seed: Option<&str>,
@@ -52,25 +104,20 @@ fn server_with(
     lookup_refill: f64,
     trust_proxy: bool,
 ) -> TestServer {
-    let path = unique_path("api");
-    let app_config = AppConfig::new(
+    build_server_full(
         admin,
         seed,
-        ScoringParams::default(),
-        TokenBucketLimiter::new(report_cap, report_refill, 10_000),
-        TokenBucketLimiter::new(lookup_cap, lookup_refill, 10_000),
+        report_cap,
+        report_refill,
+        lookup_cap,
+        lookup_refill,
+        10_000.0,
+        10_000.0,
+        1_000.0,
+        1_000.0,
         trust_proxy,
+        None,
     )
-    .unwrap();
-    let runtime = RuntimeConfig {
-        host: "127.0.0.1".into(),
-        port: 0,
-        db_path: path.clone(),
-        pool_size: 4,
-        app: app_config,
-    };
-    let app = build_app(&runtime, unix_now()).unwrap();
-    TestServer { app, path }
 }
 
 fn server() -> TestServer {
@@ -176,6 +223,29 @@ fn report_req(
     }
     let refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
     request("POST", "/v1/report", Some(json_body(&body)), &refs)
+}
+
+fn report_req_with_headers(
+    number: &str,
+    key: &str,
+    extra_headers: &[(&str, &str)],
+) -> Request<Body> {
+    let body = json_body(&json!({ "number": number, "kind": "spam" }));
+    let mut headers: Vec<(&str, String)> = vec![
+        ("content-type", "application/json".to_string()),
+        ("idempotency-key", key.to_string()),
+    ];
+    for (name, value) in extra_headers {
+        headers.push((*name, (*value).to_string()));
+    }
+    let refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    request("POST", "/v1/report", Some(body), &refs)
+}
+
+fn with_connect_info(mut req: Request<Body>, addr: [u8; 4], port: u16) -> Request<Body> {
+    req.extensions_mut()
+        .insert(ConnectInfo(SocketAddr::from((addr, port))));
+    req
 }
 
 #[tokio::test]
@@ -597,13 +667,17 @@ async fn snapshot_is_signed_etagged_and_deterministic() {
     assert!(manifest["created_at"].as_u64().unwrap() > 0);
     let checksum = manifest["checksum"].as_str().unwrap().to_string();
     assert_eq!(checksum.len(), 64);
+    assert_eq!(manifest["key_id"].as_str().unwrap().len(), 16);
     assert_eq!(manifest["signature"].as_str().unwrap().len(), 128);
+    assert_eq!(manifest["snapshot_signature"].as_str().unwrap().len(), 128);
     assert_eq!(manifest["public_key"].as_str().unwrap().len(), 64);
     let manifest_etag = headers.get("etag").unwrap().to_str().unwrap().to_string();
+    // Manifest ETag is a strong hash of manifest bytes: binds signature, key_id and key.
     assert_eq!(
         manifest_etag,
-        format!("\"{}-{}\"", manifest["version"], checksum)
+        format!("\"{}\"", sha256_hex(&manifest_bytes))
     );
+    assert_ne!(manifest_etag, format!("\"{checksum}\""));
 
     let (status, headers, bin_bytes) = send(&s.app, bin_req()).await;
     assert_eq!(status, StatusCode::OK);
@@ -619,13 +693,11 @@ async fn snapshot_is_signed_etagged_and_deterministic() {
     assert!(cache_control.contains("public"));
     assert!(cache_control.contains("max-age="));
 
-    // Independently verify Ed25519 signature and decode the binary format.
+    // Independently verify pinned-key manifest + snapshot signatures (strict) and decode.
     let pk_vec = hex::decode(manifest["public_key"].as_str().unwrap()).unwrap();
     let pk: [u8; 32] = pk_vec.try_into().unwrap();
-    let sig_vec = hex::decode(manifest["signature"].as_str().unwrap()).unwrap();
-    let sig_arr: [u8; 64] = sig_vec.try_into().unwrap();
-    let signature = Signature::from_bytes(&sig_arr);
-    verify_snapshot(&pk, &bin_bytes, &signature).unwrap();
+    let manifest_struct: SnapshotManifest = serde_json::from_value(manifest.clone()).unwrap();
+    verify_manifest_and_snapshot(&pk, &manifest_struct, &bin_bytes).unwrap();
 
     let (version, created_at, decoded) = decode_snapshot(&bin_bytes).unwrap();
     assert_eq!(version, manifest["version"].as_u64().unwrap());
@@ -640,7 +712,10 @@ async fn snapshot_is_signed_etagged_and_deterministic() {
     // Tampering breaks verification.
     let mut tampered = bin_bytes.clone();
     tampered[20] ^= 0x01;
-    assert!(verify_snapshot(&pk, &tampered, &signature).is_err());
+    assert!(verify_manifest_and_snapshot(&pk, &manifest_struct, &tampered).is_err());
+    // Wrong pinned key fails verification.
+    let wrong_pk = [9u8; 32];
+    assert!(verify_manifest_and_snapshot(&wrong_pk, &manifest_struct, &bin_bytes).is_err());
 
     // Repeated requests return byte-identical content (deterministic while version is unchanged).
     let (_, _, bin_again) = send(&s.app, bin_req()).await;
@@ -698,11 +773,8 @@ async fn snapshot_is_signed_etagged_and_deterministic() {
         .unwrap()
         .try_into()
         .unwrap();
-    let new_sig: [u8; 64] = hex::decode(new_manifest["signature"].as_str().unwrap())
-        .unwrap()
-        .try_into()
-        .unwrap();
-    verify_snapshot(&new_pk, &new_bin, &Signature::from_bytes(&new_sig)).unwrap();
+    let new_struct: SnapshotManifest = serde_json::from_value(new_manifest.clone()).unwrap();
+    verify_manifest_and_snapshot(&new_pk, &new_struct, &new_bin).unwrap();
 }
 
 #[tokio::test]
@@ -736,4 +808,417 @@ async fn fallback_and_method_errors_are_json() {
     .await;
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
     assert_eq!(parse(&body)["error"], "unsupported_media_type");
+}
+
+#[tokio::test]
+async fn admin_import_preserves_unspecified_counts_and_label_precedence() {
+    let s = server();
+    let number = "+989120000123";
+    let ts = unix_now();
+    let entries = json!([{
+        "number": number,
+        "label": "DirOne",
+        "category": "seed",
+        "spam_count": 5,
+        "not_spam_count": 2,
+        "updated_at": ts
+    }]);
+    let (status, _, _) = send(&s.app, import_req(Some(ADMIN), entries)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, body) = send(&s.app, lookup_req(json!([number]), "203.0.113.30")).await;
+    let first = parse(&body);
+    assert_eq!(first["results"][0]["reports"], 7);
+    assert_eq!(first["results"][0]["label"], "DirOne");
+    let score_first = first["results"][0]["score"].as_f64().unwrap();
+    assert!(score_first > 0.4 && score_first < 0.42, "{score_first}");
+
+    // Partial seed: only spam_count is supplied; not_spam_count must be preserved.
+    let partial = json!([{
+        "number": number,
+        "label": "DirTwo",
+        "category": "seed2",
+        "spam_count": 8,
+        "updated_at": ts
+    }]);
+    let (status, _, _) = send(&s.app, import_req(Some(ADMIN), partial)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, body) = send(&s.app, lookup_req(json!([number]), "203.0.113.30")).await;
+    let second = parse(&body);
+    assert_eq!(second["results"][0]["reports"], 10);
+    assert_eq!(second["results"][0]["label"], "DirTwo");
+    let score_second = second["results"][0]["score"].as_f64().unwrap();
+    assert!(score_second > 0.49 && score_second < 0.51, "{score_second}");
+
+    // Report aggregate label/category takes precedence over the admin directory.
+    let (status, _, _) = send(
+        &s.app,
+        report_req(
+            number,
+            "label",
+            Some("seed-label-1"),
+            json!({ "label": "ReportLabel", "category": "reportcat" }),
+            "203.0.113.30",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, body) = send(&s.app, lookup_req(json!([number]), "203.0.113.30")).await;
+    let third = parse(&body);
+    assert_eq!(third["results"][0]["label"], "ReportLabel");
+    assert_eq!(third["results"][0]["category"], "reportcat");
+    assert_eq!(third["results"][0]["reports"], 11);
+
+    // A later admin import updates the directory baseline but cannot override
+    // an existing report-derived label/category.
+    let dir_update = json!([{
+        "number": number,
+        "label": "DirThree",
+        "category": "seed3"
+    }]);
+    let (status, _, _) = send(&s.app, import_req(Some(ADMIN), dir_update)).await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, _, body) = send(&s.app, lookup_req(json!([number]), "203.0.113.30")).await;
+    let fourth = parse(&body);
+    assert_eq!(fourth["results"][0]["label"], "ReportLabel");
+    assert_eq!(fourth["results"][0]["category"], "reportcat");
+    assert_eq!(fourth["results"][0]["reports"], 11);
+}
+
+#[tokio::test]
+async fn admin_auth_failures_are_rate_limited() {
+    let s = build_server_full(
+        Some(ADMIN),
+        Some(SEED_HEX),
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        2.0,
+        0.0,
+        true,
+        None,
+    );
+    let entries = json!([{ "number": "+989123456789" }]);
+    for _ in 0..2 {
+        let (status, _, body) = send(&s.app, import_req(Some("wrong"), entries.clone())).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        assert_eq!(parse(&body)["error"], "unauthorized");
+    }
+    let (status, headers, body) = send(&s.app, import_req(Some("wrong"), entries.clone())).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(parse(&body)["error"], "rate_limited");
+    assert!(headers.contains_key("retry-after"));
+    // Valid credentials still work from the same client.
+    let (status, _, _) = send(&s.app, import_req(Some(ADMIN), entries)).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn client_ip_trust_prefers_cf_header_and_validates_syntax() {
+    // trust_proxy = true: CF-Connecting-IP wins over X-Forwarded-For.
+    let s = build_server_full(
+        Some(ADMIN),
+        Some(SEED_HEX),
+        2.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        true,
+        None,
+    );
+    let n = "+989120000200";
+    let (status, _, _) = send(
+        &s.app,
+        report_req_with_headers(
+            n,
+            "cf-1",
+            &[
+                ("cf-connecting-ip", "203.0.113.50"),
+                ("x-forwarded-for", "198.51.100.1"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _, _) = send(
+        &s.app,
+        report_req_with_headers(
+            n,
+            "cf-2",
+            &[
+                ("cf-connecting-ip", "203.0.113.50"),
+                ("x-forwarded-for", "198.51.100.2"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    // Same CF IP with a new XFF value is still rate limited.
+    let (status, _, _) = send(
+        &s.app,
+        report_req_with_headers(
+            n,
+            "cf-3",
+            &[
+                ("cf-connecting-ip", "203.0.113.50"),
+                ("x-forwarded-for", "198.51.100.3"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    // Different valid CF IP has its own bucket.
+    let (status, _, _) = send(
+        &s.app,
+        report_req_with_headers(
+            n,
+            "cf-4",
+            &[
+                ("cf-connecting-ip", "203.0.113.51"),
+                ("x-forwarded-for", "198.51.100.3"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Invalid CF value falls back to the first valid XFF hop; invalid XFF is ignored.
+    let s = build_server_full(
+        Some(ADMIN),
+        Some(SEED_HEX),
+        2.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        true,
+        None,
+    );
+    for key in ["inv-1", "inv-2"] {
+        let (status, _, _) = send(
+            &s.app,
+            report_req_with_headers(
+                n,
+                key,
+                &[
+                    ("cf-connecting-ip", "not-an-ip"),
+                    ("x-forwarded-for", "203.0.113.60, 10.0.0.1"),
+                ],
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, _, _) = send(
+        &s.app,
+        report_req_with_headers(
+            n,
+            "inv-3",
+            &[
+                ("cf-connecting-ip", "also-bad"),
+                ("x-forwarded-for", "203.0.113.60"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    let (status, _, _) = send(
+        &s.app,
+        report_req_with_headers(
+            n,
+            "inv-4",
+            &[
+                ("cf-connecting-ip", "bad"),
+                ("x-forwarded-for", "203.0.113.61"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn untrusted_proxy_never_uses_forwarding_headers() {
+    let s = build_server_full(
+        Some(ADMIN),
+        Some(SEED_HEX),
+        2.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        false,
+        None,
+    );
+    let n = "+989120000201";
+    // No ConnectInfo in oneshot requests => all share "unknown" despite differing XFF.
+    for (key, xff) in [("u-1", "203.0.113.1"), ("u-2", "203.0.113.2")] {
+        let (status, _, _) = send(
+            &s.app,
+            report_req_with_headers(n, key, &[("x-forwarded-for", xff)]),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, _, _) = send(
+        &s.app,
+        report_req_with_headers(n, "u-3", &[("x-forwarded-for", "203.0.113.3")]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+    // With ConnectInfo, remote address is used and headers are ignored.
+    let s = build_server_full(
+        Some(ADMIN),
+        Some(SEED_HEX),
+        2.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        false,
+        None,
+    );
+    for key in ["c-1", "c-2"] {
+        let req = with_connect_info(
+            report_req_with_headers(n, key, &[("x-forwarded-for", "198.51.100.9")]),
+            [127, 0, 0, 1],
+            1111,
+        );
+        let (status, _, _) = send(&s.app, req).await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let third = with_connect_info(
+        report_req_with_headers(n, "c-3", &[("x-forwarded-for", "198.51.100.10")]),
+        [127, 0, 0, 1],
+        1111,
+    );
+    assert_eq!(send(&s.app, third).await.0, StatusCode::TOO_MANY_REQUESTS);
+    let other_remote = with_connect_info(
+        report_req_with_headers(n, "c-4", &[("x-forwarded-for", "198.51.100.9")]),
+        [127, 0, 0, 2],
+        2222,
+    );
+    assert_eq!(send(&s.app, other_remote).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn custom_method_is_logged_as_other_without_phone_like_token() {
+    let lines: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let sink_lines = lines.clone();
+    let sink: LogSink = Arc::new(move |line: &str| {
+        sink_lines.lock().unwrap().push(line.to_string());
+    });
+    let s = build_server_full(
+        Some(ADMIN),
+        Some(SEED_HEX),
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        true,
+        Some(sink),
+    );
+    let custom = Method::from_bytes(b"+989123456789").unwrap();
+    let req = Request::builder()
+        .method(custom)
+        .uri("/health")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, _) = send(&s.app, req).await;
+    assert!(status == StatusCode::METHOD_NOT_ALLOWED || status == StatusCode::NOT_FOUND);
+    let lines = lines.lock().unwrap();
+    let joined = lines.join("\n");
+    assert!(!joined.contains("989123456789"));
+    assert!(!joined.contains("+98"));
+    let request_log = lines
+        .iter()
+        .map(|l| parse(l.as_bytes()))
+        .find(|v| v["event"] == "request")
+        .expect("request log present");
+    assert_eq!(request_log["method"], "OTHER");
+    assert_eq!(request_log["path"], "/health");
+}
+
+#[tokio::test]
+async fn snapshot_builds_coalesce_and_are_rate_limited() {
+    let s = server();
+    let entries = json!([{
+        "number": "+989123456789",
+        "label": "Bank",
+        "category": "verified"
+    }]);
+    let (status, _, _) = send(&s.app, import_req(Some(ADMIN), entries)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let requests = (0..12).map(|_| {
+        let app = s.app.clone();
+        async move { send(&app, request("GET", "/v1/snapshot/latest.bin", None, &[])).await }
+    });
+    let responses = join_all(requests).await;
+    let first_body = &responses[0].2;
+    let first_etag = responses[0]
+        .1
+        .get("etag")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(responses[0].0, StatusCode::OK);
+    for (status, headers, body) in &responses {
+        assert_eq!(*status, StatusCode::OK);
+        assert_eq!(body, first_body);
+        assert_eq!(headers.get("etag").unwrap().to_str().unwrap(), first_etag);
+    }
+
+    // Snapshot endpoint rate limit (separate from lookup/report buckets).
+    let limited = build_server_full(
+        Some(ADMIN),
+        Some(SEED_HEX),
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        2.0,
+        0.0,
+        100.0,
+        0.0,
+        true,
+        None,
+    );
+    for _ in 0..2 {
+        let (status, _, _) = send(
+            &limited.app,
+            request("GET", "/v1/snapshot/latest", None, &[]),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, headers, body) = send(
+        &limited.app,
+        request("GET", "/v1/snapshot/latest", None, &[]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(parse(&body)["error"], "rate_limited");
+    assert!(headers.contains_key("retry-after"));
 }

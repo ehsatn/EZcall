@@ -69,7 +69,10 @@ pub fn round4(value: f64) -> f64 {
 /// Compute the posterior spam probability and confidence.
 ///
 /// `spam_weight` / `not_spam_weight` are stored at `last_at`; they are decayed to
-/// `now` before applying the Beta prior. With no signal the result is (0, 0).
+/// `now` before applying the Beta prior. `last_at <= 0` means there is no report
+/// aggregate at all and returns `(0, 0)`. Otherwise even when decayed weights
+/// are zero the score stays at the prior mean with confidence 0, avoiding a
+/// discontinuity when old evidence decays away.
 pub fn compute_score(
     spam_weight: f64,
     not_spam_weight: f64,
@@ -77,15 +80,15 @@ pub fn compute_score(
     now: i64,
     params: &ScoringParams,
 ) -> Score {
-    let s = decay_weight(spam_weight, last_at, now, params.half_life_secs);
-    let n = decay_weight(not_spam_weight, last_at, now, params.half_life_secs);
-    let total = s + n;
-    if total <= f64::EPSILON {
+    if last_at <= 0 {
         return Score {
             score: 0.0,
             confidence: 0.0,
         };
     }
+    let s = decay_weight(spam_weight, last_at, now, params.half_life_secs);
+    let n = decay_weight(not_spam_weight, last_at, now, params.half_life_secs);
+    let total = s + n;
     let prior_total = params.prior_spam + params.prior_not_spam;
     let score = (s + params.prior_spam) / (total + prior_total);
     let confidence = total / (total + prior_total);
@@ -100,15 +103,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unknown_or_zero_signal_scores_zero() {
+    fn no_aggregate_scores_zero_but_zero_weight_aggregate_stays_continuous() {
         let p = ScoringParams::default();
+        // No aggregate (last_at == 0): unknown / directory-only entries.
         assert_eq!(
-            compute_score(0.0, 0.0, 100, 200, &p),
+            compute_score(0.0, 0.0, 0, 200, &p),
             Score {
                 score: 0.0,
                 confidence: 0.0
             }
         );
+        // An aggregate that once had reports but decayed to zero weight: prior mean, zero confidence.
+        let prior_mean = round4(p.prior_spam / (p.prior_spam + p.prior_not_spam));
+        assert_eq!(
+            compute_score(0.0, 0.0, 100, 200, &p),
+            Score {
+                score: prior_mean,
+                confidence: 0.0
+            }
+        );
+        // Tiny positive weights approach the prior mean continuously.
+        let tiny = compute_score(1e-12, 0.0, 100, 100, &p);
+        assert_eq!(tiny.score, prior_mean);
         assert_eq!(
             compute_score(1.0, 0.0, 100, 100, &p),
             Score {
@@ -160,6 +176,12 @@ mod tests {
         .is_err());
         assert!(ScoringParams {
             half_life_secs: 0.0,
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        assert!(ScoringParams {
+            half_life_secs: f64::NAN,
             ..Default::default()
         }
         .validate()

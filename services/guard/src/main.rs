@@ -1,4 +1,4 @@
-use ezcall_guard::{build_app, unix_now, RuntimeConfig};
+use ezcall_guard::{build_app, server, unix_now, RuntimeConfig};
 use std::net::SocketAddr;
 
 #[tokio::main]
@@ -18,6 +18,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let pool_size = config.pool_size;
     let admin_enabled = config.app.admin_token_sha256.is_some();
     let snapshot_enabled = config.app.signing_key.is_some();
+    let header_timeout = config.header_timeout;
+    let shutdown_timeout = config.shutdown_timeout;
     let app = build_app(&config, unix_now())?;
 
     let host: std::net::IpAddr = listen_host.parse().map_err(|_| {
@@ -38,12 +40,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         snapshot_enabled
     );
 
-    let shutdown = shutdown_signal();
-    axum::serve(
+    server::serve(
         listener,
-        app.into_make_service_with_connect_info::<SocketAddr>(),
+        app,
+        header_timeout,
+        shutdown_timeout,
+        shutdown_signal(),
     )
-    .with_graceful_shutdown(shutdown)
     .await?;
     eprintln!("{{\"event\":\"shutdown\"}}");
     Ok(())

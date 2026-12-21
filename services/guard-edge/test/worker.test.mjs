@@ -1,10 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import worker, {
   createTokenBucket,
   normalizeNumber,
   resetLimitersForTests,
+  resetSnapshotCachesForTests,
 } from '../src/index.js'
 
 const enc = new TextEncoder()
@@ -19,13 +21,15 @@ function request(method, path, { body, headers } = {}) {
   return new Request(`https://edge.test${path}`, init)
 }
 
-function mockR2(files) {
-  return {
+function mockR2(files, { etags = {} } = {}) {
+  const reads = { count: 0 }
+  const binding = {
     async get(key) {
+      reads.count += 1
       if (!(key in files)) return null
       const value = files[key]
       const bytes = typeof value === 'string' ? enc.encode(value) : value
-      return {
+      const object = {
         async arrayBuffer() {
           return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
         },
@@ -33,8 +37,12 @@ function mockR2(files) {
           return new TextDecoder().decode(bytes)
         },
       }
+      if (key in etags) object.etag = etags[key]
+      return object
     },
+    reads,
   }
+  return binding
 }
 
 function mockKV(files) {
@@ -474,7 +482,7 @@ test('worker logs never contain raw phone numbers, IPs or headers', async () => 
   }
 })
 
-test('number normalization mirrors the Rust origin rules', () => {
+test('number normalization mirrors the Rust origin rules and shared fixture', () => {
   assert.equal(normalizeNumber('+۹۸ ۹۱۲ ۳۴۵ ۶۷۸۹'), '+989123456789')
   assert.equal(normalizeNumber('+٩٨٩١٢٣٤٥٦٧٨٩'), '+989123456789')
   assert.equal(normalizeNumber('0098-912-345-6789'), '+989123456789')
@@ -488,12 +496,30 @@ test('number normalization mirrors the Rust origin rules', () => {
     '+1234567890123456',
     '+0123456789',
     '+98\t9123456789',
+    '+98\u00a09123456789',
   ]) {
     assert.equal(normalizeNumber(bad), null, `expected reject: ${JSON.stringify(bad)}`)
   }
+
+  // 15 Persian digits (30 bytes) + '+' + 34 internal spaces = 65 UTF-8 bytes,
+  // which must be rejected despite being only 50 UTF-16 code units.
+  const tooLong = `+${'۹'.repeat(7)}${' '.repeat(34)}${'۹'.repeat(8)}`
+  const ok = `+${'۹'.repeat(7)}${' '.repeat(33)}${'۹'.repeat(8)}`
+  assert.equal(enc.encode(tooLong).length, 65)
+  assert.equal(enc.encode(ok).length, 64)
+  assert.equal(normalizeNumber(tooLong), null)
+  assert.equal(normalizeNumber(ok), '+999999999999999')
+
+  const fixture = JSON.parse(
+    readFileSync(new URL('../../guard/testdata/normalize_cases.json', import.meta.url), 'utf8'),
+  )
+  assert.ok(fixture.length > 0)
+  for (const { input, output } of fixture) {
+    assert.equal(normalizeNumber(input), output, `fixture input ${JSON.stringify(input)}`)
+  }
 })
 
-test('token bucket refills, isolates keys and stays bounded', () => {
+test('token bucket refills, isolates keys and evicts oldest in O(1)', () => {
   let now = 0
   const bucket = createTokenBucket({
     capacity: 2,
@@ -513,6 +539,275 @@ test('token bucket refills, isolates keys and stays bounded', () => {
   const tiny = createTokenBucket({ capacity: 1, refillPerSec: 0, maxKeys: 2, now: () => 0 })
   assert.equal(tiny.take('x').allowed, true)
   assert.equal(tiny.take('y').allowed, true)
-  assert.equal(tiny.take('z').allowed, false)
-  assert.ok(tiny.size <= 2)
+  // New key evicts oldest instead of failing closed or scanning all keys.
+  assert.equal(tiny.take('z').allowed, true)
+  assert.equal(tiny.size, 2)
+  // Evicted key starts fresh; refill=0 is guarded by a minimum one-per-hour refill.
+  let t = 0
+  const guarded = createTokenBucket({
+    capacity: 1,
+    refillPerSec: 0,
+    maxKeys: 10,
+    now: () => t,
+  })
+  assert.equal(guarded.take('k').allowed, true)
+  assert.equal(guarded.take('k').allowed, false)
+  t = 3600
+  assert.equal(guarded.take('k').allowed, true)
+
+  // Defensive handling of non-finite configuration.
+  for (const cfg of [
+    { capacity: Number.NaN, refillPerSec: 1 },
+    { capacity: Number.POSITIVE_INFINITY, refillPerSec: 1 },
+    { capacity: 2, refillPerSec: Number.NaN },
+    { capacity: 2, refillPerSec: Number.POSITIVE_INFINITY },
+    { capacity: 2, refillPerSec: 0.5, maxKeys: Number.NaN },
+  ]) {
+    const b = createTokenBucket({ ...cfg, now: () => 0 })
+    assert.equal(b.take('z').allowed, true)
+  }
+})
+
+test('snapshot metadata cache and Cache API avoid unnecessary work', async () => {
+  resetLimitersForTests()
+  resetSnapshotCachesForTests()
+  let payload = 'first-manifest'
+  let sourceEtag = 'v1'
+  const binding = {
+    reads: 0,
+    async get() {
+      this.reads += 1
+      const bytes = enc.encode(payload)
+      return {
+        etag: sourceEtag,
+        async arrayBuffer() {
+          return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+        },
+      }
+    },
+  }
+  const env = { SNAPSHOT_R2: binding }
+  const first = await worker.fetch(request('GET', '/v1/snapshot/latest'), env, {})
+  assert.equal(first.status, 200)
+  const firstEtag = first.headers.get('etag')
+  assert.equal(firstEtag, `"${sha(payload)}"`)
+
+  // Same binding ETag => cached checksum reused even before body changes are published.
+  payload = 'second-manifest'
+  const cachedMeta = await worker.fetch(request('GET', '/v1/snapshot/latest'), env, {})
+  assert.equal(cachedMeta.status, 200)
+  assert.equal(cachedMeta.headers.get('etag'), firstEtag)
+  assert.equal(await cachedMeta.text(), 'second-manifest')
+  assert.equal(binding.reads, 2)
+
+  // New binding ETag invalidates cached metadata and recomputes the strong ETag.
+  sourceEtag = 'v2'
+  const fresh = await worker.fetch(request('GET', '/v1/snapshot/latest'), env, {})
+  assert.equal(fresh.headers.get('etag'), `"${sha('second-manifest')}"`)
+
+  // Cache API serves immutable versioned snapshots without re-reading R2.
+  resetLimitersForTests()
+  resetSnapshotCachesForTests()
+  const originalCaches = globalThis.caches
+  const store = new Map()
+  const pending = []
+  globalThis.caches = {
+    default: {
+      async match(req) {
+        const hit = store.get(req.url)
+        return hit ? hit.clone() : null
+      },
+      async put(req, res) {
+        store.set(req.url, res.clone())
+      },
+    },
+  }
+  try {
+    const version = '12345678901234567890' // 20-digit version
+    const bin = enc.encode('immutable-bytes')
+    const r2 = mockR2({ [`guard/snapshot/${version}.bin`]: bin })
+    const immutableEnv = { SNAPSHOT_R2: r2 }
+    const ctx = { waitUntil(p) { pending.push(p) } }
+    const url = `https://edge.test/v1/snapshot/${version}.bin`
+    const firstV = await worker.fetch(new Request(url), immutableEnv, ctx)
+    assert.equal(firstV.status, 200)
+    assert.equal(firstV.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+    await Promise.all(pending)
+    const secondV = await worker.fetch(new Request(url), immutableEnv, ctx)
+    assert.equal(secondV.status, 200)
+    assert.deepEqual(new Uint8Array(await secondV.arrayBuffer()), bin)
+    assert.equal(r2.reads.count, 1, 'second immutable request should come from Cache API')
+    assert.notEqual(secondV.headers.get('x-request-id'), firstV.headers.get('x-request-id'))
+    const etag = secondV.headers.get('etag')
+    const notModified = await worker.fetch(
+      new Request(url, { headers: { 'if-none-match': etag } }),
+      immutableEnv,
+      ctx,
+    )
+    assert.equal(notModified.status, 304)
+    assert.equal(r2.reads.count, 1)
+  } finally {
+    globalThis.caches = originalCaches
+  }
+})
+
+test('health and snapshot endpoints are rate limited per hashed client', async () => {
+  resetLimitersForTests()
+  const healthEnv = {
+    EDGE_HEALTH_RATE_CAPACITY: '1',
+    EDGE_HEALTH_RATE_REFILL_PER_SEC: '0',
+  }
+  const healthReq = (ip) =>
+    request('GET', '/health', { headers: { 'cf-connecting-ip': ip } })
+  assert.equal((await worker.fetch(healthReq('203.0.113.90'), healthEnv, {})).status, 200)
+  const limited = await worker.fetch(healthReq('203.0.113.90'), healthEnv, {})
+  assert.equal(limited.status, 429)
+  assert.ok(Number(limited.headers.get('retry-after')) >= 1)
+  assert.equal((await worker.fetch(healthReq('203.0.113.91'), healthEnv, {})).status, 200)
+
+  resetLimitersForTests()
+  const env = {
+    SNAPSHOT_MANIFEST: '{"version":1}',
+    EDGE_SNAPSHOT_RATE_CAPACITY: '1',
+    EDGE_SNAPSHOT_RATE_REFILL_PER_SEC: '0',
+  }
+  const snapReq = (ip) =>
+    request('GET', '/v1/snapshot/latest', { headers: { 'cf-connecting-ip': ip } })
+  assert.equal((await worker.fetch(snapReq('203.0.113.92'), env, {})).status, 200)
+  const snapLimited = await worker.fetch(snapReq('203.0.113.92'), env, {})
+  assert.equal(snapLimited.status, 429)
+  assert.equal((await snapLimited.json()).error, 'rate_limited')
+  assert.equal((await worker.fetch(snapReq('203.0.113.93'), env, {})).status, 200)
+})
+
+test('origin proxy rejects redirects, opaque/zero status and handles 204/304', async () => {
+  resetLimitersForTests()
+  const run = async (originResponse, envExtra = {}) => {
+    const mock = withMockOrigin(async () => originResponse())
+    try {
+      const env = { ORIGIN: 'https://origin.example', ...envExtra }
+      return await worker.fetch(
+        request('POST', '/v1/lookup', {
+          headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.95' },
+          body: JSON.stringify({ numbers: ['+989123456789'] }),
+        }),
+        env,
+        {},
+      )
+    } finally {
+      mock.restore()
+    }
+  }
+  const redirect = await run(
+    () => new Response(null, { status: 302, headers: { location: 'https://evil.example' } }),
+    { EDGE_ORIGIN_TIMEOUT_MS: '500' },
+  )
+  assert.equal(redirect.status, 502)
+  assert.equal(redirect.headers.get('location'), null)
+  assert.equal((await redirect.json()).error, 'origin_unavailable')
+
+  const opaque = await run(() => ({ type: 'opaque', status: 0, body: null, headers: new Headers() }), {
+    EDGE_ORIGIN_TIMEOUT_MS: '500',
+  })
+  assert.equal(opaque.status, 502)
+
+  const zero = await run(() => ({ type: 'basic', status: 0, body: null, headers: new Headers() }), {
+    EDGE_ORIGIN_TIMEOUT_MS: '500',
+  })
+  assert.equal(zero.status, 502)
+
+  const noContent = await run(() => new Response(null, { status: 204 }), {
+    EDGE_ORIGIN_TIMEOUT_MS: '500',
+  })
+  assert.equal(noContent.status, 204)
+  assert.equal(noContent.headers.get('cache-control'), 'no-store')
+  assert.equal((await noContent.arrayBuffer()).byteLength, 0)
+
+  const notModified = await run(() => new Response(null, { status: 304 }), {
+    EDGE_ORIGIN_TIMEOUT_MS: '500',
+  })
+  assert.equal(notModified.status, 304)
+  assert.equal((await notModified.arrayBuffer()).byteLength, 0)
+})
+
+test('origin proxy passes an AbortSignal timeout and maps aborts to 502', async () => {
+  resetLimitersForTests()
+  const original = globalThis.fetch
+  let observedSignal = null
+  globalThis.fetch = async (_url, init = {}) => {
+    observedSignal = init.signal
+    return new Response('{"results":[]}', { status: 200 })
+  }
+  try {
+    const ok = await worker.fetch(
+      request('POST', '/v1/lookup', {
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.96' },
+        body: JSON.stringify({ numbers: ['+989123456789'] }),
+      }),
+      { ORIGIN: 'https://origin.example' },
+      {},
+    )
+    assert.equal(ok.status, 200)
+    assert.ok(observedSignal instanceof AbortSignal)
+  } finally {
+    globalThis.fetch = original
+  }
+
+  resetLimitersForTests()
+  globalThis.fetch = (_url, init = {}) =>
+    new Promise((_resolve, reject) => {
+      if (init.signal) {
+        init.signal.addEventListener('abort', () => reject(new Error('aborted')))
+      }
+    })
+  // Node's AbortSignal.timeout timer is unref'd; keep the test event loop alive briefly.
+  const keepAlive = setTimeout(() => {}, 100)
+  try {
+    const timedOut = await worker.fetch(
+      request('POST', '/v1/lookup', {
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.97' },
+        body: JSON.stringify({ numbers: ['+989123456789'] }),
+      }),
+      { ORIGIN: 'https://origin.example', EDGE_ORIGIN_TIMEOUT_MS: '15' },
+      {},
+    )
+    assert.equal(timedOut.status, 502)
+    assert.equal((await timedOut.json()).error, 'origin_unavailable')
+  } finally {
+    clearTimeout(keepAlive)
+    globalThis.fetch = original
+  }
+})
+
+test('edge logs sanitize custom methods and health/snapshot config rejects non-finite values', async () => {
+  resetLimitersForTests()
+  resetSnapshotCachesForTests()
+  const { lines } = await captureLogs(() =>
+    worker.fetch(
+      request('GET', '/v1/snapshot/latest', {
+        headers: { 'cf-connecting-ip': '203.0.113.98' },
+      }),
+      {
+        SNAPSHOT_MANIFEST: '{"version":1}',
+        EDGE_SNAPSHOT_RATE_CAPACITY: 'NaN',
+        EDGE_SNAPSHOT_RATE_REFILL_PER_SEC: 'Infinity',
+        EDGE_RATE_MAX_KEYS: 'NaN',
+      },
+      {},
+    ),
+  )
+  assert.equal(JSON.parse(lines[lines.length - 1]).status, 200)
+
+  // Custom HTTP method containing a phone-like token is logged as OTHER.
+  resetLimitersForTests()
+  const customReq = new Request('https://edge.test/health', {
+    method: '+989123456789',
+    headers: { 'cf-connecting-ip': '203.0.113.99' },
+  })
+  const custom = await captureLogs(() => worker.fetch(customReq, {}, {}))
+  assert.ok([405, 404].includes(custom.value.status))
+  const customJoined = custom.lines.join('\n')
+  assert.ok(!customJoined.includes('989123456789'))
+  const customLog = JSON.parse(custom.lines[custom.lines.length - 1])
+  assert.equal(customLog.method, 'OTHER')
 })

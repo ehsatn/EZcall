@@ -6,13 +6,14 @@
 
 Edge worker for EZcall Guard:
 
-- serves `/health`;
+- serves `/health` (rate limited per hashed client);
 - serves signed snapshot manifest/binary from an R2 or KV binding (or a local
-  env fallback) with ETag/304 and cache headers, including immutable versioned
-  snapshot paths;
+  env fallback) with ETag/304, cache headers, metadata caching and Cache API for
+  immutable versioned snapshots, plus snapshot rate limiting;
 - optionally proxies `POST /v1/lookup` to `ORIGIN` with strict validation, body
   size limit, per-isolate hashed token-bucket rate limiting, no POST caching,
-  and no logging of raw numbers/notes/IPs.
+  redirect/opaque/zero-status rejection, fetch timeout, and no logging of raw
+  numbers/notes/IPs.
 
 ## Layout
 
@@ -27,7 +28,7 @@ Edge worker for EZcall Guard:
 ### `GET /health`
 
 Returns `200 {"ok":true}` with `Cache-Control: no-store` and `X-Request-ID`.
-Other methods return 405.
+Rate limited per hashed client (health bucket). Other methods return 405.
 
 ### Snapshots
 
@@ -35,19 +36,29 @@ Other methods return 405.
 | --- | --- | --- |
 | `GET /v1/snapshot/latest` | `<prefix>latest.json` | `public, max-age=30, must-revalidate` |
 | `GET /v1/snapshot/latest.bin` | `<prefix>latest.bin` | `public, max-age=60, must-revalidate` |
-| `GET /v1/snapshot/<digits>.bin` | `<prefix><digits>.bin` | `public, max-age=31536000, immutable` |
+| `GET /v1/snapshot/<1-20 digits>.bin` | `<prefix><digits>.bin` | `public, max-age=31536000, immutable` |
 
 - Source precedence: `SNAPSHOT_R2` binding, then `SNAPSHOT_KV` binding, then
   local dev env fallbacks:
   - `SNAPSHOT_MANIFEST`: manifest JSON string (for `latest.json`)
   - `SNAPSHOT_BIN_BASE64`: base64 snapshot bytes (for `latest.bin`)
+- Snapshot routes are rate limited per hashed client (snapshot bucket).
 - ETag is a strong ETag equal to the quoted SHA-256 hex of the served body.
-  `If-None-Match` (including weak `W/` values and `*`) returns 304.
+  This matches the Rust origin formula for binary (`checksum`) and manifest
+  (hash of full manifest bytes including signature/key). `If-None-Match`
+  (including weak `W/` values and `*`) returns 304.
+- Caching work avoidance:
+  - R2 objects carrying an `etag`/`httpEtag` use an in-isolate metadata cache
+    keyed by source ETag, so the SHA-256 for the response ETag is only computed
+    when the R2 object changes (body bytes are still read to serve them).
+  - KV has no object ETag here, so KV responses hash the body per request.
+  - Immutable versioned snapshots use the Cloudflare Cache API (`caches.default`)
+    when available, avoiding both R2/KV reads and hashing on cache hits.
 - If a binding/fallback source is configured but the key is missing: 404
   `not_found`. If no source is configured: 503 `snapshot_unavailable`.
 - The worker serves bytes as-is; it does not verify Ed25519 signatures itself.
-  Clients should verify the signature using the process documented in
-  `services/guard/README.md` (signature covers the binary snapshot).
+  Clients should verify the manifest and binary using the pinned-key/rotation/
+  freshness rules documented in `services/guard/README.md`.
 - Versioned snapshots must be written alongside `latest` by whatever publishes
   snapshots (manual/CI tooling is not included in this draft).
 - Responses include `X-Content-Type-Options: nosniff` and `X-Request-ID`.
@@ -69,16 +80,21 @@ Processing order:
    excess.
 4. Strict JSON validation: body must be an object with only `numbers`, an array
    of 1..=100 strings; numbers are normalized/deduped with the same rules as the
-   Rust origin (Persian/Arabic digits, separators, `00`/`+`, 7..=15 digits).
-   Invalid input returns 400 without echoing values.
+   Rust origin (ASCII trim, 64 UTF-8 byte input cap, Persian/Arabic digits,
+   separators, `00`/`+`, 7..=15 digits; shared fixture in
+   `../guard/testdata/normalize_cases.json`). Invalid input returns 400 without
+   echoing values.
 5. Forward canonical `{"numbers":[...]}` to `${ORIGIN}/v1/lookup` with
    `POST`, `Content-Type: application/json`, `Accept: application/json`,
    `X-Request-ID`, and `X-Forwarded-For` (client address when known). Client
    `Authorization`, `Cookie`, and other headers are not forwarded. Redirects are
-   not followed.
-6. Response status is preserved; `Cache-Control: no-store` is forced on the
-   response and `caches.default` is never used (POST is never cached).
-   Origin network failures return 502 `origin_unavailable`.
+   not followed (`redirect: 'manual'`), and a fetch timeout is enforced via
+   `AbortSignal.timeout(EDGE_ORIGIN_TIMEOUT_MS)`.
+6. Response status is preserved for 2xx/4xx/5xx, including empty-body 204/304.
+   Redirects (3xx except 304), opaque responses, status 0/invalid status, and
+   fetch/abort failures return 502 `origin_unavailable` (no `Location` is
+   forwarded). `Cache-Control: no-store` is forced on the response and
+   `caches.default` is never used for POST (POST is never cached).
 
 This worker never proxies `/v1/report` or `/v1/admin/import`. Those stay on the
 origin.
@@ -95,9 +111,14 @@ Ed25519 signing seed stay only on the Rust origin.
 | `SNAPSHOT_PREFIX` | `guard/snapshot/` | Key prefix inside R2/KV |
 | `ORIGIN` | empty | Origin base URL for lookup proxy; empty disables proxy |
 | `EDGE_LOOKUP_RATE_CAPACITY` | `60` | Lookup token capacity per client hash |
-| `EDGE_LOOKUP_RATE_REFILL_PER_SEC` | `1` | Refill rate per second |
-| `EDGE_RATE_MAX_KEYS` | `10000` | Max distinct client hashes tracked |
+| `EDGE_LOOKUP_RATE_REFILL_PER_SEC` | `1` | Lookup refill rate per second (min effective 1/hour) |
+| `EDGE_SNAPSHOT_RATE_CAPACITY` | `120` | Snapshot endpoint capacity per client hash |
+| `EDGE_SNAPSHOT_RATE_REFILL_PER_SEC` | `5` | Snapshot refill rate |
+| `EDGE_HEALTH_RATE_CAPACITY` | `120` | Health endpoint capacity per client hash |
+| `EDGE_HEALTH_RATE_REFILL_PER_SEC` | `2` | Health refill rate |
+| `EDGE_RATE_MAX_KEYS` | `10000` | Max distinct client hashes tracked per limiter (FIFO eviction) |
 | `EDGE_MAX_BODY_BYTES` | `65536` | Max lookup request body bytes |
+| `EDGE_ORIGIN_TIMEOUT_MS` | `8000` | Origin lookup fetch timeout via `AbortSignal.timeout` |
 | `SNAPSHOT_MANIFEST` (local fallback) | unset | Manifest JSON string, dev only |
 | `SNAPSHOT_BIN_BASE64` (local fallback) | unset | Base64 binary snapshot, dev only |
 
@@ -141,49 +162,67 @@ node --test
 npm test
 ```
 
-Tests use mocked R2/KV bindings and mocked `fetch`, and cover:
+Tests use mocked R2/KV bindings, mocked `fetch`, mocked Cache API, and mocked
+timers/signals, and cover:
 
-- `/health` JSON and safe metadata-only logs;
+- `/health` JSON and safe metadata-only logs, health rate limiting;
 - snapshot serving via R2, KV, and env fallback; ETag/304, cache-control,
-  immutable versioned route, missing source/key, wrong method, custom prefix;
+  immutable versioned route (including 20-digit versions), missing source/key,
+  wrong method, custom prefix, snapshot rate limiting;
+- R2 metadata cache keyed by object ETag, Cache API serving of immutable
+  versioned snapshots without re-reading the binding, 304 from cache hits;
 - lookup validation: JSON/schema errors, 1..=100 limit, normalization/dedupe,
   wrong content type, streaming and Content-Length body limits, no origin call
   on invalid input, no raw input echoed;
 - origin header hygiene (no Authorization/Cookie forwarding), canonical body,
   origin response caching forced to `no-store`, origin unavailable 502,
-  unconfigured 503;
-- per-hashed-client rate limiting and retry headers;
-- logs never contain raw numbers, IPs, tokens, or request bodies;
-- token bucket refill/isolation/bounded map.
+  unconfigured 503, redirect/opaque/status-0 rejection, 204/304 handling,
+  `AbortSignal` timeout and abort-to-502 mapping;
+- per-hashed-client rate limiting for lookup/health/snapshot and retry headers;
+- logs never contain raw numbers, IPs, tokens, request bodies, or custom-method
+  tokens (allowlisted methods, else `OTHER`);
+- shared normalization differential fixture with the Rust origin, UTF-8 byte
+  length cap, token bucket refill/isolation/O(1) eviction/refill-0 guard and
+  non-finite config defense.
 
 ## Limitations / discussion points
 
 - **Not deployed; requires discussion.** No deploy script, no custom domain, no
   production secrets.
 - **Per-isolate rate limiting**: Cloudflare runs many isolates across PoPs.
-  Limits are not global; use a Durable Object/Rate Limiting binding or WAF rules
-  if global limits are required. The in-memory map is bounded per isolate.
+  Limits (lookup, snapshot, health) are not global; use a Durable Object/Rate
+  Limiting binding or WAF rules if global limits are required. The in-memory map
+  is bounded per isolate with FIFO eviction; rotating keys can evict active
+  buckets, and `refill=0` still allows one token per hour per key. Invalid or
+  non-finite numeric env values fall back to defaults defensively.
 - **IP header trust**: `CF-Connecting-IP` is set by Cloudflare in production;
   local/XFF fallback is for dev. Origin must be configured with
   `EZCALL_GUARD_TRUST_PROXY=1` to rate limit per `X-Forwarded-For` supplied by
   the worker, and origin should only accept traffic from the edge/private
   network.
 - **No signature verification at the edge**: snapshots are served raw; cached
-  bytes are only as trustworthy as the R2/KV bucket write access. Consider
-  verifying the signature or checking the manifest checksum when snapshots are
-  published.
+  bytes are only as trustworthy as the R2/KV bucket write access. Clients must
+  pin keys, verify strict Ed25519 signatures, enforce monotonic versions and
+  freshness, as documented in `services/guard/README.md`.
 - **Hashing IPs is pseudonymization, not anonymity**: SHA-256 of an IP without a
   secret salt is brute-forceable for small IPv4 spaces, though hashes are only
   held in memory for rate limiting and never logged.
 - **Origin response streaming**: lookup responses are streamed through without a
-  response size cap; origin is trusted to be well-behaved. No retry/circuit
-  breaker. Timeout relies on platform fetch defaults.
-- **Snapshot caching**: ETag enables conditional requests/CDN caching, but the
-  worker does not use the Cache API or Cache Rules; latest snapshots are read
-  from R2/KV on each request. Hashing the body for ETag costs CPU proportional to
-  snapshot size.
+  response size cap; origin is trusted to be well-behaved. Fetch has an
+  `AbortSignal.timeout` bound, redirects are not followed, and 3xx (except 304)/
+  opaque/status-0 responses map to 502, but there is no retry/circuit breaker.
+  `AbortSignal.timeout` availability depends on the Workers runtime (guarded).
+- **Snapshot caching**: R2 metadata caching relies on the binding's object ETag;
+  KV and env fallback have no object version here, so they hash the body on each
+  request. Manifest responses are not cached in the Cache API (only immutable
+  versioned snapshots are); latest snapshots still use ETag/304 and short
+  Cache-Control. Cache API entries depend on Cloudflare cache semantics and are
+  per-colo; tests use a mocked cache.
 - **Local env fallback is dev-only**: snapshot bytes in env vars are size-limited
   by platform var limits and not suitable for production snapshots.
+- **Endpoint coverage**: the worker only proxies lookup and serves snapshots/
+  health; report/admin routes stay on the origin. It does not enforce TLS or
+  origin auth itself.
 - **No CORS, auth, or TLS termination considerations beyond the platform**: add
   explicit policy after discussion; lookup/report stay unauthenticated at the
   origin in this draft.

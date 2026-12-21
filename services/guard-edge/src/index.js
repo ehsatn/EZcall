@@ -14,12 +14,22 @@ const DEFAULTS = {
   prefix: 'guard/snapshot/',
   lookupCapacity: 60,
   lookupRefillPerSec: 1,
+  snapshotCapacity: 120,
+  snapshotRefillPerSec: 5,
+  healthCapacity: 120,
+  healthRefillPerSec: 2,
   rateMaxKeys: 10000,
   maxBodyBytes: 65536,
   maxNumbers: 100,
+  originTimeoutMs: 8000,
 };
 
+// Even with zero configured refill, allow one token per hour per key so a
+// client cannot be permanently locked out until isolate restart.
+const MIN_REFILL_PER_SEC = 1 / 3600;
+const enc = new TextEncoder();
 const limiterRegistry = new Map();
+let snapshotMetaCache = new WeakMap();
 
 function configNumber(env, key, fallback, { min = 0, integer = false } = {}) {
   const raw = env?.[key];
@@ -29,26 +39,32 @@ function configNumber(env, key, fallback, { min = 0, integer = false } = {}) {
   return integer ? Math.floor(value) : value;
 }
 
-export function createTokenBucket({ capacity, refillPerSec, maxKeys, now = () => Date.now() / 1000 }) {
-  const cap = Math.max(1, Number(capacity) || 1);
-  const refill = Math.max(0, Number(refillPerSec) || 0);
-  const limitKeys = Math.max(1, Math.floor(Number(maxKeys) || 1));
+export function createTokenBucket({
+  capacity,
+  refillPerSec,
+  maxKeys,
+  now = () => Date.now() / 1000,
+}) {
+  const rawCapacity = Number(capacity);
+  const cap = Number.isFinite(rawCapacity) && rawCapacity > 0 ? Math.max(1, rawCapacity) : 1;
+  const rawRefill = Number(refillPerSec);
+  const refill = Number.isFinite(rawRefill) ? Math.max(rawRefill, MIN_REFILL_PER_SEC) : MIN_REFILL_PER_SEC;
+  const rawMaxKeys = Math.floor(Number(maxKeys));
+  const limitKeys = Number.isFinite(rawMaxKeys) && rawMaxKeys >= 1 ? rawMaxKeys : 1;
+  // JS Map preserves insertion order, so deleting the first key is O(1).
   const buckets = new Map();
   return {
     take(key) {
       const t = now();
-      if (!buckets.has(key) && buckets.size >= limitKeys) {
-        for (const [k, b] of buckets) {
-          const refilled = Math.min(cap, b.tokens + Math.max(0, t - b.last) * refill);
-          if (refilled >= cap - 1e-9) buckets.delete(k);
+      if (!buckets.has(key)) {
+        while (buckets.size >= limitKeys) {
+          const oldest = buckets.keys().next().value;
+          if (oldest === undefined) break;
+          buckets.delete(oldest);
         }
-        if (buckets.size >= limitKeys) return { allowed: false, retryAfter: 1 };
+        buckets.set(key, { tokens: cap, last: t });
       }
-      let bucket = buckets.get(key);
-      if (!bucket) {
-        bucket = { tokens: cap, last: t };
-        buckets.set(key, bucket);
-      }
+      const bucket = buckets.get(key);
       const elapsed = Math.max(0, t - bucket.last);
       bucket.tokens = Math.min(cap, bucket.tokens + elapsed * refill);
       bucket.last = t;
@@ -56,7 +72,7 @@ export function createTokenBucket({ capacity, refillPerSec, maxKeys, now = () =>
         bucket.tokens -= 1;
         return { allowed: true, retryAfter: 0 };
       }
-      const wait = refill > 0 ? Math.max(0.001, (1 - bucket.tokens) / refill) : 3600;
+      const wait = Math.max(0.001, (1 - bucket.tokens) / refill);
       return { allowed: false, retryAfter: wait };
     },
     get size() {
@@ -65,11 +81,14 @@ export function createTokenBucket({ capacity, refillPerSec, maxKeys, now = () =>
   };
 }
 
-function getLookupLimiter(env) {
-  const capacity = configNumber(env, 'EDGE_LOOKUP_RATE_CAPACITY', DEFAULTS.lookupCapacity, { min: 1 });
-  const refillPerSec = configNumber(env, 'EDGE_LOOKUP_RATE_REFILL_PER_SEC', DEFAULTS.lookupRefillPerSec, { min: 0 });
-  const maxKeys = configNumber(env, 'EDGE_RATE_MAX_KEYS', DEFAULTS.rateMaxKeys, { min: 1, integer: true });
-  const key = `${capacity}:${refillPerSec}:${maxKeys}`;
+function getLimiter(env, name, capacityKey, capacityDefault, refillKey, refillDefault) {
+  const capacity = configNumber(env, capacityKey, capacityDefault, { min: 1 });
+  const refillPerSec = configNumber(env, refillKey, refillDefault, { min: 0 });
+  const maxKeys = configNumber(env, 'EDGE_RATE_MAX_KEYS', DEFAULTS.rateMaxKeys, {
+    min: 1,
+    integer: true,
+  });
+  const key = `${name}:${capacity}:${refillPerSec}:${maxKeys}`;
   let limiter = limiterRegistry.get(key);
   if (!limiter) {
     limiter = createTokenBucket({ capacity, refillPerSec, maxKeys });
@@ -78,14 +97,54 @@ function getLookupLimiter(env) {
   return limiter;
 }
 
+function getLookupLimiter(env) {
+  return getLimiter(
+    env,
+    'lookup',
+    'EDGE_LOOKUP_RATE_CAPACITY',
+    DEFAULTS.lookupCapacity,
+    'EDGE_LOOKUP_RATE_REFILL_PER_SEC',
+    DEFAULTS.lookupRefillPerSec,
+  );
+}
+
+function getSnapshotLimiter(env) {
+  return getLimiter(
+    env,
+    'snapshot',
+    'EDGE_SNAPSHOT_RATE_CAPACITY',
+    DEFAULTS.snapshotCapacity,
+    'EDGE_SNAPSHOT_RATE_REFILL_PER_SEC',
+    DEFAULTS.snapshotRefillPerSec,
+  );
+}
+
+function getHealthLimiter(env) {
+  return getLimiter(
+    env,
+    'health',
+    'EDGE_HEALTH_RATE_CAPACITY',
+    DEFAULTS.healthCapacity,
+    'EDGE_HEALTH_RATE_REFILL_PER_SEC',
+    DEFAULTS.healthRefillPerSec,
+  );
+}
+
 export function resetLimitersForTests() {
   limiterRegistry.clear();
 }
 
+export function resetSnapshotCachesForTests() {
+  snapshotMetaCache = new WeakMap();
+}
+
+const ASCII_TRIM = /^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g;
+
 export function normalizeNumber(input) {
   if (typeof input !== 'string') return null;
-  const trimmed = input.trim();
-  if (!trimmed || trimmed.length > 64) return null;
+  const trimmed = input.replace(ASCII_TRIM, '');
+  // Match the Rust origin: 64 UTF-8 bytes, not UTF-16 code units.
+  if (!trimmed || enc.encode(trimmed).length > 64) return null;
   let hadPlus = false;
   let leading = true;
   const digits = [];
@@ -123,7 +182,7 @@ function toHex(bytes) {
 }
 
 async function sha256Hex(data) {
-  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+  const bytes = typeof data === 'string' ? enc.encode(data) : data;
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return toHex(new Uint8Array(digest));
 }
@@ -137,7 +196,7 @@ function base64ToBytes(value) {
 
 function bytesFrom(value) {
   if (value === null || value === undefined) return null;
-  if (typeof value === 'string') return new TextEncoder().encode(value);
+  if (typeof value === 'string') return enc.encode(value);
   if (value instanceof Uint8Array) return value;
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
   if (ArrayBuffer.isView(value)) {
@@ -155,29 +214,51 @@ function hasSnapshotSource(env) {
   );
 }
 
-async function readSnapshotBytes(env, name) {
-  const prefix = typeof env?.SNAPSHOT_PREFIX === 'string' ? env.SNAPSHOT_PREFIX : DEFAULTS.prefix;
-  const key = `${prefix}${name}`;
+function snapshotPrefix(env) {
+  return typeof env?.SNAPSHOT_PREFIX === 'string' ? env.SNAPSHOT_PREFIX : DEFAULTS.prefix;
+}
+
+async function readSnapshotObject(env, name) {
+  const key = `${snapshotPrefix(env)}${name}`;
   if (env?.SNAPSHOT_R2) {
     const object = await env.SNAPSHOT_R2.get(key);
     if (!object) return null;
+    let bytes;
     if (typeof object.arrayBuffer === 'function') {
-      return new Uint8Array(await object.arrayBuffer());
+      bytes = new Uint8Array(await object.arrayBuffer());
+    } else {
+      bytes = bytesFrom(object);
     }
-    return bytesFrom(object);
+    if (!bytes) return null;
+    let sourceEtag = null;
+    if (typeof object.etag === 'string') sourceEtag = object.etag;
+    else if (typeof object.httpEtag === 'string') sourceEtag = object.httpEtag;
+    return { bytes, sourceEtag };
   }
   if (env?.SNAPSHOT_KV) {
     const value = await env.SNAPSHOT_KV.get(key, 'arrayBuffer');
-    return bytesFrom(value);
+    const bytes = bytesFrom(value);
+    // KV has no object ETag here, so the worker must hash every response.
+    return bytes ? { bytes, sourceEtag: null } : null;
   }
   // Local development fallback without any binding.
   if (name === 'latest.json' && typeof env?.SNAPSHOT_MANIFEST === 'string') {
-    return new TextEncoder().encode(env.SNAPSHOT_MANIFEST);
+    return { bytes: enc.encode(env.SNAPSHOT_MANIFEST), sourceEtag: null };
   }
   if (name === 'latest.bin' && typeof env?.SNAPSHOT_BIN_BASE64 === 'string') {
-    return base64ToBytes(env.SNAPSHOT_BIN_BASE64);
+    return { bytes: base64ToBytes(env.SNAPSHOT_BIN_BASE64), sourceEtag: null };
   }
   return null;
+}
+
+function envMetaCache(env) {
+  if (!env || typeof env !== 'object') return null;
+  let map = snapshotMetaCache.get(env);
+  if (!map) {
+    map = new Map();
+    snapshotMetaCache.set(env, map);
+  }
+  return map;
 }
 
 function etagMatches(ifNoneMatch, etag) {
@@ -220,6 +301,19 @@ function clientIp(request) {
     if (first) return first;
   }
   return 'unknown';
+}
+
+async function checkRateLimit(request, limiter, bucketName, requestId) {
+  const key = await sha256Hex(`edge:${bucketName}:${clientIp(request)}`);
+  const limit = limiter.take(key);
+  if (limit.allowed) return null;
+  const retryAfter = Math.max(1, Math.ceil(limit.retryAfter));
+  return jsonResponse(
+    { error: 'rate_limited', message: 'too many requests, retry later', retry_after: retryAfter },
+    429,
+    requestId,
+    { 'retry-after': String(retryAfter) },
+  );
 }
 
 async function readBodyLimited(request, maxBytes) {
@@ -307,7 +401,7 @@ function safeRouteLabel(pathname) {
   if (pathname === '/health') return '/health';
   if (pathname === '/v1/snapshot/latest') return '/v1/snapshot/latest';
   if (pathname === '/v1/snapshot/latest.bin') return '/v1/snapshot/latest.bin';
-  if (/^\/v1\/snapshot\/[0-9]{1,19}\.bin$/.test(pathname)) {
+  if (/^\/v1\/snapshot\/[0-9]{1,20}\.bin$/.test(pathname)) {
     return '/v1/snapshot/versioned.bin';
   }
   if (pathname === '/v1/lookup') return '/v1/lookup';
@@ -329,12 +423,54 @@ function methodNotAllowed(requestId, allow) {
   });
 }
 
-async function handleHealth(request, requestId) {
+function defaultCache() {
+  try {
+    return typeof caches !== 'undefined' ? caches.default : null;
+  } catch {
+    return null;
+  }
+}
+
+async function cachedImmutableHit(cache, request, requestId) {
+  if (!cache) return null;
+  try {
+    const hit = await cache.match(request);
+    if (!hit) return null;
+    const etag = hit.headers.get('etag');
+    const cacheControl = hit.headers.get('cache-control') || 'public, max-age=31536000, immutable';
+    if (etag && etagMatches(request.headers.get('if-none-match'), etag)) {
+      return new Response(null, {
+        status: 304,
+        headers: baseHeaders(requestId, { etag, 'cache-control': cacheControl }),
+      });
+    }
+    const contentType = hit.headers.get('content-type') || 'application/octet-stream';
+    const headers = baseHeaders(requestId, {
+      'content-type': contentType,
+      'cache-control': cacheControl,
+    });
+    if (etag) headers.etag = etag;
+    const length = hit.headers.get('content-length');
+    if (length) headers['content-length'] = length;
+    return new Response(hit.body, { status: hit.status, headers });
+  } catch {
+    return null;
+  }
+}
+
+async function handleHealth(request, env, requestId) {
   if (request.method !== 'GET') return methodNotAllowed(requestId, 'GET');
+  const limited = await checkRateLimit(
+    request,
+    getHealthLimiter(env),
+    'health',
+    requestId,
+  );
+  if (limited) return limited;
   return jsonResponse({ ok: true }, 200, requestId);
 }
 
-async function handleSnapshot(request, env, requestId, name, { immutable = false } = {}) {
+async function handleSnapshot(request, env, ctx, requestId, name, { immutable = false } = {}) {
   if (request.method !== 'GET') return methodNotAllowed(requestId, 'GET');
   if (!hasSnapshotSource(env)) {
     return errorResponse(
@@ -344,9 +480,36 @@ async function handleSnapshot(request, env, requestId, name, { immutable = false
       requestId,
     );
   }
-  const bytes = await readSnapshotBytes(env, name);
-  if (!bytes) return errorResponse(404, 'not_found', 'snapshot not found', requestId);
-  const checksum = await sha256Hex(bytes);
+  const limited = await checkRateLimit(
+    request,
+    getSnapshotLimiter(env),
+    'snapshot',
+    requestId,
+  );
+  if (limited) return limited;
+
+  // Immutable versioned snapshots can be served from the Cache API without
+  // touching R2/KV or hashing the body at all.
+  const cache = immutable ? defaultCache() : null;
+  if (cache) {
+    const hit = await cachedImmutableHit(cache, request, requestId);
+    if (hit) return hit;
+  }
+
+  const object = await readSnapshotObject(env, name);
+  if (!object) return errorResponse(404, 'not_found', 'snapshot not found', requestId);
+  const { bytes, sourceEtag } = object;
+  const metaKey = `${snapshotPrefix(env)}${name}`;
+  const meta = envMetaCache(env);
+  let checksum = null;
+  if (sourceEtag && meta) {
+    const cached = meta.get(metaKey);
+    if (cached && cached.sourceEtag === sourceEtag) checksum = cached.checksum;
+  }
+  if (!checksum) {
+    checksum = await sha256Hex(bytes);
+    if (sourceEtag && meta) meta.set(metaKey, { sourceEtag, checksum });
+  }
   const etag = `"${checksum}"`;
   const cacheControl = immutable
     ? 'public, max-age=31536000, immutable'
@@ -359,7 +522,7 @@ async function handleSnapshot(request, env, requestId, name, { immutable = false
       headers: baseHeaders(requestId, { etag, 'cache-control': cacheControl }),
     });
   }
-  return new Response(bytes, {
+  const response = new Response(bytes, {
     status: 200,
     headers: baseHeaders(requestId, {
       'content-type': name.endsWith('.json')
@@ -370,6 +533,12 @@ async function handleSnapshot(request, env, requestId, name, { immutable = false
       'content-length': String(bytes.byteLength),
     }),
   });
+  if (immutable && cache) {
+    const put = cache.put(request, response.clone()).catch(() => {});
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(put);
+    else void put;
+  }
+  return response;
 }
 
 async function handleLookup(request, env, requestId) {
@@ -387,18 +556,13 @@ async function handleLookup(request, env, requestId) {
     return errorResponse(503, 'origin_not_configured', 'lookup proxy is not configured', requestId);
   }
 
-  const ip = clientIp(request);
-  const key = await sha256Hex(`edge:${ip}`);
-  const limit = getLookupLimiter(env).take(key);
-  if (!limit.allowed) {
-    const retryAfter = Math.max(1, Math.ceil(limit.retryAfter));
-    return jsonResponse(
-      { error: 'rate_limited', message: 'too many requests, retry later', retry_after: retryAfter },
-      429,
-      requestId,
-      { 'retry-after': String(retryAfter) },
-    );
-  }
+  const limited = await checkRateLimit(
+    request,
+    getLookupLimiter(env),
+    'lookup',
+    requestId,
+  );
+  if (limited) return limited;
 
   const contentType = (request.headers.get('content-type') || '').toLowerCase();
   if (!contentType.startsWith('application/json')) {
@@ -442,6 +606,7 @@ async function handleLookup(request, env, requestId) {
     );
   }
 
+  const ip = clientIp(request);
   const target = `${originUrl.toString().replace(/\/+$/, '')}/v1/lookup`;
   const headers = {
     'content-type': 'application/json',
@@ -449,6 +614,14 @@ async function handleLookup(request, env, requestId) {
     'x-request-id': requestId,
   };
   if (ip !== 'unknown') headers['x-forwarded-for'] = ip;
+  const timeoutMs = configNumber(env, 'EDGE_ORIGIN_TIMEOUT_MS', DEFAULTS.originTimeoutMs, {
+    min: 1,
+    integer: true,
+  });
+  const signal =
+    typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+      ? AbortSignal.timeout(timeoutMs)
+      : undefined;
   let originResponse;
   try {
     originResponse = await fetch(target, {
@@ -456,40 +629,58 @@ async function handleLookup(request, env, requestId) {
       headers,
       body: JSON.stringify({ numbers: validation.numbers }),
       redirect: 'manual',
+      ...(signal ? { signal } : {}),
     });
   } catch {
     return errorResponse(502, 'origin_unavailable', 'lookup origin is unavailable', requestId);
   }
+  const status = originResponse && typeof originResponse.status === 'number' ? originResponse.status : 0;
+  const opaque = !originResponse || originResponse.type === 'opaque';
+  // Never follow/forward redirects automatically and never pass opaque/status-0 responses.
+  if (
+    opaque ||
+    !status ||
+    status < 200 ||
+    (status >= 300 && status < 400 && status !== 304) ||
+    status >= 600
+  ) {
+    return errorResponse(502, 'origin_unavailable', 'lookup origin is unavailable', requestId);
+  }
   const responseHeaders = baseHeaders(requestId, {
     'cache-control': 'no-store',
-    'content-type': originResponse.headers.get('content-type') || 'application/json; charset=utf-8',
   });
-  return new Response(originResponse.body, {
-    status: originResponse.status,
-    headers: responseHeaders,
-  });
+  if (status !== 204 && status !== 304) {
+    responseHeaders['content-type'] =
+      originResponse.headers.get('content-type') || 'application/json; charset=utf-8';
+  }
+  if (status === 204 || status === 304) {
+    return new Response(null, { status, headers: responseHeaders });
+  }
+  return new Response(originResponse.body, { status, headers: responseHeaders });
 }
 
-async function dispatch(request, env, requestId) {
+async function dispatch(request, env, ctx, requestId) {
   const url = new URL(request.url);
   const path = url.pathname;
-  if (path === '/health') return handleHealth(request, requestId);
+  if (path === '/health') return handleHealth(request, env, requestId);
   if (path === '/v1/lookup') return handleLookup(request, env, requestId);
   if (path === '/v1/snapshot/latest') {
-    return handleSnapshot(request, env, requestId, 'latest.json');
+    return handleSnapshot(request, env, ctx, requestId, 'latest.json');
   }
   if (path === '/v1/snapshot/latest.bin') {
-    return handleSnapshot(request, env, requestId, 'latest.bin');
+    return handleSnapshot(request, env, ctx, requestId, 'latest.bin');
   }
-  const versioned = /^\/v1\/snapshot\/([0-9]{1,19})\.bin$/.exec(path);
+  const versioned = /^\/v1\/snapshot\/([0-9]{1,20})\.bin$/.exec(path);
   if (versioned) {
-    return handleSnapshot(request, env, requestId, `${versioned[1]}.bin`, { immutable: true });
+    return handleSnapshot(request, env, ctx, requestId, `${versioned[1]}.bin`, {
+      immutable: true,
+    });
   }
   return errorResponse(404, 'not_found', 'route not found', requestId);
 }
 
 export default {
-  async fetch(request, env, _ctx) {
+  async fetch(request, env, ctx) {
     const requestId =
       typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
@@ -499,7 +690,7 @@ export default {
     const route = safeRouteLabel(url.pathname);
     let response;
     try {
-      response = await dispatch(request, env, requestId);
+      response = await dispatch(request, env, ctx, requestId);
     } catch {
       // Never log the underlying error details: they may echo request data.
       logSafe({

@@ -9,7 +9,8 @@ pub mod db;
 pub mod normalize;
 pub mod ratelimit;
 pub mod scoring;
+pub mod server;
 pub mod snapshot;
 
-pub use api::{build_app, router, unix_now, AppConfig, AppState, RuntimeConfig};
+pub use api::{build_app, router, unix_now, AppConfig, AppState, LogSink, RuntimeConfig};
 pub use db::{Db, ImportEntry, LookupResult, ReportInput, ReportKind, ReportSubmit};

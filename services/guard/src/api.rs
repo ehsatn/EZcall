@@ -8,7 +8,7 @@ use crate::normalize::{
 use crate::ratelimit::{hash_client_key, TokenBucketLimiter};
 use crate::scoring::ScoringParams;
 use crate::snapshot::{
-    build_manifest, encode_snapshot, parse_signing_key, sign_snapshot, SnapshotEntry,
+    build_manifest, encode_snapshot, parse_signing_key, sha256_hex, sign_snapshot,
 };
 use axum::body::Body;
 use axum::extract::rejection::JsonRejection;
@@ -22,11 +22,12 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use bytes::Bytes;
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -61,6 +62,8 @@ fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
     diff == 0
 }
 
+pub type LogSink = Arc<dyn Fn(&str) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct AppConfig {
     pub scoring: ScoringParams,
@@ -68,17 +71,25 @@ pub struct AppConfig {
     pub signing_key: Option<Arc<SigningKey>>,
     pub report_limiter: Arc<TokenBucketLimiter>,
     pub lookup_limiter: Arc<TokenBucketLimiter>,
+    pub snapshot_limiter: Arc<TokenBucketLimiter>,
+    pub admin_fail_limiter: Arc<TokenBucketLimiter>,
     pub trust_proxy: bool,
+    pub request_timeout: Duration,
+    log_sink: Option<LogSink>,
 }
 
 impl AppConfig {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         admin_token: Option<&str>,
         signing_seed_hex: Option<&str>,
         scoring: ScoringParams,
         report_limiter: TokenBucketLimiter,
         lookup_limiter: TokenBucketLimiter,
+        snapshot_limiter: TokenBucketLimiter,
+        admin_fail_limiter: TokenBucketLimiter,
         trust_proxy: bool,
+        request_timeout: Duration,
     ) -> Result<Self, String> {
         scoring.validate()?;
         let admin_token_sha256 = admin_token
@@ -96,16 +107,26 @@ impl AppConfig {
             signing_key,
             report_limiter: Arc::new(report_limiter),
             lookup_limiter: Arc::new(lookup_limiter),
+            snapshot_limiter: Arc::new(snapshot_limiter),
+            admin_fail_limiter: Arc::new(admin_fail_limiter),
             trust_proxy,
+            request_timeout,
+            log_sink: None,
         })
+    }
+
+    /// Test/diagnostic hook: route structured log lines to a custom sink.
+    pub fn with_log_sink(mut self, sink: LogSink) -> Self {
+        self.log_sink = Some(sink);
+        self
     }
 }
 
 pub struct CachedSnapshot {
     pub version: u64,
     pub created_at: i64,
-    pub bytes: Vec<u8>,
-    pub manifest_json: Vec<u8>,
+    pub bytes: Bytes,
+    pub manifest_json: Bytes,
     pub manifest_etag: String,
     pub bin_etag: String,
 }
@@ -115,6 +136,7 @@ pub struct AppState {
     pub db: Db,
     pub config: Arc<AppConfig>,
     pub snapshot_cache: Arc<Mutex<Option<Arc<CachedSnapshot>>>>,
+    pub snapshot_build_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl AppState {
@@ -123,6 +145,7 @@ impl AppState {
             db,
             config: Arc::new(config),
             snapshot_cache: Arc::new(Mutex::new(None)),
+            snapshot_build_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 }
@@ -133,6 +156,10 @@ pub struct RuntimeConfig {
     pub port: u16,
     pub db_path: PathBuf,
     pub pool_size: usize,
+    pub header_timeout: Duration,
+    pub request_timeout: Duration,
+    pub shutdown_timeout: Duration,
+    pub db_checkout_timeout: Duration,
     pub app: AppConfig,
 }
 
@@ -147,10 +174,37 @@ fn parse_env_f64(
 ) -> Result<f64, String> {
     match get(key) {
         None => Ok(default),
-        Some(raw) => raw
-            .trim()
-            .parse::<f64>()
-            .map_err(|_| format!("{key} must be a number")),
+        Some(raw) => {
+            let value = raw
+                .trim()
+                .parse::<f64>()
+                .map_err(|_| format!("{key} must be a number"))?;
+            if !value.is_finite() {
+                return Err(format!("{key} must be a finite number"));
+            }
+            Ok(value)
+        }
+    }
+}
+
+fn parse_env_u64_min(
+    get: &dyn Fn(&str) -> Option<String>,
+    key: &str,
+    default: u64,
+    min: u64,
+) -> Result<u64, String> {
+    match get(key) {
+        None => Ok(default),
+        Some(raw) => {
+            let value = raw
+                .trim()
+                .parse::<u64>()
+                .map_err(|_| format!("{key} must be a non-negative integer"))?;
+            if value < min {
+                return Err(format!("{key} must be >= {min}"));
+            }
+            Ok(value)
+        }
     }
 }
 
@@ -187,33 +241,84 @@ impl RuntimeConfig {
         let report_refill = parse_env_f64(get, "EZCALL_GUARD_REPORT_RATE_REFILL_PER_SEC", 0.5)?;
         let lookup_cap = parse_env_f64(get, "EZCALL_GUARD_LOOKUP_RATE_CAPACITY", 120.0)?;
         let lookup_refill = parse_env_f64(get, "EZCALL_GUARD_LOOKUP_RATE_REFILL_PER_SEC", 5.0)?;
+        let snapshot_cap = parse_env_f64(get, "EZCALL_GUARD_SNAPSHOT_RATE_CAPACITY", 120.0)?;
+        let snapshot_refill = parse_env_f64(get, "EZCALL_GUARD_SNAPSHOT_RATE_REFILL_PER_SEC", 5.0)?;
+        let admin_fail_cap = parse_env_f64(get, "EZCALL_GUARD_ADMIN_FAIL_RATE_CAPACITY", 10.0)?;
+        let admin_fail_refill =
+            parse_env_f64(get, "EZCALL_GUARD_ADMIN_FAIL_RATE_REFILL_PER_SEC", 0.1)?;
         let max_keys = env_or(get, "EZCALL_GUARD_RATE_MAX_KEYS", "50000")
             .trim()
             .parse::<usize>()
             .map_err(|_| "EZCALL_GUARD_RATE_MAX_KEYS must be an integer".to_string())?
             .max(1);
-        if report_cap <= 0.0 || lookup_cap <= 0.0 || report_refill < 0.0 || lookup_refill < 0.0 {
+        if report_cap <= 0.0
+            || lookup_cap <= 0.0
+            || snapshot_cap <= 0.0
+            || admin_fail_cap <= 0.0
+            || report_refill < 0.0
+            || lookup_refill < 0.0
+            || snapshot_refill < 0.0
+            || admin_fail_refill < 0.0
+        {
             return Err("rate limit capacity must be > 0 and refill >= 0".into());
         }
 
+        let header_timeout_secs =
+            parse_env_u64_min(get, "EZCALL_GUARD_HEADER_TIMEOUT_SECS", 10, 1)?;
+        let request_timeout_secs =
+            parse_env_u64_min(get, "EZCALL_GUARD_REQUEST_TIMEOUT_SECS", 15, 1)?;
+        let shutdown_timeout_secs =
+            parse_env_u64_min(get, "EZCALL_GUARD_SHUTDOWN_TIMEOUT_SECS", 10, 1)?;
+        let db_checkout_timeout_ms =
+            parse_env_u64_min(get, "EZCALL_GUARD_DB_CHECKOUT_TIMEOUT_MS", 5_000, 1)?;
+
         let admin_token = get("EZCALL_GUARD_ADMIN_TOKEN");
         let signing_seed = get("EZCALL_GUARD_SIGNING_KEY");
+        let request_timeout = Duration::from_secs(request_timeout_secs);
         let app = AppConfig::new(
             admin_token.as_deref(),
             signing_seed.as_deref(),
             scoring,
             TokenBucketLimiter::new(report_cap, report_refill, max_keys),
             TokenBucketLimiter::new(lookup_cap, lookup_refill, max_keys),
+            TokenBucketLimiter::new(snapshot_cap, snapshot_refill, max_keys),
+            TokenBucketLimiter::new(admin_fail_cap, admin_fail_refill, max_keys),
             trust_proxy,
+            request_timeout,
         )?;
         Ok(Self {
             host,
             port,
             db_path,
             pool_size,
+            header_timeout: Duration::from_secs(header_timeout_secs),
+            request_timeout,
+            shutdown_timeout: Duration::from_secs(shutdown_timeout_secs),
+            db_checkout_timeout: Duration::from_millis(db_checkout_timeout_ms),
             app,
         })
     }
+}
+
+// ---------------------------------------------------------------------------
+// Logging (metadata-only; pluggable sink for tests)
+
+fn emit_log(config: &AppConfig, line: &str) {
+    if let Some(sink) = &config.log_sink {
+        sink(line);
+    } else {
+        eprintln!("{line}");
+    }
+}
+
+fn log_error(config: &AppConfig, stage: &'static str, class: &'static str) {
+    let line = json!({
+        "event": "error",
+        "ts": unix_now(),
+        "stage": stage,
+        "class": class,
+    });
+    emit_log(config, &line.to_string());
 }
 
 // ---------------------------------------------------------------------------
@@ -292,10 +397,49 @@ impl IntoResponse for ApiError {
     }
 }
 
-fn join_error(_err: tokio::task::JoinError) -> ApiError {
-    // Log only a fixed stage label: join errors could in principle include task payload text.
-    eprintln!("{{\"event\":\"error\",\"stage\":\"background_task\"}}");
+fn join_error(config: &AppConfig, _err: tokio::task::JoinError) -> ApiError {
+    log_error(config, "background_task", "join");
     ApiError::internal()
+}
+
+fn map_stage_error(config: &AppConfig, stage: &'static str, err: crate::db::BoxError) -> ApiError {
+    let mut class = "other";
+    let mut busy = false;
+    if let Some(io_err) = err.downcast_ref::<std::io::Error>() {
+        if io_err.kind() == std::io::ErrorKind::TimedOut {
+            class = "timeout";
+            busy = true;
+        } else {
+            class = "io";
+        }
+    } else if let Some(sql_err) = err.downcast_ref::<rusqlite::Error>() {
+        match sql_err {
+            rusqlite::Error::SqliteFailure(e, _)
+                if matches!(
+                    e.code,
+                    rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                ) =>
+            {
+                class = "busy";
+                busy = true;
+            }
+            _ => class = "database",
+        }
+    }
+    log_error(config, stage, class);
+    if busy {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "database_busy",
+            "database is busy, retry later",
+        )
+    } else {
+        ApiError::internal()
+    }
+}
+
+fn map_db_error(config: &AppConfig, err: crate::db::BoxError) -> ApiError {
+    map_stage_error(config, "database", err)
 }
 
 fn map_json_rejection(rejection: JsonRejection) -> ApiError {
@@ -349,48 +493,53 @@ fn safe_log_path(path: &str) -> &'static str {
     }
 }
 
+/// Allowlist HTTP methods before logging; non-standard tokens (which could
+/// contain phone-like digits) are logged as `OTHER`.
+fn safe_method_label(method: &Method) -> &'static str {
+    match method.as_str() {
+        "GET" => "GET",
+        "POST" => "POST",
+        "HEAD" => "HEAD",
+        "OPTIONS" => "OPTIONS",
+        "PUT" => "PUT",
+        "PATCH" => "PATCH",
+        "DELETE" => "DELETE",
+        _ => "OTHER",
+    }
+}
+
 #[derive(Clone, Copy)]
 struct ClientHash([u8; 32]);
 
+fn canonical_ip(raw: &str) -> Option<String> {
+    raw.trim().parse::<IpAddr>().ok().map(|ip| ip.to_string())
+}
+
+fn header_first(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+}
+
 fn derive_client_hash(req: &Request, trust_proxy: bool) -> [u8; 32] {
-    let mut source = "unknown";
-    let header_value = |name: &str| -> Option<String> {
-        req.headers()
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    };
-    let forwarded = header_value("x-forwarded-for").and_then(|v| {
-        v.split(',')
-            .next()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-    });
-    let cf_ip = header_value("cf-connecting-ip");
     let remote = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0.ip().to_string());
-
-    let owned: String;
-    if trust_proxy {
-        if let Some(ip) = forwarded.or(cf_ip) {
-            owned = ip;
-            source = owned.as_str();
-        } else if let Some(ip) = remote {
-            owned = ip;
-            source = owned.as_str();
-        }
-    } else if let Some(ip) = remote {
-        owned = ip;
-        source = owned.as_str();
-    } else if let Some(ip) = forwarded.or(cf_ip) {
-        owned = ip;
-        source = owned.as_str();
-    }
+    let selected: Option<String> = if trust_proxy {
+        // Prefer Cloudflare's validated client IP over X-Forwarded-For.
+        let cf = header_first(req.headers(), "cf-connecting-ip").and_then(|v| canonical_ip(&v));
+        let xff = header_first(req.headers(), "x-forwarded-for")
+            .and_then(|v| v.split(',').next().map(str::trim).and_then(canonical_ip));
+        cf.or(xff).or_else(|| remote.clone())
+    } else {
+        // Never trust forwarding headers when not behind a trusted proxy.
+        remote.clone()
+    };
+    let source = selected.as_deref().unwrap_or("unknown");
     let mut hasher = Sha256::new();
     hasher.update(b"client:");
     hasher.update(source.as_bytes());
@@ -401,6 +550,7 @@ fn derive_client_hash(req: &Request, trust_proxy: bool) -> [u8; 32] {
 }
 
 fn log_request(
+    config: &AppConfig,
     request_id: &str,
     method: &Method,
     path: &'static str,
@@ -412,12 +562,12 @@ fn log_request(
         "event": "request",
         "ts": unix_now(),
         "request_id": request_id,
-        "method": method.as_str(),
+        "method": safe_method_label(method),
         "path": path,
         "status": status.as_u16(),
         "duration_ms": (duration.as_secs_f64() * 1000.0 * 100.0).round() / 100.0,
     });
-    eprintln!("{line}");
+    emit_log(config, &line.to_string());
 }
 
 async fn request_context(State(state): State<AppState>, mut req: Request, next: Next) -> Response {
@@ -427,11 +577,21 @@ async fn request_context(State(state): State<AppState>, mut req: Request, next: 
     let start = Instant::now();
     let client = ClientHash(derive_client_hash(&req, state.config.trust_proxy));
     req.extensions_mut().insert(client);
-    let mut response = next.run(req).await;
+    let mut response = match tokio::time::timeout(state.config.request_timeout, next.run(req)).await
+    {
+        Ok(response) => response,
+        Err(_) => ApiError::new(
+            StatusCode::REQUEST_TIMEOUT,
+            "request_timeout",
+            "request timed out",
+        )
+        .into_response(),
+    };
     if let Ok(value) = HeaderValue::from_str(&request_id) {
         response.headers_mut().insert("x-request-id", value);
     }
     log_request(
+        &state.config,
         &request_id,
         &method,
         path,
@@ -468,6 +628,15 @@ async fn admin_auth(State(state): State<AppState>, req: Request, next: Next) -> 
         .map(|token| constant_time_eq(&sha256_token(token), &expected))
         .unwrap_or(false);
     if !authorized {
+        let client = req
+            .extensions()
+            .get::<ClientHash>()
+            .map(|c| c.0)
+            .unwrap_or([0u8; 32]);
+        let key = hash_client_key("admin_fail", &hex::encode(client));
+        if let Err(wait) = state.config.admin_fail_limiter.check(key) {
+            return ApiError::rate_limited(wait).into_response();
+        }
         let mut err = ApiError::new(
             StatusCode::UNAUTHORIZED,
             "unauthorized",
@@ -497,10 +666,7 @@ fn compact_json(status: StatusCode, value: &impl Serialize) -> Result<Response, 
 async fn health(State(state): State<AppState>) -> Response {
     let db = state.db.clone();
     let result = tokio::task::spawn_blocking(move || db.health_check()).await;
-    let ok = match result {
-        Ok(Ok(())) => true,
-        _ => false,
-    };
+    let ok = matches!(result, Ok(Ok(())));
     if ok {
         Response::builder()
             .status(StatusCode::OK)
@@ -554,8 +720,8 @@ async fn lookup(
     let db = state.db.clone();
     let results = tokio::task::spawn_blocking(move || db.lookup_batch(&numbers, now, &scoring))
         .await
-        .map_err(join_error)?
-        .map_err(|_| ApiError::internal())?;
+        .map_err(|err| join_error(&state.config, err))?
+        .map_err(|err| map_db_error(&state.config, err))?;
     compact_json(StatusCode::OK, &json!({ "results": results }))
 }
 
@@ -656,8 +822,8 @@ async fn report(
     let db = state.db.clone();
     let outcome = tokio::task::spawn_blocking(move || db.submit_report(&input, now, &scoring))
         .await
-        .map_err(join_error)?
-        .map_err(|_| ApiError::internal())?;
+        .map_err(|err| join_error(&state.config, err))?
+        .map_err(|err| map_db_error(&state.config, err))?;
     match outcome {
         ReportSubmit::New(result) => compact_json(
             StatusCode::OK,
@@ -764,11 +930,13 @@ async fn admin_import(
         });
     }
     let now = unix_now();
+    let scoring = state.config.scoring;
     let db = state.db.clone();
-    let (imported, version) = tokio::task::spawn_blocking(move || db.admin_import(&entries, now))
-        .await
-        .map_err(join_error)?
-        .map_err(|_| ApiError::internal())?;
+    let (imported, version) =
+        tokio::task::spawn_blocking(move || db.admin_import(&entries, now, &scoring))
+            .await
+            .map_err(|err| join_error(&state.config, err))?
+            .map_err(|err| map_db_error(&state.config, err))?;
     compact_json(
         StatusCode::OK,
         &json!({ "ok": true, "imported": imported, "version": version }),
@@ -783,45 +951,106 @@ async fn load_snapshot(state: &AppState) -> Result<Arc<CachedSnapshot>, ApiError
             "snapshot signing is disabled because EZCALL_GUARD_SIGNING_KEY is not set",
         ));
     };
+
+    // Fast path: compare cheap meta read with the cached snapshot version.
+    let db = state.db.clone();
+    let meta = tokio::task::spawn_blocking(move || db.snapshot_meta())
+        .await
+        .map_err(|err| join_error(&state.config, err))?
+        .map_err(|err| map_db_error(&state.config, err))?;
+    if let Some(existing) = state
+        .snapshot_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
+        if existing.version == meta.0 && existing.created_at == meta.1 {
+            return Ok(existing.clone());
+        }
+    }
+
+    // Serialize builds and coalesce concurrent misses.
+    let _build_guard = state.snapshot_build_lock.lock().await;
+    let db = state.db.clone();
+    let meta = tokio::task::spawn_blocking(move || db.snapshot_meta())
+        .await
+        .map_err(|err| join_error(&state.config, err))?
+        .map_err(|err| map_db_error(&state.config, err))?;
+    if let Some(existing) = state
+        .snapshot_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
+        if existing.version == meta.0 && existing.created_at == meta.1 {
+            return Ok(existing.clone());
+        }
+    }
+
     let db = state.db.clone();
     let scoring = state.config.scoring;
     let cache = state.snapshot_cache.clone();
+    let config = state.config.clone();
     let built = tokio::task::spawn_blocking(
         move || -> Result<Arc<CachedSnapshot>, crate::db::BoxError> {
-            let (version, created_at) = db.snapshot_meta()?;
+            let (version, created_at, entries) = db.snapshot_data(&scoring)?;
+            // Never replace a newer cached snapshot with an older one; reuse equal/newer.
             if let Some(existing) = cache.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-                if existing.version == version && existing.created_at == created_at {
+                if existing.version > version
+                    || (existing.version == version && existing.created_at >= created_at)
+                {
                     return Ok(existing.clone());
                 }
             }
-            let entries: Vec<SnapshotEntry> = db.snapshot_entries(created_at, &scoring)?;
+            let entry_count = u32::try_from(entries.len())
+                .map_err(|_| "too many snapshot entries".to_string())?;
             let bytes = encode_snapshot(version, created_at, &entries)?;
-            let signature = sign_snapshot(&key, &bytes);
-            let manifest =
-                build_manifest(&key, version, created_at, entries.len(), &bytes, &signature);
+            let snapshot_signature = sign_snapshot(&key, &bytes);
+            let manifest = build_manifest(
+                &key,
+                version,
+                created_at,
+                entry_count as usize,
+                &bytes,
+                &snapshot_signature,
+            )?;
             let manifest_json = serde_json::to_vec(&manifest)?;
-            let manifest_etag = format!("\"{}-{}\"", version, manifest.checksum);
+            // Strong ETag over the full manifest bytes (binds signature, key_id and key).
+            let manifest_etag = format!("\"{}\"", sha256_hex(&manifest_json));
             let bin_etag = format!("\"{}\"", manifest.checksum);
             let cached = Arc::new(CachedSnapshot {
                 version,
                 created_at,
-                bytes,
-                manifest_json,
+                bytes: Bytes::from(bytes),
+                manifest_json: Bytes::from(manifest_json),
                 manifest_etag,
                 bin_etag,
             });
-            *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(cached.clone());
+            let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(existing) = guard.as_ref() {
+                if existing.version > version
+                    || (existing.version == version && existing.created_at > created_at)
+                {
+                    return Ok(existing.clone());
+                }
+            }
+            *guard = Some(cached.clone());
             Ok(cached)
         },
     )
     .await
-    .map_err(join_error)?
-    .map_err(|_err| {
-        // Fixed log line only; do not risk echoing stored values from an error.
-        eprintln!("{{\"event\":\"error\",\"stage\":\"snapshot_build\"}}");
-        ApiError::internal()
-    })?;
+    .map_err(|err| join_error(&config, err))?
+    .map_err(|err| map_stage_error(&config, "snapshot_build", err))?;
     Ok(built)
+}
+
+fn check_snapshot_rate(state: &AppState, client: ClientHash) -> Result<(), ApiError> {
+    let key = hash_client_key("snapshot", &hex::encode(client.0));
+    state
+        .config
+        .snapshot_limiter
+        .check(key)
+        .map_err(ApiError::rate_limited)
 }
 
 fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
@@ -839,8 +1068,10 @@ fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
 
 async fn snapshot_manifest(
     State(state): State<AppState>,
+    Extension(client): Extension<ClientHash>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    check_snapshot_rate(&state, client)?;
     let snap = load_snapshot(&state).await?;
     if if_none_match(&headers, &snap.manifest_etag) {
         return Response::builder()
@@ -865,8 +1096,10 @@ async fn snapshot_manifest(
 
 async fn snapshot_bin(
     State(state): State<AppState>,
+    Extension(client): Extension<ClientHash>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
+    check_snapshot_rate(&state, client)?;
     let snap = load_snapshot(&state).await?;
     if if_none_match(&headers, &snap.bin_etag) {
         return Response::builder()
@@ -933,13 +1166,28 @@ pub fn router(state: AppState) -> Router {
 
 /// Open the database and build the router for `RuntimeConfig`.
 pub fn build_app(config: &RuntimeConfig, now: i64) -> Result<Router, String> {
-    let db = Db::open(&config.db_path, config.pool_size, now).map_err(|e| e.to_string())?;
+    let db = Db::open_with_timeout(
+        &config.db_path,
+        config.pool_size,
+        now,
+        config.db_checkout_timeout,
+    )
+    .map_err(|e| e.to_string())?;
     Ok(router(AppState::new(db, config.app.clone())))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::safe_log_path;
+    use super::*;
+
+    fn env_config(pairs: &[(&str, &str)]) -> Result<RuntimeConfig, String> {
+        RuntimeConfig::from_lookup(&|key| {
+            pairs
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| (*value).to_string())
+        })
+    }
 
     #[test]
     fn log_paths_are_allowlisted_and_never_reflect_input() {
@@ -947,5 +1195,163 @@ mod tests {
         assert_eq!(safe_log_path("/v1/lookup"), "/v1/lookup");
         assert_eq!(safe_log_path("/v1/+989123456789"), "/other");
         assert_eq!(safe_log_path("/v1/snapshot/123"), "/other");
+        assert_eq!(safe_method_label(&Method::GET), "GET");
+        assert_eq!(safe_method_label(&Method::POST), "POST");
+        let custom = Method::from_bytes(b"+989123456789").unwrap();
+        assert_eq!(safe_method_label(&custom), "OTHER");
+    }
+
+    #[test]
+    fn config_defaults_are_valid() {
+        let cfg = env_config(&[]).unwrap();
+        assert_eq!(cfg.port, 8080);
+        assert_eq!(cfg.pool_size, 4);
+        assert!(cfg.request_timeout >= Duration::from_secs(1));
+        assert!(cfg.header_timeout >= Duration::from_secs(1));
+    }
+
+    #[test]
+    fn config_rejects_non_finite_and_invalid_numeric_values() {
+        let float_keys = [
+            "EZCALL_GUARD_SCORE_PRIOR_SPAM",
+            "EZCALL_GUARD_SCORE_PRIOR_NOT_SPAM",
+            "EZCALL_GUARD_SCORE_HALF_LIFE_DAYS",
+            "EZCALL_GUARD_REPORT_RATE_CAPACITY",
+            "EZCALL_GUARD_REPORT_RATE_REFILL_PER_SEC",
+            "EZCALL_GUARD_LOOKUP_RATE_CAPACITY",
+            "EZCALL_GUARD_LOOKUP_RATE_REFILL_PER_SEC",
+            "EZCALL_GUARD_SNAPSHOT_RATE_CAPACITY",
+            "EZCALL_GUARD_SNAPSHOT_RATE_REFILL_PER_SEC",
+            "EZCALL_GUARD_ADMIN_FAIL_RATE_CAPACITY",
+            "EZCALL_GUARD_ADMIN_FAIL_RATE_REFILL_PER_SEC",
+        ];
+        for key in float_keys {
+            for bad in [
+                "NaN",
+                "nan",
+                "inf",
+                "-inf",
+                "Infinity",
+                "-Infinity",
+                "abc",
+                "1e999",
+            ] {
+                assert!(
+                    env_config(&[(key, bad)]).is_err(),
+                    "expected reject {key}={bad}"
+                );
+            }
+        }
+        for key in [
+            "EZCALL_GUARD_HEADER_TIMEOUT_SECS",
+            "EZCALL_GUARD_REQUEST_TIMEOUT_SECS",
+            "EZCALL_GUARD_SHUTDOWN_TIMEOUT_SECS",
+            "EZCALL_GUARD_DB_CHECKOUT_TIMEOUT_MS",
+        ] {
+            for bad in ["NaN", "inf", "0", "-1", "1.5", "abc"] {
+                assert!(
+                    env_config(&[(key, bad)]).is_err(),
+                    "expected reject {key}={bad}"
+                );
+            }
+        }
+        for key in [
+            "PORT",
+            "EZCALL_GUARD_POOL_SIZE",
+            "EZCALL_GUARD_RATE_MAX_KEYS",
+        ] {
+            for bad in ["NaN", "inf", "-1", "1.5", "abc"] {
+                assert!(
+                    env_config(&[(key, bad)]).is_err(),
+                    "expected reject {key}={bad}"
+                );
+            }
+        }
+        for key in [
+            "EZCALL_GUARD_REPORT_RATE_CAPACITY",
+            "EZCALL_GUARD_LOOKUP_RATE_CAPACITY",
+            "EZCALL_GUARD_SNAPSHOT_RATE_CAPACITY",
+            "EZCALL_GUARD_ADMIN_FAIL_RATE_CAPACITY",
+        ] {
+            assert!(env_config(&[(key, "0")]).is_err());
+            assert!(env_config(&[(key, "-1")]).is_err());
+        }
+        for key in [
+            "EZCALL_GUARD_REPORT_RATE_REFILL_PER_SEC",
+            "EZCALL_GUARD_LOOKUP_RATE_REFILL_PER_SEC",
+            "EZCALL_GUARD_SNAPSHOT_RATE_REFILL_PER_SEC",
+            "EZCALL_GUARD_ADMIN_FAIL_RATE_REFILL_PER_SEC",
+            "EZCALL_GUARD_SCORE_PRIOR_SPAM",
+            "EZCALL_GUARD_SCORE_PRIOR_NOT_SPAM",
+        ] {
+            assert!(env_config(&[(key, "-0.1")]).is_err());
+        }
+        assert!(env_config(&[
+            ("EZCALL_GUARD_SCORE_PRIOR_SPAM", "0"),
+            ("EZCALL_GUARD_SCORE_PRIOR_NOT_SPAM", "0")
+        ])
+        .is_err());
+        assert!(env_config(&[("EZCALL_GUARD_SCORE_HALF_LIFE_DAYS", "0")]).is_err());
+        assert!(env_config(&[("EZCALL_GUARD_SIGNING_KEY", "not-hex")]).is_err());
+    }
+
+    #[test]
+    fn config_accepts_valid_overrides() {
+        let cfg = env_config(&[
+            ("EZCALL_GUARD_REPORT_RATE_CAPACITY", "5"),
+            ("EZCALL_GUARD_REPORT_RATE_REFILL_PER_SEC", "0"),
+            ("EZCALL_GUARD_HEADER_TIMEOUT_SECS", "3"),
+            ("EZCALL_GUARD_REQUEST_TIMEOUT_SECS", "4"),
+            ("EZCALL_GUARD_SHUTDOWN_TIMEOUT_SECS", "5"),
+            ("EZCALL_GUARD_DB_CHECKOUT_TIMEOUT_MS", "250"),
+        ])
+        .unwrap();
+        assert_eq!(cfg.header_timeout, Duration::from_secs(3));
+        assert_eq!(cfg.request_timeout, Duration::from_secs(4));
+        assert_eq!(cfg.shutdown_timeout, Duration::from_secs(5));
+        assert_eq!(cfg.db_checkout_timeout, Duration::from_millis(250));
+    }
+
+    #[tokio::test]
+    async fn request_timeout_middleware_returns_408() {
+        use tower::ServiceExt;
+        let path = crate::db::temp_db_path("request-timeout");
+        let db = Db::open(&path, 1, 1_700_000_000).unwrap();
+        let sink: LogSink = Arc::new(|_line: &str| {});
+        let config = AppConfig::new(
+            None,
+            None,
+            ScoringParams::default(),
+            TokenBucketLimiter::new(100.0, 1.0, 10),
+            TokenBucketLimiter::new(100.0, 1.0, 10),
+            TokenBucketLimiter::new(100.0, 1.0, 10),
+            TokenBucketLimiter::new(100.0, 1.0, 10),
+            false,
+            Duration::from_millis(40),
+        )
+        .unwrap()
+        .with_log_sink(sink);
+        let state = AppState::new(db, config);
+        let app = Router::new()
+            .route(
+                "/slow",
+                get(|| async {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    "ok"
+                }),
+            )
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                request_context,
+            ))
+            .with_state(state);
+        let response = app
+            .oneshot(Request::builder().uri("/slow").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(format!("{}-wal", path.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", path.display()));
     }
 }
