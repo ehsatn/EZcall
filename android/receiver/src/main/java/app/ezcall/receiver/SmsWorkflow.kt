@@ -20,6 +20,9 @@ internal data class SmsLocal(
     val archived: Set<String> = emptySet(),
     val deletedRows: Map<String, Set<Long>> = emptyMap(),
     val readGeneration: String? = null,
+    val guardBlacklist: Set<String> = emptySet(),
+    val guardWhitelist: Set<String> = emptySet(),
+    val guardAllowed: Set<String> = emptySet(),
 ) {
     fun withReadAccess(enabled: Boolean, generation: String?) = copy(
         mirrorRead = enabled, readGeneration = generation,
@@ -47,6 +50,8 @@ internal data class SmsLocal(
         .put("folders", JSONObject(folders)).put("mirrorRead", mirrorRead).put("readGeneration", readGeneration)
         .put("pinned", JSONArray(pinned)).put("archived", JSONArray(archived))
         .put("deletedRows", JSONObject(deletedRows.mapValues { JSONArray(it.value) }))
+        .put("guardBlacklist", JSONArray(guardBlacklist)).put("guardWhitelist", JSONArray(guardWhitelist))
+        .put("guardAllowed", JSONArray(guardAllowed))
 
     companion object {
         fun decode(json: JSONObject?): SmsLocal {
@@ -64,7 +69,8 @@ internal data class SmsLocal(
                     (value as? JSONArray)?.let { rows ->
                         (0 until rows.length()).mapNotNull { rows.optLong(it, -1).takeIf { row -> row > 0 } }.toSet()
                     }
-                }, json.opt("readGeneration") as? String)
+                }, json.opt("readGeneration") as? String,
+                set("guardBlacklist"), set("guardWhitelist"), set("guardAllowed"))
         }
     }
 }

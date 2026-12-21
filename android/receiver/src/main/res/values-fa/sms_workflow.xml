@@ -56,4 +56,19 @@
     <string name="r_decline_with_sms">رد تماس همراه با پیامک</string>
     <string name="r_decline_with_sms_failed">تماس یا ارسال پیامک در دسترس نبود.</string>
     <string name="sms_delete_in_progress">در حال حذف پیامک از اندروید فرستنده…</string>
+    <string name="sms_quarantine">هرزنامه</string>
+    <string name="sms_guard_spam_badge">هرزنامه · %1$s</string>
+    <string name="sms_guard_move_inbox">انتقال به صندوق ورودی</string>
+    <string name="sms_guard_allow_sender">همیشه مجاز باشد</string>
+    <string name="sms_guard_block_sender">علامت‌زدن فرستنده به‌عنوان هرزنامه</string>
+    <string name="sms_guard_cat_otp">کد یک‌بارمصرف</string>
+    <string name="sms_guard_cat_banking">بانک</string>
+    <string name="sms_guard_cat_payment">پرداخت</string>
+    <string name="sms_guard_cat_bill">قبض</string>
+    <string name="sms_guard_cat_delivery">مرسوله</string>
+    <string name="sms_guard_cat_operator">اپراتور</string>
+    <string name="sms_guard_cat_government">خدمات</string>
+    <string name="sms_guard_cat_phishing">فیشینگ</string>
+    <string name="sms_guard_cat_promotional">تبلیغات</string>
+    <string name="sms_guard_cat_transactional">تراکنش</string>
 </resources>

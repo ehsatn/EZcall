@@ -56,4 +56,19 @@
     <string name="r_decline_with_sms">Decline with SMS</string>
     <string name="r_decline_with_sms_failed">The call or SMS is unavailable. The call was not declined by this action.</string>
     <string name="sms_delete_in_progress">Deleting SMS on the sending Android…</string>
+    <string name="sms_quarantine">Spam</string>
+    <string name="sms_guard_spam_badge">Spam · %1$s</string>
+    <string name="sms_guard_move_inbox">Move to inbox</string>
+    <string name="sms_guard_allow_sender">Always allow sender</string>
+    <string name="sms_guard_block_sender">Mark sender as spam</string>
+    <string name="sms_guard_cat_otp">OTP</string>
+    <string name="sms_guard_cat_banking">Bank</string>
+    <string name="sms_guard_cat_payment">Payment</string>
+    <string name="sms_guard_cat_bill">Bill</string>
+    <string name="sms_guard_cat_delivery">Delivery</string>
+    <string name="sms_guard_cat_operator">Operator</string>
+    <string name="sms_guard_cat_government">Service</string>
+    <string name="sms_guard_cat_phishing">Phishing</string>
+    <string name="sms_guard_cat_promotional">Promo</string>
+    <string name="sms_guard_cat_transactional">Transaction</string>
 </resources>
