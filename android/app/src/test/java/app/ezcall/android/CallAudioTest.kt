@@ -601,6 +601,29 @@ class CallAudioTest {
         assertThrows(IllegalArgumentException::class.java) { Wire.AudioSeal(key, 1, 1) }
     }
 
+    @Test fun audioSealReusesPacketStateAcrossDirectionsAndPayloadSizes() {
+        val sender = android()
+        val receiver = iphone()
+        val longest = ByteArray(Wire.AudioSeal.MAX_AUDIO) { (it * 31 + 7).toByte() }
+        repeat(300) { index ->
+            val downlink = if (index % 3 == 0) longest else ByteArray((index % 160) + 1) { (it + index).toByte() }
+            val packet = sender.seal(downlink)
+            assertEquals(Wire.AudioSeal.OVERHEAD + downlink.size, packet.size)
+            assertEquals(index.toLong(), Wire.AudioSeal.sequence(packet))
+            assertArrayEquals(downlink, receiver.open(packet))
+            assertNull(receiver.open(packet))
+            val uplink = ByteArray((index % 97) + 1) { (it * 3 + index).toByte() }
+            val sealed = receiver.seal(uplink)
+            assertEquals(index.toLong(), Wire.AudioSeal.sequence(sealed))
+            assertArrayEquals(uplink, sender.open(sealed))
+        }
+        val next = sender.seal(payload)
+        val tampered = next.copyOf().apply { this[lastIndex] = (last().toInt() xor 1).toByte() }
+        assertNull(receiver.open(tampered))
+        assertArrayEquals(payload, receiver.open(next))
+        assertNull(receiver.open(next))
+    }
+
     @Test fun bridgeFramesRoundTripAndProofsAreDirectional() {
         val bytes = ByteArrayOutputStream()
         AudioBridge.write(DataOutputStream(bytes), AudioBridge.PCM, byteArrayOf(1, 2, 3))
