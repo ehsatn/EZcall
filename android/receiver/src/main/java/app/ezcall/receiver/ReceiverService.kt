@@ -982,9 +982,9 @@ internal class ReceiverService : Service() {
         val data = state.data
         val updated = transform(data.smsLocal)
         val deleted = updated.deleted - data.smsLocal.deleted
+        val suppressed = updated.suppressedSmsAlertIds(data.smsLocal, data.messages, data.country)
         if (!updateData(data.copy(smsLocal = updated, messages = data.messages.filterNot { it.id in deleted }))) return false
-        val suppressed = (updated.muted - data.smsLocal.muted) + (updated.blocked - data.smsLocal.blocked)
-        data.messages.filter { conversationKey(it.address, data.country) in suppressed }.forEach { clearSmsAlert(it.id) }
+        (suppressed + deleted).forEach(::clearSmsAlert)
         return true
     }
 
@@ -1553,7 +1553,7 @@ internal class ReceiverService : Service() {
         }
         val saved = updateData(data)
         Log.i("EzcallSms", "receiver live known=$known saved=$saved named=${sms.address.any(Char::isLetter)}")
-        if (saved && !known && data.smsLocal.unread(sms)) alertSms(sms)
+        if (saved && !known && data.smsLocal.unread(sms)) alertSms(live)
     }
 
     private fun receiveSyncControl(type: String, id: String, packet: JSONObject) {
@@ -1726,7 +1726,7 @@ internal class ReceiverService : Service() {
                             data = data.copy(country = country, smsLocal = data.smsLocal.normalizedThreads(country))
                         }
                         if (smsAllowed) {
-                            val incomingPage = page.map { ReceiverSmsGuard.classifyIncoming(it, data.smsLocal) }
+                            val incomingPage = ReceiverSmsGuard.classifyIncomingBatch(page, data.smsLocal)
                             if (cursor != null) {
                                 val previous = data
                                 data = data.mergeSmsPage(incomingPage, cursor).copy(smsWorkflow = workflow || data.smsWorkflow,
@@ -2771,25 +2771,27 @@ internal class ReceiverService : Service() {
     }
 
     private fun alertSms(sms: ReceivedSms) {
-        val thread = conversationKey(sms.address, state.data.country)
+        val local = state.data.smsLocal
+        val target = resolveSmsAlertTarget(sms, state.data.messages)
+        val thread = conversationKey(target.address, state.data.country)
         val allowed = alerts.areNotificationsEnabled()
         val channelBlocked = alerts.getNotificationChannel("messages")?.importance == NotificationManager.IMPORTANCE_NONE
-        val muted = thread in state.data.smsLocal.muted
-        val blocked = thread in state.data.smsLocal.blocked
-        val guarded = state.data.smsLocal.isGuardSpam(sms)
-        if (!allowed || channelBlocked || muted || blocked || guarded || !state.data.smsLocal.unread(sms)) {
+        val muted = thread in local.muted
+        val blocked = thread in local.blocked
+        val guarded = local.isGuardSpam(target)
+        if (!allowed || channelBlocked || muted || blocked || guarded || !local.unread(target)) {
             Log.i("EzcallSms", "receiver alert_skipped allowed=$allowed channelBlocked=$channelBlocked muted=$muted blocked=$blocked guarded=$guarded")
             return
         }
         val locale = ezcallContext()
-        val body = sms.body.ifBlank { locale.getString(R.string.r_open_message_alert) }
+        val body = target.body.ifBlank { locale.getString(R.string.r_open_message_alert) }
         val redacted = Notification.Builder(this, "messages")
             .setSmallIcon(R.drawable.ic_ezcall_notification)
             .setContentTitle(locale.getString(R.string.r_new_relayed))
             .build()
-        alerts.notify("sms:${sms.id}", SMS_ALERT, NotificationCompat.Builder(this, "messages")
+        alerts.notify("sms:${target.id}", SMS_ALERT, NotificationCompat.Builder(this, "messages")
             .setSmallIcon(R.drawable.ic_ezcall_notification)
-            .setContentTitle(state.data.name(sms.address, locale.getString(R.string.r_unknown)))
+            .setContentTitle(state.data.name(target.address, locale.getString(R.string.r_unknown)))
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setSilent(state.inCall?.state == "active")
@@ -2798,26 +2800,26 @@ internal class ReceiverService : Service() {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .apply {
                 addAction(NotificationCompat.Action.Builder(0, locale.getString(R.string.sms_mark_read),
-                    smsAction(sms, SmsNotificationAction.READ, mutable = false)).setAuthenticationRequired(true).build())
-                if (state.canSendSms && smsRecipient(sms.address) != null) {
+                    smsAction(target, SmsNotificationAction.READ, mutable = false)).setAuthenticationRequired(true).build())
+                if (state.canSendSms && smsRecipient(target.address) != null) {
                     addAction(NotificationCompat.Action.Builder(0, locale.getString(R.string.sms_reply),
-                        smsAction(sms, SmsNotificationAction.REPLY, mutable = true))
+                        smsAction(target, SmsNotificationAction.REPLY, mutable = true))
                         .addRemoteInput(androidx.core.app.RemoteInput.Builder(SmsNotificationAction.TEXT)
                             .setLabel(locale.getString(R.string.sms_reply)).build())
                         .setAuthenticationRequired(true).setShowsUserInterface(false).build())
                 }
-                if (smsCopyCode(sms.body) != null) {
+                if (smsCopyCode(target.body) != null) {
                     val copy = Intent(this@ReceiverService, ConversationActivity::class.java)
-                        .setIdentifier("copy:${sms.id}").putExtra("address", sms.address)
-                        .putExtra("messageID", sms.id).putExtra("copySmsCode", true)
+                        .setIdentifier("copy:${target.id}").putExtra("address", target.address)
+                        .putExtra("messageID", target.id).putExtra("copySmsCode", true)
                     addAction(0, locale.getString(R.string.sms_copy_code), PendingIntent.getActivity(this@ReceiverService, 0,
                         copy, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_ONE_SHOT))
                 }
             }
             .setContentIntent(PendingIntent.getActivities(this, SMS_ALERT, arrayOf(
                 Intent(this, ReceiverActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                Intent(this, ConversationActivity::class.java).setIdentifier(sms.id)
-                    .putExtra("address", sms.address).putExtra("messageID", sms.id)
+                Intent(this, ConversationActivity::class.java).setIdentifier(target.id)
+                    .putExtra("address", target.address).putExtra("messageID", target.id)
             ), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setAutoCancel(true)
             .build())
@@ -2844,7 +2846,7 @@ internal class ReceiverService : Service() {
         private const val PAIR = "pairing"
         private const val LINK_ALERT = 20
         private const val CALL_ALERT = 21
-        private const val SMS_ALERT = 22
+        private const val SMS_ALERT = SMS_ALERT_NOTIFICATION_ID
         private const val BATTERY_ALERT = 23
         private const val LOST_ALERT = 24
         private val audioRouting = Executors.newSingleThreadExecutor { Thread(it, "ezcall-audio-route") }

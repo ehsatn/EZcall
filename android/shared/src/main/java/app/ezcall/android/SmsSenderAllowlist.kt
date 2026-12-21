@@ -17,6 +17,14 @@ data class TrustedSenderEntry(
  * Maintainable seed allowlist for Iranian public services, banks, payment networks, mobile/telecom
  * operators, delivery companies and government/utility senders. Add new public senders here; do not
  * put user-specific contacts in this list.
+ *
+ * Sources and limitations: names and spellings are public organization names, not a proprietary
+ * caller-ID database. Numeric short codes and number prefixes are included only when they can be
+ * verified from the organization's official public information; uncertain bank/operator short codes
+ * are intentionally omitted rather than guessed. The emergency entry uses the publicly published
+ * 110/112/115/125 emergency lines. Before adding a number or prefix, verify it against the entity's
+ * official public website and add a comment noting the source. Unknown senders fall back to content
+ * classification, so omitting a short code does not disable spam protection.
  */
 object SmsSenderAllowlist {
     val entries: List<TrustedSenderEntry> = listOf(
@@ -96,6 +104,40 @@ object SmsSenderAllowlist {
         bill("bill-water", "Water Utility", "abfa", "water", "آبفا", "آب و فاضلاب", "شرکت آب"),
     )
 
+    private val index = SmsSenderAllowlistIndex(entries)
+
+    /** Returns the trusted entry matching [sender], if any. */
+    fun lookup(sender: String): TrustedSenderEntry? = index.lookup(sender)
+
+    fun isTrusted(sender: String): Boolean = lookup(sender) != null
+
+    private fun bank(id: String, label: String, vararg aliases: String) =
+        TrustedSenderEntry(id, label, SmsCategory.BANKING, aliases.toSet())
+
+    private fun payment(id: String, label: String, vararg aliases: String) =
+        TrustedSenderEntry(id, label, SmsCategory.PAYMENT, aliases.toSet())
+
+    private fun operator(id: String, label: String, vararg aliases: String) =
+        TrustedSenderEntry(id, label, SmsCategory.OPERATOR, aliases.toSet())
+
+    private fun delivery(id: String, label: String, vararg aliases: String) =
+        TrustedSenderEntry(id, label, SmsCategory.DELIVERY, aliases.toSet())
+
+    private fun government(id: String, label: String, vararg aliases: String) =
+        TrustedSenderEntry(id, label, SmsCategory.GOVERNMENT, aliases.toSet())
+
+    private fun emergency(id: String, label: String, vararg aliases: String) =
+        TrustedSenderEntry(id, label, SmsCategory.GOVERNMENT, aliases.toSet(), numbers = setOf("110", "112", "115", "125"))
+
+    private fun bill(id: String, label: String, vararg aliases: String) =
+        TrustedSenderEntry(id, label, SmsCategory.BILL, aliases.toSet())
+}
+
+/**
+ * Prebuilt alias, number and prefix index for a sender allowlist. Lookup normalizes the sender key
+ * so +98, 0098, national 0-prefixed and Persian/Arabic digit forms resolve to the same entry.
+ */
+internal class SmsSenderAllowlistIndex(entries: List<TrustedSenderEntry>) {
     private val byAlias: Map<String, TrustedSenderEntry>
     private val byNumber: Map<String, TrustedSenderEntry>
     private val prefixEntries: List<Pair<String, TrustedSenderEntry>>
@@ -123,7 +165,6 @@ object SmsSenderAllowlist {
         prefixEntries = prefixes.sortedByDescending { it.first.length }
     }
 
-    /** Returns the trusted entry matching [sender], if any. */
     fun lookup(sender: String): TrustedSenderEntry? {
         val key = SmsGuardText.normalizeSender(sender)
         if (key.isEmpty()) return null
@@ -134,27 +175,4 @@ object SmsSenderAllowlist {
         }
         return null
     }
-
-    fun isTrusted(sender: String): Boolean = lookup(sender) != null
-
-    private fun bank(id: String, label: String, vararg aliases: String) =
-        TrustedSenderEntry(id, label, SmsCategory.BANKING, aliases.toSet())
-
-    private fun payment(id: String, label: String, vararg aliases: String) =
-        TrustedSenderEntry(id, label, SmsCategory.PAYMENT, aliases.toSet())
-
-    private fun operator(id: String, label: String, vararg aliases: String) =
-        TrustedSenderEntry(id, label, SmsCategory.OPERATOR, aliases.toSet())
-
-    private fun delivery(id: String, label: String, vararg aliases: String) =
-        TrustedSenderEntry(id, label, SmsCategory.DELIVERY, aliases.toSet())
-
-    private fun government(id: String, label: String, vararg aliases: String) =
-        TrustedSenderEntry(id, label, SmsCategory.GOVERNMENT, aliases.toSet())
-
-    private fun emergency(id: String, label: String, vararg aliases: String) =
-        TrustedSenderEntry(id, label, SmsCategory.GOVERNMENT, aliases.toSet(), numbers = setOf("110", "112", "115", "125"))
-
-    private fun bill(id: String, label: String, vararg aliases: String) =
-        TrustedSenderEntry(id, label, SmsCategory.BILL, aliases.toSet())
 }

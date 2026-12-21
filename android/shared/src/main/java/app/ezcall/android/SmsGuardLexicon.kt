@@ -90,10 +90,24 @@ internal object SmsGuardLexicon {
         "order number"
     ))
     val otpSendAway: Regex = Regex(
-        "(?:(?:کد|رمز)[^.!?\\n]{0,90}(?:ارسال کنید|ارسال نمایید|بفرستید|اعلام کنید|به اشتراک بگذارید|" +
-            "در اختیار (?:ما|دیگران|کسی)?\\s*(?:قرار دهید|قرار بدهید|بگذارید)|بازگو کنید|بخوانید|ارسال کن|بفرست|اعلام کن)|" +
-            "(?:send|share|reply|provide|give|tell|forward|text)[^.!?\\n]{0,45}(?:code|otp|password|pin)|" +
-            "(?:code|otp|password|pin)[^.!?\\n]{0,45}(?:send|share|reply|provide|give))",
+        "(?:" +
+            // Persian/Arabic: require imperative/request verb at a word boundary so first-person or
+            // future forms such as "ارسال کنم" and "بفرستم" do not match.
+            "(?<![\\p{L}\\p{M}])(?:کد|رمز)(?![\\p{L}\\p{M}])[^.!?\\n]{0,90}?" +
+            "(?:ارسال کنید|ارسال نمایید|بفرستید|اعلام کنید|به اشتراک بگذارید|" +
+            "در اختیار (?:ما|دیگران|کسی)?\\s*(?:قرار دهید|قرار بدهید|بگذارید)|بازگو کنید|بخوانید|" +
+            "ارسال کن|بفرست|اعلام کن)(?![\\p{L}\\p{M}])|" +
+            // English: require a request/imperative context at the start of a sentence or after a
+            // polite/modal marker, so "I will send you the code" is not treated as a request.
+            "(?:please\\s+|pls\\s+|kindly\\s+|can\\s+you\\s+|could\\s+you\\s+|would\\s+you\\s+|will\\s+you\\s+|" +
+            "you\\s+(?:must|should|need\\s+to|have\\s+to)\\s+|(?:^|[.!?;:,\\n]\\s*))" +
+            "(?:send|share|reply|provide|give|tell|forward|text)\\b[^.!?\\n]{0,45}?" +
+            "(?:code|otp|password|pin)\\b|" +
+            "(?:please\\s+|pls\\s+|kindly\\s+|can\\s+you\\s+|could\\s+you\\s+|would\\s+you\\s+|will\\s+you\\s+|" +
+            "(?:^|[.!?;:,\\n]\\s*))" +
+            "(?:the\\s+)?(?:code|otp|password|pin)\\b[^.!?\\n]{0,45}?" +
+            "(?:send|share|reply|provide|give|tell|forward|text)\\b" +
+            ")",
         RegexOption.IGNORE_CASE
     )
     val enterCodeAction: Regex = regexOf(listOf(

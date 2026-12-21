@@ -3,6 +3,8 @@ package app.ezcall.receiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import app.ezcall.android.SmsGuardPolicyStore
+import app.ezcall.android.SnapshotSmsGuardPolicyStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.Normalizer
@@ -24,10 +26,17 @@ internal data class SmsLocal(
     val guardWhitelist: Set<String> = emptySet(),
     val guardAllowed: Set<String> = emptySet(),
 ) {
+    private val guardPolicySnapshot by lazy {
+        SnapshotSmsGuardPolicyStore(guardBlacklist, guardWhitelist)
+    }
+
     fun withReadAccess(enabled: Boolean, generation: String?) = copy(
         mirrorRead = enabled, readGeneration = generation,
         pending = if (enabled && generation == readGeneration) pending else emptySet()
     )
+
+    /** Builds the normalized policy snapshot at most once per local state instance. */
+    internal fun guardPolicy(): SmsGuardPolicyStore = guardPolicySnapshot
 
     fun normalizedThreads(country: String): SmsLocal {
         fun key(value: String) = iranianThreadKey(value, country) ?: value
@@ -42,7 +51,7 @@ internal data class SmsLocal(
     fun isDeleted(sms: ReceivedSms) = sms.id in deleted || sms.row?.let { deletedRows[sms.id]?.contains(it) } == true
 
     fun deleting(ids: Set<String>) = copy(read = read - ids, pending = pending - ids,
-        deleted = deleted + ids, starred = starred - ids)
+        deleted = deleted + ids, starred = starred - ids, guardAllowed = guardAllowed - ids)
 
     fun encode() = JSONObject().put("read", JSONObject(read)).put("pending", JSONArray(pending))
         .put("deleted", JSONArray(deleted)).put("starred", JSONArray(starred))
@@ -262,7 +271,7 @@ internal class SmsNotificationAction : android.content.BroadcastReceiver() {
                         val changed = app.saveSmsLocal { it.copy(read = it.read + (id to true),
                             pending = if (it.mirrorRead) it.pending + id else it.pending) }
                         if (changed != null) {
-                            app.getSystemService(android.app.NotificationManager::class.java).cancel("sms:$id", 22)
+                            app.cancelSmsAlerts(setOf(id))
                             ReceiverDiskIo.onMain { publishOffline(changed) }
                         }
                     }
@@ -314,9 +323,12 @@ internal fun Context.saveSmsLocal(transform: (SmsLocal) -> SmsLocal): ReceiverDa
         val data = vault.load(removeScratch = false)
         if (!vault.writable) return@locked null
         val updated = transform(data.smsLocal)
+        val suppressed = updated.suppressedSmsAlertIds(data.smsLocal, data.messages, data.country)
         val deleted = updated.deleted - data.smsLocal.deleted
         val changed = data.copy(smsLocal = updated, messages = data.messages.filterNot { it.id in deleted })
-        changed.takeIf { runCatching { vault.save(changed) }.isSuccess }
+        val saved = runCatching { vault.save(changed) }.isSuccess
+        if (saved) cancelSmsAlerts(suppressed + deleted)
+        changed.takeIf { saved }
     }
 }
 

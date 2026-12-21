@@ -1,12 +1,12 @@
 package app.ezcall.receiver
 
+import android.content.Context
 import app.ezcall.android.SmsCategory
 import app.ezcall.android.SmsDecision
 import app.ezcall.android.SmsGuard
 import app.ezcall.android.SmsGuardPolicyStore
 import app.ezcall.android.SmsGuardResult
 import app.ezcall.android.SmsGuardText
-import app.ezcall.android.SnapshotSmsGuardPolicyStore
 
 /**
  * Thin receiver-side adapter around the pure Kotlin guard. Locally stored sender lists are passed
@@ -15,15 +15,23 @@ import app.ezcall.android.SnapshotSmsGuardPolicyStore
 internal object ReceiverSmsGuard {
     private val guard = SmsGuard()
 
-    fun policy(local: SmsLocal): SmsGuardPolicyStore =
-        SnapshotSmsGuardPolicyStore(local.guardBlacklist, local.guardWhitelist)
+    fun policy(local: SmsLocal): SmsGuardPolicyStore = local.guardPolicy()
 
     fun classify(sender: String, body: String, local: SmsLocal): SmsGuardResult =
         guard.classify(sender, body, policy(local))
 
-    fun classifyIncoming(sms: ReceivedSms, local: SmsLocal): ReceivedSms {
+    fun classifyIncoming(sms: ReceivedSms, local: SmsLocal): ReceivedSms =
+        classifyIncoming(sms, local.guardPolicy())
+
+    /** Classifies a sync page with one normalized policy snapshot instead of rebuilding it per message. */
+    fun classifyIncomingBatch(messages: Collection<ReceivedSms>, local: SmsLocal): List<ReceivedSms> {
+        val snapshot = local.guardPolicy()
+        return messages.map { classifyIncoming(it, snapshot) }
+    }
+
+    private fun classifyIncoming(sms: ReceivedSms, policy: SmsGuardPolicyStore): ReceivedSms {
         if (sms.direction != "in" || sms.guardDecision != null) return sms
-        val result = classify(sms.address, sms.body, local)
+        val result = guard.classify(sms.address, sms.body, policy)
         return sms.copy(
             guardDecision = result.decision.name,
             guardCategory = result.category.name,
@@ -35,33 +43,82 @@ internal object ReceiverSmsGuard {
 
 internal fun SmsLocal.senderKey(address: String): String = SmsGuardText.normalizeSender(address)
 
-private fun Set<String>.containsSenderKey(key: String): Boolean =
-    key in this || any { SmsGuardText.normalizeSender(it) == key }
+internal const val SMS_ALERT_NOTIFICATION_ID = 22
+
+/**
+ * Returns the IDs of messages whose SMS notifications should be dismissed after [this] replaced
+ * [previous]: conversations that were newly muted or blocked, and senders newly added to the local
+ * guard blacklist. Existing suppressed conversations are not returned again.
+ */
+internal fun SmsLocal.suppressedSmsAlertIds(
+    previous: SmsLocal,
+    messages: Collection<ReceivedSms>,
+    country: String,
+): Set<String> {
+    val addedMuted = muted - previous.muted
+    val addedBlocked = blocked - previous.blocked
+    val previousBlacklist = previous.guardBlacklist.mapNotNullTo(mutableSetOf()) {
+        SmsGuardText.normalizeSender(it).takeIf(String::isNotEmpty)
+    }
+    val addedBlacklist = guardBlacklist.mapNotNullTo(mutableSetOf()) {
+        SmsGuardText.normalizeSender(it).takeIf(String::isNotEmpty)
+    } - previousBlacklist
+    if (addedMuted.isEmpty() && addedBlocked.isEmpty() && addedBlacklist.isEmpty()) return emptySet()
+    return messages.filterTo(mutableSetOf()) { sms ->
+        val thread = conversationKey(sms.address, country)
+        if (thread in addedMuted || thread in addedBlocked) {
+            true
+        } else {
+            val key = senderKey(sms.address)
+            key.isNotEmpty() && key in addedBlacklist
+        }
+    }.mapTo(mutableSetOf()) { it.id }
+}
+
+internal fun Context.cancelSmsAlerts(ids: Collection<String>) {
+    if (ids.isEmpty()) return
+    val manager = getSystemService(android.app.NotificationManager::class.java) ?: return
+    for (id in ids) manager.cancel("sms:$id", SMS_ALERT_NOTIFICATION_ID)
+}
 
 internal fun SmsLocal.isGuardWhitelisted(address: String): Boolean {
     val key = senderKey(address)
-    return key.isNotEmpty() && guardWhitelist.containsSenderKey(key)
+    return key.isNotEmpty() && guardPolicy().isWhitelisted(key)
 }
 
 internal fun SmsLocal.isGuardBlacklisted(address: String): Boolean {
     val key = senderKey(address)
-    return key.isNotEmpty() && guardBlacklist.containsSenderKey(key)
+    return key.isNotEmpty() && guardPolicy().isBlacklisted(key)
 }
 
 /**
- * A message is quarantined locally only when it is incoming and either its sender is locally
- * blacklisted (which wins over the whitelist), its sender is whitelisted (which clears guard
- * spam), or the guard marked it SPAM and the user has not moved it back to the inbox.
+ * A message is quarantined locally only when it is incoming and the guard marked it SPAM, unless
+ * the user moved that message to the inbox, the sender is locally blacklisted (which wins over the
+ * whitelist), or the sender is locally whitelisted (which clears guard spam).
+ * Precedence: per-message allow > local blacklist > local whitelist > guard decision.
  */
 internal fun SmsLocal.isGuardSpam(sms: ReceivedSms): Boolean {
     if (sms.direction != "in") return false
-    if (guardBlacklist.isNotEmpty() || guardWhitelist.isNotEmpty()) {
-        val key = senderKey(sms.address)
-        if (key.isNotEmpty() && guardBlacklist.containsSenderKey(key)) return true
-        if (key.isNotEmpty() && guardWhitelist.containsSenderKey(key)) return false
-    }
     if (sms.id in guardAllowed) return false
+    val key = senderKey(sms.address)
+    if (key.isNotEmpty()) {
+        val policy = guardPolicy()
+        if (policy.isBlacklisted(key)) return true
+        if (policy.isWhitelisted(key)) return false
+    }
     return sms.guardDecision == SmsDecision.SPAM.name
+}
+
+/** Picks the classified/merged copy of a message for alert decisions. */
+internal fun resolveSmsAlertTarget(sms: ReceivedSms, merged: List<ReceivedSms>): ReceivedSms =
+    merged.firstOrNull { it.id == sms.id } ?: sms
+
+/** Whether [sms] should post an SMS notification for local state [this]. */
+internal fun SmsLocal.shouldAlertForSms(sms: ReceivedSms, country: String): Boolean {
+    if (sms.direction != "in" || !unread(sms)) return false
+    val thread = conversationKey(sms.address, country)
+    if (thread in muted || thread in blocked) return false
+    return !isGuardSpam(sms)
 }
 
 internal fun ReceivedSms.guardCategoryOrNull(): SmsCategory? =

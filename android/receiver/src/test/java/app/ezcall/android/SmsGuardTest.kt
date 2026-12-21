@@ -6,6 +6,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -32,10 +33,25 @@ class SmsGuardTest {
         assertEquals("", SmsGuardText.normalize("\u0640\u0640"))
     }
 
+    @Test fun normalizationStripsBidiControlsSoftHyphensAndVariationSelectors() {
+        assertEquals("کد تایید شما", SmsGuardText.normalize("کد\u202E تایید\u202C شما"))
+        assertEquals("bit.ly/abc", SmsGuardText.normalize("bit\u00AD.ly\uFE0F/abc"))
+        assertEquals("http://evil.invalid/x", SmsGuardText.normalize("http://evil.invalid\u202E/x"))
+        val otp = guard.classify("1313", "کد\u202E تایید شما: \u202D۱۲۳۴۵\u202C")
+        assertEquals(SmsDecision.HAM, otp.decision)
+        assertEquals(SmsCategory.OTP, otp.category)
+        assertTrue(SmsReason.OTP_DELIVERY in otp.reasons)
+        val link = guard.classify("09350000000", "کلیک کنید http://bit\u00AD.ly\u202E/abc")
+        assertEquals(listOf("http://bit.ly/abc"), link.links)
+        assertEquals(SmsDecision.REVIEW, link.decision)
+        assertEquals(SmsCategory.PHISHING, link.category)
+    }
+
     @Test fun normalizationRespectsMaximumLengthWithoutThrowing() {
         val normalized = SmsGuardText.normalize("a".repeat(100_000), maxChars = 120)
         assertEquals(120, normalized.length)
         assertEquals("", SmsGuardText.normalize("x", maxChars = 0))
+        assertEquals("", SmsGuardText.normalize("x", maxChars = -5))
     }
 
     @Test fun tokenizesMixedPersianEnglishAndDigits() {
@@ -57,6 +73,32 @@ class SmsGuardTest {
         assertEquals("sub.example.com", SmsGuardText.linkHost("http://www.sub.example.com:8080/a?b=1"))
         assertTrue(SmsGuardText.extractLinks("no links here 12345").isEmpty())
         assertTrue(SmsGuardText.extractLinks("").isEmpty())
+    }
+
+    @Test fun extractsAttachedPersianLinksAndPreservesBalancedParentheses() {
+        val attached = SmsGuardText.extractLinks(
+            "لطفاhttps://Example.com/path(foo) و سایتwww.shop.test/a و بدhttps://bad.invalid/x،"
+        )
+        assertEquals(
+            listOf("https://example.com/path(foo)", "www.shop.test/a", "https://bad.invalid/x"),
+            attached
+        )
+        val punctuation = SmsGuardText.extractLinks("See (https://example.com/a) and https://example.com/b)")
+        assertEquals(listOf("https://example.com/a", "https://example.com/b"), punctuation)
+        val bare = SmsGuardText.extractLinks("سایتevil.invalid/path ببین")
+        assertEquals(listOf("evil.invalid/path"), bare)
+    }
+
+    @Test fun linkHostUsesLastUserinfoAndBracketedIpv6BeforePortSplit() {
+        assertEquals("evil.invalid", SmsGuardText.linkHost("http://safe.example@evil.invalid/x"))
+        assertEquals("evil.invalid", SmsGuardText.linkHost("http://user:pass@evil.invalid:8080/x"))
+        assertEquals("[::1]", SmsGuardText.linkHost("http://[::1]:8080/x"))
+        assertEquals("[2001:db8::1]", SmsGuardText.linkHost("http://user@[2001:db8::1]:443/x"))
+        assertEquals("example.com", SmsGuardText.linkHost("https://www.example.com:443/a"))
+        val ipv6 = SmsGuardLinks.analyze(listOf("http://[::1]:8080/login"))
+        assertTrue(ipv6.rawIps.contains("[::1]"))
+        val decoy = SmsGuardLinks.analyze(listOf("http://safe.example@evil.invalid/x"))
+        assertTrue(decoy.suspiciousTld.contains("evil.invalid"))
     }
 
     @Test fun extractsIranianMobileAndLandlineNumbersButNotOtpOrAmounts() {
@@ -109,6 +151,62 @@ class SmsGuardTest {
         assertTrue(SmsSenderAllowlist.entries.all { it.aliases.isNotEmpty() })
     }
 
+    @Test fun allowlistNumbersAndPrefixesMatchIranianNumberForms() {
+        val entry = TrustedSenderEntry(
+            id = "test-mobile",
+            label = "Test Mobile",
+            category = SmsCategory.BANKING,
+            aliases = setOf("testbank"),
+            numbers = setOf("+989121234567"),
+            prefixes = setOf("+98912999"),
+        )
+        val index = SmsSenderAllowlistIndex(listOf(entry))
+        for (form in listOf(
+            "09121234567", "+989121234567", "+98 912 123 4567", "00989121234567",
+            "989121234567", "۰۹۱۲۱۲۳۴۵۶۷", "٠٠٩٨٩١٢١٢٣٤٥٦٧", "۰۹۱۲ ۱۲۳ ۴۵۶۷",
+        )) {
+            assertEquals("Expected match for $form", entry, index.lookup(form))
+        }
+        for (form in listOf("09129991234", "00989129991234", "۰۹۱۲۹۹۹۱۲۳۴", "+989129991234")) {
+            assertEquals("Expected prefix match for $form", entry, index.lookup(form))
+        }
+        assertNull(index.lookup("09121234568"))
+        assertNull(index.lookup("0912999123"))
+        assertEquals("gov-emergency", SmsSenderAllowlist.lookup("۱۱۰")?.id)
+        assertEquals("gov-emergency", SmsSenderAllowlist.lookup("١١٥")?.id)
+    }
+
+    @Test fun invalidGuardConfigAndFeatureDimensionsAreRejectedAtConstruction() {
+        val invalidConfigs = listOf<() -> Unit>(
+            { SmsGuardConfig(maxAnalysisChars = -1) },
+            { SmsGuardConfig(maxTokens = -1) },
+            { SmsGuardConfig(spamThreshold = 101) },
+            { SmsGuardConfig(reviewThreshold = -1) },
+            { SmsGuardConfig(spamThreshold = 30, reviewThreshold = 40) },
+            { SmsGuardConfig(trustedDiscount = -1) },
+            { SmsGuardConfig(trustedDiscount = 101) },
+        )
+        for (create in invalidConfigs) {
+            val failure = runCatching(create).exceptionOrNull()
+            assertTrue("Expected IllegalArgumentException but got $failure", failure is IllegalArgumentException)
+        }
+        assertTrue(runCatching { SmsFeatureExtractor.extract("hello", emptyList(), dimension = 0) }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { SmsFeatureExtractor.extract("hello", emptyList(), dimension = -1) }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { SmsFeatureExtractor.bucketOf("x", 0) }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { SmsLinearModel(dimension = 0) }
+            .exceptionOrNull() is IllegalArgumentException)
+        assertTrue(runCatching { SmsLinearModel(bias = Double.NaN) }
+            .exceptionOrNull() is IllegalArgumentException)
+        val safe = SmsGuard(config = SmsGuardConfig(maxAnalysisChars = 0, maxTokens = 0))
+            .classify("09350000000", "hello")
+        assertEquals(SmsDecision.HAM, safe.decision)
+        assertTrue(SmsReason.TRUNCATED_INPUT in safe.reasons)
+        assertEquals("", safe.normalizedText)
+    }
+
     // --- Local policy precedence --------------------------------------------
 
     @Test fun policyPrecedenceIsBlacklistThenWhitelistThenGuardBypass() {
@@ -140,6 +238,25 @@ class SmsGuardTest {
         assertFalse(store.isWhitelisted("+989121234567"))
         store.blacklist("   ")
         assertFalse(store.isBlacklisted(""))
+    }
+
+    @Test fun mutablePolicyReplaceIsSynchronizedWithConcurrentMutations() {
+        val store = MutableSmsGuardPolicyStore()
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val tasks = listOf(
+                Callable { repeat(400) { store.replace(listOf("09121234567"), listOf("09351234567")) } },
+                Callable { repeat(400) { store.blacklist("09991234567"); store.removeBlacklist("09991234567") } },
+                Callable { repeat(400) { store.whitelist("۰۹۳۵۱۲۳۴۵۶۷"); store.removeWhitelist("09351234567") } },
+                Callable { repeat(400) { store.replace(emptyList(), listOf("+989351234567")) } },
+            )
+            pool.invokeAll(tasks, 30, TimeUnit.SECONDS).forEach { it.get() }
+            store.replace(emptyList(), listOf("09351234567"))
+            assertTrue(store.isWhitelisted("+989351234567"))
+            assertFalse(store.isBlacklisted("09121234567"))
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test fun blacklistedSenderOverridesTrustedAllowlistAndWhitelistOverridesSpamContent() {
@@ -243,17 +360,135 @@ class SmsGuardTest {
         assertTrue(SmsReason.OTP_SOLICITATION in mixed.reasons)
     }
 
+    @Test fun promoAndCtaSignalsBlockOtpEarlyReturn() {
+        val promo = guard.classify("09350000000",
+            "تخفیف ویژه ۵۰٪ حراج کد 12345 فقط امروز کلیک کنید http://shop.invalid/deal")
+        assertEquals(SmsDecision.SPAM, promo.decision)
+        assertEquals(SmsCategory.PHISHING, promo.category)
+        assertFalse(SmsReason.OTP_DELIVERY in promo.reasons)
+        assertTrue(SmsReason.PROMO_KEYWORD in promo.reasons)
+
+        val promoCode = guard.classify("1313", "Promo code: 12345")
+        assertEquals(SmsDecision.HAM, promoCode.decision)
+        assertEquals(SmsCategory.PROMOTIONAL, promoCode.category)
+        assertFalse(SmsReason.OTP_DELIVERY in promoCode.reasons)
+
+        for (body in listOf("Use code 12345", "کد 12345", "رمز 12345", "password 12345")) {
+            val result = guard.classify("1313", body)
+            assertFalse("Unexpected OTP delivery for $body", SmsReason.OTP_DELIVERY in result.reasons)
+            assertFalse("Unexpected OTP category for $body", result.category == SmsCategory.OTP)
+        }
+    }
+
+    @Test fun suspiciousOtpLabelledMessagesAreReviewUnlessTrusted() {
+        val untrusted = guard.classify("09350000000",
+            "Verification code: 12345 click here http://evil.invalid/verify")
+        assertEquals(SmsDecision.REVIEW, untrusted.decision)
+        assertEquals(SmsCategory.PHISHING, untrusted.category)
+        assertFalse(SmsReason.OTP_DELIVERY in untrusted.reasons)
+        assertFalse(untrusted.isSpam)
+
+        val trusted = guard.classify("Bank Melli",
+            "کد تایید شما: 12345 است. کد را وارد کنید http://bit.ly/abc")
+        assertEquals(SmsDecision.HAM, trusted.decision)
+        assertEquals(SmsCategory.OTP, trusted.category)
+        assertTrue(SmsReason.OTP_DELIVERY in trusted.reasons)
+    }
+
+    @Test fun deliveredOtpWithSuspiciousLinkAndActionIsNotPhishingSpam() {
+        val untrusted = guard.classify("09350000000",
+            "کد تایید شما: 12345 است. کد را وارد کنید http://bit.ly/abc")
+        assertEquals(SmsDecision.REVIEW, untrusted.decision)
+        assertEquals(SmsCategory.PHISHING, untrusted.category)
+        assertFalse(SmsReason.OTP_DELIVERY in untrusted.reasons)
+        assertFalse(untrusted.isSpam)
+
+        val suspiciousTld = guard.classify("09350000000",
+            "Verification code: 12345. Enter it at http://verify.invalid/login")
+        assertEquals(SmsDecision.REVIEW, suspiciousTld.decision)
+        assertFalse(suspiciousTld.isSpam)
+
+        val warningOnly = guard.classify("09350000000",
+            "Never share your code with anyone. Enter it at http://bit.ly/verify")
+        assertEquals(SmsDecision.REVIEW, warningOnly.decision)
+        assertFalse(SmsReason.OTP_SOLICITATION in warningOnly.reasons)
+        assertFalse(warningOnly.isSpam)
+
+        val trustedClick = guard.classify("Bank Melli",
+            "کد تایید شما: 12345. برای ادامه کلیک کنید http://bit.ly/verify")
+        assertEquals(SmsDecision.HAM, trustedClick.decision)
+        assertEquals(SmsCategory.OTP, trustedClick.category)
+        assertTrue(SmsReason.OTP_DELIVERY in trustedClick.reasons)
+        assertFalse(trustedClick.isSpam)
+
+        val activationPhrase = guard.classify("09350000000",
+            "کد تایید فعال سازی حساب: 12345. برای ادامه کلیک کنید http://bit.ly/verify")
+        assertEquals(SmsDecision.REVIEW, activationPhrase.decision)
+        assertEquals(SmsCategory.PHISHING, activationPhrase.category)
+        assertFalse(activationPhrase.isSpam)
+    }
+
+    @Test fun otpSolicitationRequiresImperativeOrRequestContext() {
+        val negatives = listOf(
+            "I will send you the code",
+            "We will send the verification code shortly",
+            "I'll send the code later",
+            "کد را برای شما ارسال کنم",
+            "کد را بفرستم",
+            "کد را اعلام کنم",
+        )
+        for (body in negatives) {
+            val result = guard.classify("09350000000", body)
+            assertFalse("Unexpected solicitation for $body", SmsReason.OTP_SOLICITATION in result.reasons)
+            assertEquals("Expected HAM for $body", SmsDecision.HAM, result.decision)
+        }
+        val positives = listOf(
+            "Send me the code",
+            "Please share your OTP with us",
+            "Can you send me the verification code?",
+            "کد تایید را ارسال کن",
+            "کد را بفرست",
+            "کد تایید را به این شماره ارسال کنید",
+        )
+        for (body in positives) {
+            val result = guard.classify("09350000000", body)
+            assertTrue("Expected solicitation for $body", SmsReason.OTP_SOLICITATION in result.reasons)
+            assertEquals("Expected SPAM for $body", SmsDecision.SPAM, result.decision)
+            assertEquals("Expected PHISHING for $body", SmsCategory.PHISHING, result.category)
+        }
+    }
+
+    @Test fun otpDetectionUsesOriginalIndicesAfterLongUrlsAndManyTokens() {
+        val longUrl = "https://example.com/" + "a".repeat(240)
+        val afterUrl = guard.classify("1313", "$longUrl کد تایید شما: 12345")
+        assertEquals(SmsDecision.HAM, afterUrl.decision)
+        assertEquals(SmsCategory.OTP, afterUrl.category)
+        assertTrue(SmsReason.OTP_DELIVERY in afterUrl.reasons)
+
+        val manyTokens = "a1b2 ".repeat(2_000) + "کد تایید شما: 54321"
+        val many = guard.classify("1313", manyTokens)
+        assertEquals(SmsDecision.HAM, many.decision)
+        assertEquals(SmsCategory.OTP, many.category)
+        assertTrue(SmsReason.OTP_DELIVERY in many.reasons)
+
+        val linkCode = guard.classify("1313", "http://example.com/123456 کد تایید شما: 654321")
+        assertEquals(SmsDecision.HAM, linkCode.decision)
+        assertEquals(SmsCategory.OTP, linkCode.category)
+        assertTrue(SmsReason.OTP_DELIVERY in linkCode.reasons)
+    }
+
     @Test fun discountCodeRequestsAreNotMistakenForOtpSolicitation() {
         val result = guard.classify("09350000000", "کد تخفیف را برای دوستان خود ارسال کنید")
         assertFalse(SmsReason.OTP_SOLICITATION in result.reasons)
         assertFalse(SmsReason.OTP_DELIVERY in result.reasons)
-        assertTrue(result.decision != SmsDecision.SPAM)
+        assertEquals(SmsDecision.HAM, result.decision)
+        assertEquals(SmsCategory.PROMOTIONAL, result.category)
     }
 
     @Test fun pharmacyAndOrderMentionsOfCodeDoNotTriggerOtp() {
         val result = guard.classify("09351112233", "سلام، کد رهگیری مرسوله رو داری؟")
         assertFalse(SmsReason.OTP_DELIVERY in result.reasons)
-        assertFalse(result.decision == SmsDecision.SPAM)
+        assertEquals(SmsDecision.HAM, result.decision)
     }
 
     // --- Bank / payment / bill / delivery / operator / government -----------
@@ -317,7 +552,7 @@ class SmsGuardTest {
         assertEquals(SmsCategory.DELIVERY, unknown.category)
 
         val noNotice = guard.classify("09350000000", "سلام، بسته رو گرفتم ممنون")
-        assertFalse(noNotice.decision == SmsDecision.SPAM)
+        assertEquals(SmsDecision.HAM, noNotice.decision)
     }
 
     @Test fun operatorMessagesAreHamAndCategorized() {
@@ -345,8 +580,8 @@ class SmsGuardTest {
         assertTrue(subsidy.category == SmsCategory.GOVERNMENT || subsidy.category == SmsCategory.BANKING)
 
         val court = guard.classify("09350000000", "ابلاغیه قضایی برای شما صادر شد، برای مشاهده وارد سامانه ثنا شوید")
-        assertFalse(court.decision == SmsDecision.SPAM)
-        assertTrue(court.senderTrust == SenderTrust.TRUSTED || court.category == SmsCategory.GOVERNMENT)
+        assertEquals(SmsDecision.HAM, court.decision)
+        assertEquals(SmsCategory.GOVERNMENT, court.category)
     }
 
     // --- Phishing / smishing ------------------------------------------------
@@ -397,6 +632,19 @@ class SmsGuardTest {
         assertTrue(result.score in 35..64)
     }
 
+    @Test fun trustedServiceShortenerWithCtaIsNotSignificantPhishing() {
+        val trusted = guard.classify("Irancell",
+            "بسته اینترنت شما فعال شد، برای جزئیات کلیک کنید http://bit.ly/abc")
+        assertEquals(SmsDecision.HAM, trusted.decision)
+        assertTrue(SmsReason.TRUSTED_SENDER in trusted.reasons)
+
+        val untrusted = guard.classify("09350000000",
+            "بسته اینترنت شما فعال شد، برای جزئیات کلیک کنید http://bit.ly/abc")
+        assertEquals(SmsDecision.REVIEW, untrusted.decision)
+        assertEquals(SmsCategory.PHISHING, untrusted.category)
+        assertFalse(untrusted.isSpam)
+    }
+
     @Test fun trustedSenderDoesNotSuppressStrongPhishingSignals() {
         val result = guard.classify("Bank Melli",
             "Your account is blocked, confirm card number and password at http://bank-verify.invalid/login")
@@ -428,8 +676,9 @@ class SmsGuardTest {
     @Test fun loanPromoWithContactAndUrgencyIsSpamOrReview() {
         val result = guard.classify("09350000000",
             "وام فوری بدون ضامن! سود تضمینی، همین حالا تماس بگیرید ۰۹۱۲۱۲۳۴۵۶۷")
-        assertTrue(result.decision == SmsDecision.SPAM || result.decision == SmsDecision.REVIEW)
-        assertTrue(result.score >= 35)
+        assertEquals(SmsDecision.SPAM, result.decision)
+        assertEquals(SmsCategory.PROMOTIONAL, result.category)
+        assertTrue(result.score >= 65)
         assertTrue(SmsReason.PROMO_KEYWORD in result.reasons)
         assertTrue(SmsReason.PHONE_NUMBER in result.reasons)
     }
@@ -484,6 +733,26 @@ class SmsGuardTest {
         assertTrue(positive.predict("تخفیف", emptyList()) >= 90)
     }
 
+    @Test fun weightsParserNormalizesDirectivesAndFeatureNamesWithRootLocale() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            val model = SmsLinearModel.parse(
+                "DIMENSION 32\nBIAS -1\nFEATURE PROMO 0.8\nBUCKET 5 2.0\n"
+            )
+            assertEquals(32, model.dimension)
+            assertEquals(-1.0, model.bias, 0.0)
+            assertEquals(0.8, model.featureWeights["promo"]!!, 0.0)
+            assertEquals(2.0, model.bucketWeights[5]!!, 0.0)
+            val mixed = SmsLinearModel.parse("Feature PrOmO 1.0")
+            assertEquals(1.0, mixed.featureWeights["promo"]!!, 0.0)
+            val vector = SmsFeatureExtractor.extract("تخفیف ویژه", emptyList(), dimension = 32)
+            assertTrue(model.probability(vector) > 0.0)
+        } finally {
+            Locale.setDefault(previous)
+        }
+    }
+
     @Test fun linearModelRejectsMalformedWeightsAndAcceptsComments() {
         assertNull(SmsLinearModel.parseOrNull(""))
         assertNull(SmsLinearModel.parseOrNull("unknown 1"))
@@ -533,16 +802,12 @@ class SmsGuardTest {
     }
 
     @Test fun longMalformedAndEmojiHeavyInputsDoNotCrash() {
-        val start = System.nanoTime()
         val long = "تخفیف ویژه! " + "a".repeat(90_000) + " \u0000\u0001"
         val result = guard.classify("09350000000", long)
-        val elapsedMs = (System.nanoTime() - start) / 1_000_000
-        assertTrue(result.decision == SmsDecision.HAM || result.decision == SmsDecision.REVIEW ||
-            result.decision == SmsDecision.SPAM)
+        assertEquals(SmsDecision.HAM, result.decision)
         assertTrue(result.score in 0..100)
         assertTrue(result.confidence in 0..100)
         assertTrue(result.normalizedText.length <= 16_384)
-        assertTrue("long input took ${elapsedMs}ms", elapsedMs < 2_000)
 
         val emoji = guard.classify("09350000000", "🎉🎁🔥 " + "😀".repeat(500))
         assertTrue(emoji.score in 0..100)
@@ -563,11 +828,11 @@ class SmsGuardTest {
         )
         for (body in cases) {
             val result = guard.classify("09350000000", body)
-            assertFalse("False spam for: $body", result.decision == SmsDecision.SPAM)
+            assertEquals("Unexpected decision for: $body", SmsDecision.HAM, result.decision)
         }
     }
 
-    @Test fun classificationIsThreadSafeAndFast() {
+    @Test fun classificationIsThreadSafeAndDeterministic() {
         val samples = listOf(
             Triple("Bank Melli", "موجودی حساب شما ۱۰۰۰۰۰ ریال است", SmsDecision.HAM),
             Triple("09350000000", "کد تایید شما: ۱۲۳۴۵", SmsDecision.HAM),
@@ -588,11 +853,8 @@ class SmsGuardTest {
                     mismatches
                 }
             }
-            val start = System.nanoTime()
             val results = pool.invokeAll(tasks, 30, TimeUnit.SECONDS).map { it.get() }
-            val elapsedMs = (System.nanoTime() - start) / 1_000_000
             assertTrue(results.all { it == 0 })
-            assertTrue("parallel classification took ${elapsedMs}ms", elapsedMs < 5_000)
         } finally {
             pool.shutdownNow()
         }

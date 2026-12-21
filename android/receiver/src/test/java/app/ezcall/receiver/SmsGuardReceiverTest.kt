@@ -68,12 +68,88 @@ class SmsGuardReceiverTest {
         val normalizedSender = SmsGuardText.normalizeSender("09350000000")
         assertFalse(SmsLocal(guardWhitelist = setOf(normalizedSender)).isGuardSpam(sms))
         assertTrue(SmsLocal(guardBlacklist = setOf(normalizedSender), guardWhitelist = setOf(normalizedSender)).isGuardSpam(sms))
+        assertFalse(SmsLocal(guardBlacklist = setOf(normalizedSender), guardAllowed = setOf(sms.id)).isGuardSpam(sms))
         assertFalse(SmsLocal().isGuardSpam(sms.copy(direction = "out")))
         assertFalse(SmsLocal().isGuardSpam(sms.copy(guardDecision = "HAM")))
         assertFalse(SmsLocal().isGuardSpam(sms.copy(guardDecision = null, guardCategory = null)))
 
         val normalizedWhitelist = SmsLocal(guardWhitelist = setOf(normalizedSender))
         assertFalse(normalizedWhitelist.isGuardSpam(sms.copy(address = "۰۹۳۵۰۰۰۰۰۰۰")))
+    }
+
+    @Test fun liveClassificationSpamSuppressesAlertFromMergedMessage() {
+        val raw = ReceivedSms("live-1", "09350000000",
+            "تخفیف ویژه! ۵۰٪ حراج فقط امروز کلیک کنید http://shop.invalid/deal", 1000L, "in", read = false)
+        val local = SmsLocal()
+        val classified = ReceiverSmsGuard.classifyIncoming(raw, local)
+        assertEquals(SmsDecision.SPAM.name, classified.guardDecision)
+        // The pre-classification copy would have alerted; the merged classified copy must not.
+        assertTrue(local.shouldAlertForSms(raw, "IR"))
+        val merged = ReceiverData(messages = listOf(classified))
+        val target = resolveSmsAlertTarget(raw, merged.messages)
+        assertEquals(classified, target)
+        assertFalse(local.shouldAlertForSms(target, "IR"))
+
+        val otp = ReceiverSmsGuard.classifyIncoming(
+            raw.copy(id = "live-2", body = "کد تایید شما: ۱۲۳۴۵"), local)
+        assertTrue(local.shouldAlertForSms(resolveSmsAlertTarget(otp, listOf(otp)), "IR"))
+        assertFalse(local.copy(muted = setOf(conversationKey("09350000000", "IR"))).shouldAlertForSms(otp, "IR"))
+    }
+
+    @Test fun suppressedAlertIdsCoverNewMuteBlockAndGuardBlacklist() {
+        val messages = listOf(
+            ReceivedSms("m1", "09121234567", "one", 1L, "in"),
+            ReceivedSms("m2", "09351234567", "two", 2L, "in"),
+            ReceivedSms("m3", "09901234567", "three", 3L, "in"),
+        )
+        val previous = SmsLocal(muted = setOf("+989121234567"), guardBlacklist = setOf("+989351234567"))
+        val updated = previous.copy(
+            muted = previous.muted + "+989901234567",
+            blocked = setOf("+989121234567"),
+            guardBlacklist = previous.guardBlacklist + "۰۹۱۲۱۲۳۴۵۶۷",
+        )
+        assertEquals(setOf("m1", "m3"), updated.suppressedSmsAlertIds(previous, messages, "IR"))
+        // Already muted/blacklisted conversations are not returned again.
+        assertEquals(emptySet<String>(), updated.suppressedSmsAlertIds(updated, messages, "IR"))
+        assertEquals(emptySet<String>(), previous.suppressedSmsAlertIds(previous, messages, "IR"))
+        val blockedOnly = SmsLocal(blocked = setOf("+989351234567"))
+        assertEquals(setOf("m2"), blockedOnly.suppressedSmsAlertIds(SmsLocal(), messages, "IR"))
+    }
+
+    @Test fun batchClassificationUsesOnePolicySnapshotAndPreservesGuardMetadata() {
+        val sender = "09121234567"
+        val local = SmsLocal(guardBlacklist = setOf("+989121234567"))
+        val page = listOf(
+            ReceivedSms("m1", sender, "سلام", 1L, "in"),
+            ReceivedSms("m2", "09350000000", "تخفیف ویژه! ۵۰٪ حراج فقط امروز کلیک کنید http://shop.invalid/deal", 2L, "in"),
+            ReceivedSms("m3", "09350000000", "سلام", 3L, "out"),
+        )
+        val classified = ReceiverSmsGuard.classifyIncomingBatch(page, local)
+        assertEquals("SPAM", classified[0].guardDecision)
+        assertEquals("blacklisted_sender", classified[0].guardReasons)
+        assertEquals("SPAM", classified[1].guardDecision)
+        assertEquals("out", classified[2].direction)
+        assertNull(classified[2].guardDecision)
+    }
+
+    @Test fun guardAllowedMovesToAliasAndIsRemovedOnDeletion() {
+        val old = ReceivedSms("old", "09350000000", "body", 1000L, "in", row = 7L, guardDecision = "SPAM")
+        val data = ReceiverData(
+            messages = listOf(old),
+            smsLocal = SmsLocal(deletedRows = mapOf("old" to setOf(7L)), guardAllowed = setOf("old")),
+        )
+        val replacement = ReceivedSms("new", "09350000000", "body", 1000L, "in", row = 7L)
+        val merged = data.mergeSmsPage(listOf(replacement), null)
+        assertTrue("new" in merged.smsLocal.guardAllowed)
+        assertFalse("old" in merged.smsLocal.guardAllowed)
+        val newSms = merged.messages.single { it.id == "new" }
+        assertEquals("SPAM", newSms.guardDecision)
+        assertFalse(merged.smsLocal.isGuardSpam(newSms))
+
+        val deleted = data.deletingSms(setOf("old"))
+        assertFalse("old" in deleted.smsLocal.guardAllowed)
+        assertTrue(deleted.messages.isEmpty())
+        assertFalse("old" in SmsLocal(guardAllowed = setOf("old")).deleting(setOf("old")).guardAllowed)
     }
 
     @Test fun guardBadgeUsesCategoryAndSpamMarker() {

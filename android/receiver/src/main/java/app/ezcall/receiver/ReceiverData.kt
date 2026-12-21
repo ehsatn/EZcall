@@ -256,7 +256,8 @@ internal data class ReceiverData(
         val removed = messages.filter(local::isDeleted).mapTo(mutableSetOf()) { it.id }
         if (removed.isEmpty() && local == smsLocal) return this
         return copy(messages = messages.filterNot(local::isDeleted), smsLocal = local.copy(
-            read = local.read - removed, pending = local.pending - removed, starred = local.starred - removed))
+            read = local.read - removed, pending = local.pending - removed, starred = local.starred - removed,
+            guardAllowed = local.guardAllowed - removed))
     }
 
     fun mergeSmsPage(messages: Collection<ReceivedSms>, cursor: SmsCursor?): ReceiverData {
@@ -281,9 +282,11 @@ internal data class ReceiverData(
         for ((old, replacement) in replaced) {
             val id = replacement.id
             val read = local.read[old]?.takeIf { id !in local.read }?.let { mapOf(id to it) }.orEmpty()
+            val allowed = if (old in local.guardAllowed) local.guardAllowed - old + id else local.guardAllowed
             local = local.copy(read = (local.read - old) + read,
                 pending = if (old in local.pending) local.pending - old + id else local.pending,
-                starred = if (old in local.starred) local.starred - old + id else local.starred)
+                starred = if (old in local.starred) local.starred - old + id else local.starred,
+                guardAllowed = allowed)
         }
         val keepAll = cursor != null || smsWorkflow
         val provisional = merged.asReversed().filter { it.direction == "out" && it.id.startsWith("sent:") }
@@ -308,8 +311,9 @@ internal data class ReceiverData(
             matchedRequests[sms.id]?.let { sms.copy(confirmedRequest = it) } ?: sms
         }
         val starred = local.starred.mapTo(mutableSetOf()) { copiesByID[it] ?: it }
+        val allowed = local.guardAllowed.mapTo(mutableSetOf()) { copiesByID[it] ?: it }
         return copy(messages = if (keepAll) reconciled else reconciled.take(100), smsCursor = cursor,
-            smsLocal = local.copy(starred = starred))
+            smsLocal = local.copy(starred = starred, guardAllowed = allowed))
     }
 
     private val contactsByNumber by lazy {

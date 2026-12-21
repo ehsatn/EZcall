@@ -10,9 +10,9 @@ import java.util.Locale
 object SmsGuardText {
     private val whitespace = Regex("[\\s\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]+")
     private val tokenPattern = Regex("[\\p{L}\\p{M}\\p{N}]+")
-    private val schemeLink = Regex("(?i)\\b(?:https?://|www\\.)[^\\s<>\"']+")
+    private val schemeLink = Regex("(?i)(?<![A-Za-z0-9])(?:https?://|www\\.)[^\\s<>\"']+")
     private val bareLink = Regex(
-        "(?i)(?<![\\p{L}\\p{N}@._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+" +
+        "(?i)(?<![A-Za-z0-9@._-])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+" +
             "(?:com|net|org|ir|info|biz|co|me|app|io|dev|site|online|shop|store|xyz|top|click|link|live|" +
             "icu|buzz|monster|rest|cfd|sbs|bond|cyou|tk|ml|ga|cf|gq|invalid|test|example|work|support|" +
             "win|bid|loan|download|stream|zip|mov|pro|club|vip|wang|tech|space|website|fit|life|world|" +
@@ -23,7 +23,7 @@ object SmsGuardText {
     private val landline = Regex("(?<![0-9])(?:0[1-8][0-9]{1,2}[- ]?[0-9]{7,8})(?![0-9])")
     private val numericSender = Regex("\\+?[0-9]+")
     private val senderSeparators = Regex("[\\s\\-_().]")
-    private val trailingLinkPunctuation = charArrayOf('.', ',', ';', ':', '!', '?', ')', '(', ']', '}', '>', '»', '…', '،', '؛')
+    private val trailingLinkPunctuation = charArrayOf('.', ',', ';', ':', '!', '?', '(', ']', '}', '>', '»', '…', '،', '؛')
 
     /** Converts Arabic-Indic and Extended Arabic-Indic (Persian) digits to ASCII digits. */
     fun digitsToAscii(input: String): String {
@@ -52,25 +52,31 @@ object SmsGuardText {
      * "کد‌ورود" and "کد ورود" match the same keywords.
      */
     fun normalize(input: String, maxChars: Int = Int.MAX_VALUE): String {
-        if (input.isEmpty()) return ""
+        if (input.isEmpty() || maxChars <= 0) return ""
         val bounded = if (input.length > maxChars) input.take(maxChars) else input
         val folded = foldVariants(digitsToAscii(bounded))
         val decomposed = Normalizer.normalize(folded, Normalizer.Form.NFC)
         val cleaned = StringBuilder(decomposed.length)
-        for (character in decomposed) {
-            val code = character.code
+        var index = 0
+        while (index < decomposed.length) {
+            val character = decomposed.codePointAt(index)
+            index += Character.charCount(character)
             when {
-                character == '\u200C' || character == '\u200D' -> cleaned.append(' ')
-                character == '\u0640' -> Unit
-                code == 0x061C || code == 0x200B || code == 0x200E || code == 0x200F ||
-                    code == 0xFEFF || code in 0x2060..0x2064 || code in 0x2066..0x2069 -> Unit
-                code in 0x064B..0x065F || code == 0x0670 -> Unit
-                character == '،' -> cleaned.append(',')
-                character == '؛' -> cleaned.append(';')
-                character == '؟' -> cleaned.append('?')
-                character == '：' -> cleaned.append(':')
-                character == '–' || character == '—' || character == '‐' || character == '‑' -> cleaned.append('-')
-                else -> cleaned.append(character)
+                character == '\u200C'.code || character == '\u200D'.code -> cleaned.append(' ')
+                character == '\u0640'.code -> Unit
+                character == 0x061C || character == 0x200B || character == 0x200E ||
+                    character == 0x200F || character == 0x00AD || character == 0xFEFF ||
+                    character in 0x202A..0x202E || character in 0x2060..0x2064 ||
+                    character in 0x2066..0x2069 || character in 0xFE00..0xFE0F ||
+                    character in 0xE0100..0xE01EF -> Unit
+                character in 0x064B..0x065F || character == 0x0670 -> Unit
+                character == '،'.code -> cleaned.append(',')
+                character == '؛'.code -> cleaned.append(';')
+                character == '؟'.code -> cleaned.append('?')
+                character == '：'.code -> cleaned.append(':')
+                character == '–'.code || character == '—'.code || character == '‐'.code ||
+                    character == '‑'.code -> cleaned.append('-')
+                else -> cleaned.appendCodePoint(character)
             }
         }
         return whitespace.replace(cleaned, " ").trim().lowercase(Locale.ROOT)
@@ -147,6 +153,7 @@ object SmsGuardText {
 
     private fun addLink(target: MutableSet<String>, raw: String) {
         var value = raw.trim().trimEnd(*trailingLinkPunctuation)
+        // Keep balanced closing parentheses that belong to the URL; trim only unmatched ones.
         while (value.endsWith(")") && value.count { it == '(' } < value.count { it == ')' }) {
             value = value.dropLast(1)
         }
@@ -165,11 +172,20 @@ object SmsGuardText {
         return found.toList()
     }
 
-    /** Returns the host part of a link without scheme, port or path. */
+    /** Returns the host part of a link without scheme, userinfo, port or path. */
     fun linkHost(link: String): String {
-        val withoutScheme = link.substringAfter("://", link).removePrefix("www.")
+        val withoutScheme = link.substringAfter("://", link)
         val authority = withoutScheme.substringBefore('/').substringBefore('?').substringBefore('#')
-        return authority.substringBefore('@').substringBefore(':').trimEnd('.').lowercase(Locale.ROOT)
+        // Userinfo ends at the last '@'; a decoy before it must not replace the real host.
+        val hostPort = authority.substringAfterLast('@')
+        val host = if (hostPort.startsWith('[')) {
+            // IPv6 literals are bracketed; split the port after the closing bracket.
+            val end = hostPort.indexOf(']')
+            if (end > 0) hostPort.substring(0, end + 1) else hostPort.substringBefore(':')
+        } else {
+            hostPort.substringBefore(':')
+        }
+        return host.lowercase(Locale.ROOT).trimEnd('.').removePrefix("www.")
     }
 
     fun containsUrlLike(normalizedText: String): Boolean = extractLinks(normalizedText).isNotEmpty()

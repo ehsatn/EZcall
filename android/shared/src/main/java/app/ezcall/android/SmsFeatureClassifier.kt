@@ -1,5 +1,6 @@
 package app.ezcall.android
 
+import java.util.Locale
 import kotlin.math.exp
 import kotlin.math.roundToInt
 
@@ -26,6 +27,7 @@ interface SmsFeatureClassifier {
 object SmsFeatureExtractor {
     fun extract(normalizedText: String, links: List<String>, config: SmsGuardConfig = SmsGuardConfig(),
                 dimension: Int = SmsLinearModel.DEFAULT_DIMENSION): SmsFeatureVector {
+        require(dimension > 0) { "dimension must be positive" }
         val promoHigh = SmsGuardLexicon.hits(SmsGuardLexicon.promoHigh, normalizedText)
         val promoGeneric = SmsGuardLexicon.hits(SmsGuardLexicon.promoGeneric, normalizedText)
         val urgency = SmsGuardLexicon.hits(SmsGuardLexicon.urgency, normalizedText)
@@ -62,6 +64,7 @@ object SmsFeatureExtractor {
 
     /** FNV-1a 32-bit hash with an unsigned modulo; stable across JVMs and Kotlin versions. */
     fun bucketOf(feature: String, dimension: Int): Int {
+        require(dimension > 0) { "dimension must be positive" }
         var hash = 0x811C9DC5u
         for (byte in feature.toByteArray(Charsets.UTF_8)) {
             hash = hash xor byte.toUByte().toUInt()
@@ -102,6 +105,15 @@ data class SmsLinearModel(
     val bucketWeights: Map<Int, Double> = emptyMap(),
     val dimension: Int = DEFAULT_DIMENSION,
 ) {
+    init {
+        require(dimension > 0) { "dimension must be positive" }
+        require(bias.isFinite()) { "bias must be finite" }
+        require(featureWeights.values.all { it.isFinite() }) { "feature weights must be finite" }
+        require(bucketWeights.all { (index, weight) -> index in 0 until dimension && weight.isFinite() }) {
+            "bucket weights must be finite and within dimension"
+        }
+    }
+
     fun probability(vector: SmsFeatureVector): Double {
         var z = bias
         for ((name, value) in vector.explicit) {
@@ -161,7 +173,7 @@ data class SmsLinearModel(
                 val line = rawLine.substringBefore('#').trim()
                 if (line.isEmpty()) continue
                 val parts = line.split(Regex("\\s+"))
-                val key = parts[0].lowercase()
+                val key = parts[0].lowercase(Locale.ROOT)
                 when (key) {
                     "dimension", "hash-dim" -> {
                         require(parts.size == 2) { "line ${lineNumber + 1}: dimension needs one value" }
@@ -180,7 +192,7 @@ data class SmsLinearModel(
                     }
                     "feature" -> {
                         require(parts.size == 3) { "line ${lineNumber + 1}: feature needs a name and value" }
-                        val name = parts[1]
+                        val name = parts[1].lowercase(Locale.ROOT)
                         require(name.length in 1..MAX_WEIGHT_NAME && name.all { it.isLetterOrDigit() || it in "_:.-" }) {
                             "line ${lineNumber + 1}: invalid feature name"
                         }

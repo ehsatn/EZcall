@@ -65,8 +65,12 @@ enum class SmsReason(val code: String) {
 enum class SenderTrust { TRUSTED, NEUTRAL, UNTRUSTED }
 
 /**
- * Structured result of local SMS classification. It contains no Android types and is safe to
- * persist or serialize by a host app.
+ * Structured result of local SMS classification. It contains no Android types. Only the
+ * decision fields ([decision], [category], [score], [reasons], [senderTrust], [confidence],
+ * [modelScore] and [trustedSenderId]) are safe to persist or serialize by a host app.
+ *
+ * [normalizedText], [links] and [phones] are transient diagnostic fields derived from the
+ * message body and may contain sensitive content; do not persist, upload or log them.
  */
 data class SmsGuardResult(
     val decision: SmsDecision,
@@ -75,8 +79,11 @@ data class SmsGuardResult(
     val reasons: List<SmsReason>,
     val senderTrust: SenderTrust,
     val confidence: Int,
+    /** Transient normalized message body; contains user content and must not be persisted. */
     val normalizedText: String = "",
+    /** Transient extracted links; contain message content and must not be persisted. */
     val links: List<String> = emptyList(),
+    /** Transient extracted phone numbers; contain message content and must not be persisted. */
     val phones: List<String> = emptyList(),
     val modelScore: Int? = null,
     val trustedSenderId: String? = null,
@@ -93,4 +100,13 @@ data class SmsGuardConfig(
     val trustedDiscount: Int = 35,
     val maxAnalysisChars: Int = 16_384,
     val maxTokens: Int = 512,
-)
+) {
+    init {
+        require(spamThreshold in 0..100) { "spamThreshold must be in 0..100" }
+        require(reviewThreshold in 0..100) { "reviewThreshold must be in 0..100" }
+        require(reviewThreshold <= spamThreshold) { "reviewThreshold must not exceed spamThreshold" }
+        require(trustedDiscount in 0..100) { "trustedDiscount must be in 0..100" }
+        require(maxAnalysisChars >= 0) { "maxAnalysisChars must not be negative" }
+        require(maxTokens >= 0) { "maxTokens must not be negative" }
+    }
+}

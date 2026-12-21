@@ -28,6 +28,7 @@ class MutableSmsGuardPolicyStore(
     override fun isBlacklisted(senderKey: String): Boolean = senderKey.isNotEmpty() && senderKey in keys.get().blacklist
     override fun isWhitelisted(senderKey: String): Boolean = senderKey.isNotEmpty() && senderKey in keys.get().whitelist
 
+    @Synchronized
     fun replace(blacklist: Iterable<String>, whitelist: Iterable<String>) {
         keys.set(PolicyKeys(normalize(blacklist), normalize(whitelist)))
     }

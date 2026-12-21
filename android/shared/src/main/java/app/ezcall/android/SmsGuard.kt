@@ -78,46 +78,24 @@ class SmsGuard(
         val otpGeneric = SmsGuardLexicon.hits(SmsGuardLexicon.otpGeneric, normalized)
         val nonLogin = SmsGuardLexicon.hits(SmsGuardLexicon.nonLoginCode, normalized)
         val loneCodeLabel = loneCodeLabelRegex.findAll(normalized).map { it.range }.toList()
-        val codeTokens = codeTokenRanges(normalized)
         val keywordRanges = ArrayList<IntRange>()
         if (otpStrong.count > 0) otpStrongFind(otpStrongRegex, normalized, keywordRanges)
         keywordRanges.addAll(loneCodeLabel)
         if (otpGeneric.count > 0) otpGenericFind(otpGenericRegex, normalized, keywordRanges)
+        val codeTokens = codeTokenRanges(normalized, keywordRanges.sortedBy { it.first })
         val hasCodeToken = codeTokens.isNotEmpty()
-        val hasCodeTokenNearKeyword = codeTokens.any { token ->
-            keywordRanges.any { keyword -> rangeGap(keyword, token) <= 80 }
-        }
+        val hasCodeTokenNearKeyword = hasCodeToken
         val hasOtpKeyword = keywordRanges.isNotEmpty()
         val solicitationText = stripOtpWarnings(normalized)
+        val hasOtpWarning = solicitationText != normalized
         val otpSendAway = SmsGuardLexicon.matches(SmsGuardLexicon.otpSendAway, solicitationText)
         val enterCode = SmsGuardLexicon.matches(SmsGuardLexicon.enterCodeAction, normalized)
+        val suspiciousLink = linkAnalysis.hasSuspicious
         val otpContext = !(nonLogin.count > 0 && otpStrong.count == 0)
-        val otpSolicitation = otpContext &&
-            (otpSendAway || (hasOtpKeyword && linkAnalysis.hasSuspicious && enterCode))
-
-        val isOtpDelivery = hasOtpKeyword && hasCodeToken && hasCodeTokenNearKeyword && !otpSolicitation &&
-            !(nonLogin.count > 0 && otpStrong.count == 0) &&
-            !(linkAnalysis.hasSuspicious && enterCode)
-
-        if (isOtpDelivery) {
-            val reasons = ArrayList<SmsReason>()
-            reasons.add(SmsReason.OTP_DELIVERY)
-            if (otpStrong.count > 0) reasons.add(SmsReason.OTP_KEYWORD)
-            if (trusted != null) reasons.add(SmsReason.TRUSTED_SENDER)
-            if (truncated) reasons.add(SmsReason.TRUNCATED_INPUT)
-            return SmsGuardResult(
-                decision = SmsDecision.HAM,
-                category = SmsCategory.OTP,
-                score = 0,
-                reasons = reasons,
-                senderTrust = senderTrust,
-                confidence = 99,
-                normalizedText = normalized,
-                links = links,
-                phones = phones,
-                trustedSenderId = trusted?.id,
-            )
-        }
+        val hasDeliveredCode = hasOtpKeyword && hasCodeToken && hasCodeTokenNearKeyword
+        val solicitationFromLink = hasOtpKeyword && suspiciousLink && enterCode &&
+            !hasDeliveredCode && !hasOtpWarning
+        val otpSolicitation = otpContext && (otpSendAway || solicitationFromLink)
 
         val reasons = LinkedHashSet<SmsReason>()
         if (truncated) reasons.add(SmsReason.TRUNCATED_INPUT)
@@ -131,6 +109,56 @@ class SmsGuard(
         val cardRequest = cardHits.count > 0 &&
             (credentialVerbs.count > 0 || selfDetailRegex.containsMatchIn(normalized))
         val credentialRequest = passwordRequest || cardRequest || otpSolicitation
+
+        val action = SmsGuardLexicon.matches(SmsGuardLexicon.actionRequest, normalized)
+        val bank = SmsGuardLexicon.hits(SmsGuardLexicon.bank, normalized)
+        val bankCore = SmsGuardLexicon.hits(SmsGuardLexicon.bankCore, normalized)
+        val payment = SmsGuardLexicon.hits(SmsGuardLexicon.payment, normalized)
+        val bill = SmsGuardLexicon.hits(SmsGuardLexicon.bill, normalized)
+        val delivery = SmsGuardLexicon.hits(SmsGuardLexicon.delivery, normalized)
+        val operator = SmsGuardLexicon.hits(SmsGuardLexicon.operator, normalized)
+        val government = SmsGuardLexicon.hits(SmsGuardLexicon.government, normalized)
+        val urgency = SmsGuardLexicon.hits(SmsGuardLexicon.urgency, normalized)
+        val promoHigh = SmsGuardLexicon.hits(SmsGuardLexicon.promoHigh, normalized)
+        val promoGeneric = SmsGuardLexicon.hits(SmsGuardLexicon.promoGeneric, normalized)
+        val cta = SmsGuardLexicon.hits(SmsGuardLexicon.cta, normalized)
+        val cardToCard = cardToCardRegex.containsMatchIn(normalized)
+        val strongTransaction = SmsGuardLexicon.matches(SmsGuardLexicon.strongTransaction, normalized)
+        val maskedCard = SmsGuardLexicon.matches(SmsGuardLexicon.maskedCard, normalized)
+        val moneyAmount = SmsGuardLexicon.matches(SmsGuardLexicon.moneyAmount, normalized)
+        val trackingNumber = trackingNumberRegex.containsMatchIn(normalized)
+        val percentOff = SmsGuardLexicon.percentOff.findAll(normalized).count()
+        val accountThreat = SmsGuardLexicon.matches(SmsGuardLexicon.accountThreat, normalized)
+
+        val hasPromoSignal = promoHigh.count > 0 || percentOff > 0 || urgency.count > 0 ||
+            promoGeneric.count > cta.count
+        val strongOtpContext = otpStrong.count > 0 || loneCodeLabel.isNotEmpty() ||
+            genericCodeLabelRegex.containsMatchIn(normalized)
+        val nonLoginFallback = nonLogin.count > 0 && otpStrong.count == 0
+        val otpDeliveryCore = strongOtpContext && hasDeliveredCode && !otpSolicitation &&
+            !nonLoginFallback && !credentialRequest && !hasPromoSignal
+        val otpReviewOnly = otpDeliveryCore && suspiciousLink && trusted == null
+        val isOtpDelivery = otpDeliveryCore &&
+            (trusted != null || (!suspiciousLink && cta.count == 0))
+        if (isOtpDelivery) {
+            val earlyReasons = ArrayList<SmsReason>()
+            earlyReasons.add(SmsReason.OTP_DELIVERY)
+            if (otpStrong.count > 0) earlyReasons.add(SmsReason.OTP_KEYWORD)
+            if (trusted != null) earlyReasons.add(SmsReason.TRUSTED_SENDER)
+            if (truncated) earlyReasons.add(SmsReason.TRUNCATED_INPUT)
+            return SmsGuardResult(
+                decision = SmsDecision.HAM,
+                category = SmsCategory.OTP,
+                score = 0,
+                reasons = earlyReasons,
+                senderTrust = senderTrust,
+                confidence = 99,
+                normalizedText = normalized,
+                links = links,
+                phones = phones,
+                trustedSenderId = trusted?.id,
+            )
+        }
 
         val phishingReasons = ArrayList<SmsReason>()
         var phishingScore = 0
@@ -164,30 +192,10 @@ class SmsGuard(
             phishingReasons.add(SmsReason.CREDENTIAL_REQUEST)
             phishingReasons.add(SmsReason.OTP_SOLICITATION)
         }
-        val accountThreat = SmsGuardLexicon.matches(SmsGuardLexicon.accountThreat, normalized)
         if (accountThreat) {
             phishingScore += 15
             phishingReasons.add(SmsReason.ACCOUNT_THREAT)
         }
-        val action = SmsGuardLexicon.matches(SmsGuardLexicon.actionRequest, normalized)
-        val bank = SmsGuardLexicon.hits(SmsGuardLexicon.bank, normalized)
-        val bankCore = SmsGuardLexicon.hits(SmsGuardLexicon.bankCore, normalized)
-        val payment = SmsGuardLexicon.hits(SmsGuardLexicon.payment, normalized)
-        val bill = SmsGuardLexicon.hits(SmsGuardLexicon.bill, normalized)
-        val delivery = SmsGuardLexicon.hits(SmsGuardLexicon.delivery, normalized)
-        val operator = SmsGuardLexicon.hits(SmsGuardLexicon.operator, normalized)
-        val government = SmsGuardLexicon.hits(SmsGuardLexicon.government, normalized)
-        val urgency = SmsGuardLexicon.hits(SmsGuardLexicon.urgency, normalized)
-        val promoHigh = SmsGuardLexicon.hits(SmsGuardLexicon.promoHigh, normalized)
-        val promoGeneric = SmsGuardLexicon.hits(SmsGuardLexicon.promoGeneric, normalized)
-        val cta = SmsGuardLexicon.hits(SmsGuardLexicon.cta, normalized)
-        val cardToCard = cardToCardRegex.containsMatchIn(normalized)
-        val strongTransaction = SmsGuardLexicon.matches(SmsGuardLexicon.strongTransaction, normalized)
-        val maskedCard = SmsGuardLexicon.matches(SmsGuardLexicon.maskedCard, normalized)
-        val moneyAmount = SmsGuardLexicon.matches(SmsGuardLexicon.moneyAmount, normalized)
-        val trackingNumber = trackingNumberRegex.containsMatchIn(normalized)
-        val percentOff = SmsGuardLexicon.percentOff.findAll(normalized).count()
-
         val serviceContext = delivery.count > 0 || bill.count > 0 || government.count > 0 ||
             bank.count > 0 || payment.count > 0
         if (linkAnalysis.hasSuspicious && action) {
@@ -296,7 +304,12 @@ class SmsGuard(
         if (modelScore != null && modelScore >= 70) reasons.add(SmsReason.MODEL_SPAM)
         if (serviceReason != null) reasons.add(serviceReason)
 
-        val significantPhishing = phishingScore >= 60
+        // Unexpected links/actions alone are not strong phishing evidence. Require credential or
+        // OTP solicitation, an account threat, or multiple corroborating high-risk signals. A
+        // delivered OTP code (without a credential request) is never strong phishing by itself.
+        val strongPhishingSignals = credentialRequest || otpSolicitation ||
+            (!otpDeliveryCore && ((accountThreat && suspiciousLink) || phishingScore >= 70))
+        val significantPhishing = phishingScore >= 60 && strongPhishingSignals
         if (trusted != null && !significantPhishing) {
             reasons.add(SmsReason.TRUSTED_SENDER)
             risk = (risk - config.trustedDiscount).coerceAtLeast(0)
@@ -307,9 +320,14 @@ class SmsGuard(
         if (strongService && promoHigh.count == 0) {
             risk = (risk - 15).coerceAtLeast(0)
         }
+        if (otpReviewOnly) {
+            val ceiling = maxOf(config.reviewThreshold, config.spamThreshold - 1)
+            risk = minOf(maxOf(risk, config.reviewThreshold), ceiling)
+        }
 
         val decision = when {
             significantPhishing -> SmsDecision.SPAM
+            otpReviewOnly -> SmsDecision.REVIEW
             risk >= config.spamThreshold -> SmsDecision.SPAM
             risk >= config.reviewThreshold -> SmsDecision.REVIEW
             else -> SmsDecision.HAM
@@ -323,7 +341,8 @@ class SmsGuard(
         }
 
         val category = when {
-            significantPhishing || (decision != SmsDecision.HAM && phishingScore >= config.reviewThreshold) ->
+            otpReviewOnly || significantPhishing ||
+                (decision != SmsDecision.HAM && phishingScore >= config.reviewThreshold) ->
                 SmsCategory.PHISHING
             decision != SmsDecision.HAM && promoScore >= 25 -> SmsCategory.PROMOTIONAL
             serviceCategory != null -> serviceCategory
@@ -373,29 +392,62 @@ class SmsGuard(
         for (match in regex.findAll(text)) target.add(match.range)
     }
 
-    private fun rangeGap(first: IntRange, second: IntRange): Int = when {
-        first.last < second.first -> second.first - first.last
-        second.last < first.first -> first.first - second.last
-        else -> 0
-    }
-
-    private fun codeTokenRanges(normalized: String): List<IntRange> {
-        val text = linkRegex.replace(normalized, " ")
+    private fun codeTokenRanges(normalized: String, keywordRanges: List<IntRange>): List<IntRange> {
+        if (keywordRanges.isEmpty()) return emptyList()
+        val linkRanges = ArrayList<IntRange>()
+        for (match in linkRegex.findAll(normalized)) linkRanges.add(match.range)
         val result = ArrayList<IntRange>()
-        for (match in codeTokenRegex.findAll(text)) {
-            val after = text.substring(match.range.last + 1).trimStart()
-            val before = text.substring(0, match.range.first).trimEnd()
-            val amountFollows = currencyAfterRegex.containsMatchIn(after.take(16))
-            val currencyBefore = before.isNotEmpty() && before.last() in "$€£₪¥"
-            if (!amountFollows && !currencyBefore) result.add(match.range)
+        var linkIndex = 0
+        var keywordIndex = 0
+        for (match in codeTokenRegex.findAll(normalized)) {
+            val range = match.range
+            while (linkIndex < linkRanges.size && linkRanges[linkIndex].last < range.first) linkIndex++
+            if (linkIndex < linkRanges.size && linkRanges[linkIndex].first <= range.last) continue
+            while (keywordIndex < keywordRanges.size &&
+                keywordRanges[keywordIndex].last < range.first - OTP_KEYWORD_WINDOW) keywordIndex++
+            val nearKeyword = keywordIndex < keywordRanges.size &&
+                keywordRanges[keywordIndex].first <= range.last + OTP_KEYWORD_WINDOW
+            if (!nearKeyword) continue
+            val afterStart = skipWhitespaceForward(normalized, range.last + 1, SPACE_SCAN_LIMIT)
+            val amountFollows = afterStart < normalized.length &&
+                currencyAfterRegex.containsMatchIn(
+                    normalized.substring(afterStart, minOf(normalized.length, afterStart + CURRENCY_WINDOW))
+                )
+            val beforeIndex = skipWhitespaceBackward(normalized, range.first - 1, SPACE_SCAN_LIMIT)
+            val currencyBefore = beforeIndex >= 0 && normalized[beforeIndex] in "$€£₪¥"
+            if (!amountFollows && !currencyBefore) {
+                result.add(range)
+                if (result.size >= MAX_CODE_TOKEN_CANDIDATES) break
+            }
         }
         return result
     }
 
+    private fun skipWhitespaceForward(text: String, from: Int, max: Int): Int {
+        var index = from
+        val end = minOf(text.length, from + max)
+        while (index < end && text[index].isWhitespace()) index++
+        return index
+    }
+
+    private fun skipWhitespaceBackward(text: String, from: Int, max: Int): Int {
+        var index = from
+        val end = maxOf(-1, from - max)
+        while (index > end && text[index].isWhitespace()) index--
+        return index
+    }
+
     companion object {
+        private const val OTP_KEYWORD_WINDOW = 80
+        private const val MAX_CODE_TOKEN_CANDIDATES = 256
+        private const val SPACE_SCAN_LIMIT = 32
+        private const val CURRENCY_WINDOW = 16
         private val otpStrongRegex = SmsGuardLexicon.otpStrong
         private val otpGenericRegex = SmsGuardLexicon.otpGeneric
         private val loneCodeLabelRegex = Regex("(?:^|\\s)(?:کد|رمز|otp|code|pin)\\s*:")
+        private val genericCodeLabelRegex = Regex(
+            "(?:^|\\s)(?:کد|رمز|otp|code|pin)(?:\\s+[\\p{L}\\p{M}]+){0,2}\\s*:"
+        )
         private val currencyAfterRegex = Regex("^(?:ریال|تومان|rial|irr|toman|درصد|percent|%)")
         private val otpWarningRegexes = listOf(
             Regex("(?:کد|رمز|otp|code|password|pin)[^.!?\\n]{0,90}?" +

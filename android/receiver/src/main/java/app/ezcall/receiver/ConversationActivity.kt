@@ -545,7 +545,7 @@ internal class ConversationActivity : AppCompatActivity() {
             val ids = state.data.messages.filter { conversationKey(it.address, state.data.country) == key }
                 .mapTo(mutableSetOf()) { it.id }
             val senderKey = local.senderKey(destination)
-            if (senderKey.isNotEmpty() && senderKey !in local.guardWhitelist) {
+            if (senderKey.isNotEmpty() && !local.isGuardWhitelisted(destination)) {
                 actions += R.string.sms_guard_allow_sender to {
                     changeSmsLocal {
                         it.copy(guardWhitelist = it.guardWhitelist + senderKey,
@@ -553,7 +553,7 @@ internal class ConversationActivity : AppCompatActivity() {
                     }
                 }
             }
-            if (senderKey.isNotEmpty() && senderKey !in local.guardBlacklist) {
+            if (senderKey.isNotEmpty() && !local.isGuardBlacklisted(destination)) {
                 actions += R.string.sms_guard_block_sender to {
                     changeSmsLocal {
                         it.copy(guardBlacklist = it.guardBlacklist + senderKey,
@@ -795,13 +795,14 @@ internal class ConversationActivity : AppCompatActivity() {
         reconnect.isVisible = reason == R.string.r_sender_disconnected
         updateSend()
         val country = state.data.country
+        val local = state.data.smsLocal
         val key = target?.let { threads.key(it, country) }
         if (openedThread != key) {
             openedThread = key
             seenThreadMessages = emptySet()
         }
         val conversation = threads.thread(state.data.messages, state.attempts, country, key, requestedMessage)
-        if (key != null && key !in state.data.smsLocal.blocked) {
+        if (key != null && key !in local.blocked) {
             val ids = conversation.incomingIDs
             if (ids !== seenThreadMessages) {
                 val arrived = ids - seenThreadMessages
@@ -847,13 +848,12 @@ internal class ConversationActivity : AppCompatActivity() {
         empty.isVisible = target != null && rows.isEmpty()
         val clockContext = phoneClockContext()
         val use24HourClock = DateFormat.is24HourFormat(clockContext)
-        val guardState = Triple(state.data.smsLocal.guardAllowed, state.data.smsLocal.guardWhitelist,
-            state.data.smsLocal.guardBlacklist)
+        val guardState = Triple(local.guardAllowed, local.guardWhitelist, local.guardBlacklist)
         if (linkedRow < 0 && !changedHighlight && lastRows == rows && lastClock24Hour == use24HourClock &&
-            lastRange == range && lastStars == state.data.smsLocal.starred && renderedReactions == reactionBadges &&
+            lastRange == range && lastStars == local.starred && renderedReactions == reactionBadges &&
             lastGuardState == guardState) return
         renderedReactions = reactionBadges
-        lastStars = state.data.smsLocal.starred
+        lastStars = local.starred
         lastGuardState = guardState
         lastClock24Hour = use24HourClock
         lastRange = range
@@ -924,8 +924,8 @@ internal class ConversationActivity : AppCompatActivity() {
                 }
             }
             box.addView(textBubble, LinearLayout.LayoutParams(-2, -2))
-            sms.guardBadgeText(state.data.smsLocal) { getString(it) }?.let { label ->
-                val spammed = sms.direction == "in" && state.data.smsLocal.isGuardSpam(sms)
+            sms.guardBadgeText(local) { getString(it) }?.let { label ->
+                val spammed = sms.direction == "in" && local.isGuardSpam(sms)
                 box.addView(TextView(this).apply {
                     setTextAppearance(R.style.TextAppearance_ezcall_LabelMedium)
                     setTextColor(tone(if (spammed) androidx.appcompat.R.attr.colorError
@@ -953,7 +953,7 @@ internal class ConversationActivity : AppCompatActivity() {
                     setOnClickListener { copySms(code, sensitive = true) }
                 }, LinearLayout.LayoutParams(-2, -2))
             }
-            if (sms.id in state.data.smsLocal.starred) box.addView(TextView(this).apply {
+            if (sms.id in local.starred) box.addView(TextView(this).apply {
                 setText(R.string.sms_starred)
                 setTextAppearance(R.style.TextAppearance_ezcall_LabelSmall)
             }, LinearLayout.LayoutParams(-2, -2))

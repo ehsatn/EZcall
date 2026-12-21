@@ -13,6 +13,8 @@ Choose **Settings → App preferences → Language** to switch between English a
 
 Open **Messages** and tap a conversation to see its history and reply. For a new conversation, tap **New SMS** and enter a number or choose a synced contact. Enable SMS sending on the sender to send from its SIM. Android’s Phone app maintains its own call history for calls handled through the ezcall calling account.
 
+Incoming SMS is also checked locally for OTP delivery, delivery/bank notices, promotional messages and smishing/phishing risk. Guard decisions are stored only as the decision, category, score and reason codes. Transient fields such as normalized message text, extracted links and phone numbers exist only during classification and are not persisted. Messages marked as spam stay in local quarantine until you move them to the inbox or allow/block the sender from the conversation options.
+
 The keypad and message composer show the sending SIM when available. Tap the SIM label to select a different line for that call or message. If Bluetooth drops during an SMS send, the receiver checks the original send's status when it reconnects to a compatible sender.
 
 Build with JDK 21 and Android SDK 36 from the `android` directory.
