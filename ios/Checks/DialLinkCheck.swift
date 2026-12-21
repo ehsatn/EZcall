@@ -39,6 +39,22 @@ struct DialLinkCheck {
         for (link, expected) in messages {
             precondition(URL(string: link).flatMap(DialLink.messageRecipient(from:)) == expected, link)
         }
+        let pasted: [(String, String?)] = [
+            (" +98 (912) 123-4567\n", "+989121234567"),
+            ("0912 123 4567", "09121234567"),
+            ("۰۹۱۲ ۱۲۳ ۴۵۶۷", "09121234567"),
+            ("tel:+98 912 123 4567", nil),
+            ("Call me at 09121234567", nil),
+            ("0912\n1234567", nil),
+            ("*123#", nil),
+            ("+", nil),
+            ("   ", nil),
+            (String(repeating: "1", count: 33), nil),
+            ("1" + String(repeating: " ", count: 257) + "23", nil)
+        ]
+        for (value, expected) in pasted {
+            precondition(DialLink.pastedNumber(from: value) == expected, value)
+        }
         let mobile = "+989121234567"
         for form in ["09121234567", "+9809121234567", "00989121234567", "۰۰۹۸۰۹۱۲۱۲۳۴۵۶۷", "+98 (912) 123-4567"] {
             precondition(DialLink.addressKey(form) == mobile)

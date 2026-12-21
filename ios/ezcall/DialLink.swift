@@ -69,6 +69,13 @@ enum DialLink {
         return (1...32).contains(count) ? result : nil
     }
 
+    /// Normalizes a whole clipboard value pasted into the keypad. Never extracts a number from surrounding prose.
+    static func pastedNumber(from value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= 256 else { return nil }
+        return number(from: trimmed)
+    }
+
     // Only complete Iranian mobile numbers qualify. Never match arbitrary suffixes or short codes.
     static func iranianMobile(_ number: String, country: String? = nil) -> String? {
         let national: Substring

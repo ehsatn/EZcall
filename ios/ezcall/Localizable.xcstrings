@@ -791,6 +791,8 @@
     "Add to Favorites": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "افزودن به علاقه‌مندی‌ها" } } } },
     "Remove from Favorites": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "حذف از علاقه‌مندی‌ها" } } } },
     "Search Contacts": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "جست‌وجوی مخاطبان" } } } },
+    "Paste": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "چسباندن" } } } },
+    "Paste %@": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "چسباندن %@" } } } },
     "Contact Options": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "گزینه‌های مخاطبان" } } } },
     "Favorites Only": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "فقط علاقه‌مندی‌ها" } } } },
     "Add Phone Number": { "localizations": { "fa": { "stringUnit": { "state": "translated", "value": "افزودن شمارهٔ تلفن" } } } },
