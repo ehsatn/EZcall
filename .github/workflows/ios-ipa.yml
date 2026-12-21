@@ -33,9 +33,9 @@ concurrency:
 jobs:
   build:
     # The xcode-27 runner is self-hosted. Do not execute untrusted fork pull
-    # request code on it: only same-repository PRs, main pushes and
-    # manual/called workflow runs build here.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # request code on it: same-repository PRs and PRs from the trusted
+    # collaborator fork (`eyousefifar`) build here; arbitrary forks are skipped.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.head.repo.owner.login == 'eyousefifar'
     runs-on: xcode-27
     # Reuse the Xcode runner, simulator build and pinned WebRTC download for all checks.
     timeout-minutes: 60
