@@ -1,6 +1,10 @@
 package app.ezcall.android
 
-/** Negotiated Wi-Fi profile: one 10 ms block of 48 kHz mono PCM16 per authenticated datagram. */
+/**
+ * Negotiated Wi-Fi profile: one 10 ms block of 48 kHz mono PCM16 per authenticated datagram.
+ * The Android Receiver currently does not advertise this capability (it negotiates Opus downlink only);
+ * the format code remains for future negotiation and iPhone Receiver interoperability.
+ */
 internal object LanPcm {
     const val CAPABILITY = "lan_pcm_10"
     const val FRAME_BYTES = Opus.FRAME_BYTES / 2

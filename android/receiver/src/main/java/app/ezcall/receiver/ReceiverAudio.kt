@@ -51,7 +51,12 @@ internal class MicrophoneInterruption {
 
 internal class AudioDeviceLost(message: String) : IllegalStateException(message)
 
-/** Counts real decoded frames separately from bounded synthetic concealment frames. */
+/**
+ * Counts real decoded frames separately from bounded synthetic PCM continuation frames.
+ * Android's platform decoder exposes no packet-loss concealment here, so missing frames
+ * are filled by SpeechConcealment.gap() and both concealed/repaired count those synthetic
+ * gap frames (at most two consecutive frames per gap until real decoded audio resets them).
+ */
 internal class PlaybackCounters(private val maxConsecutiveConceal: Int = AdaptiveSpeechPlayback.MAX_GAP) {
     var decoded = 0
         private set
@@ -59,7 +64,7 @@ internal class PlaybackCounters(private val maxConsecutiveConceal: Int = Adaptiv
         private set
     var empty = 0
         private set
-    var patched = 0
+    var repaired = 0
         private set
     private var consecutiveConceal = 0
 
@@ -72,14 +77,16 @@ internal class PlaybackCounters(private val maxConsecutiveConceal: Int = Adaptiv
         empty++
     }
 
-    fun concealedFrame(fallbackGap: Boolean) {
-        if (consecutiveConceal < maxConsecutiveConceal) concealed++
+    fun concealedFrame() {
+        if (consecutiveConceal < maxConsecutiveConceal) {
+            concealed++
+            repaired++
+        }
         consecutiveConceal++
-        if (fallbackGap) patched++
     }
 
     fun summary(samples: Long) =
-        "Live AudioTrack: decoded=$decoded concealed=$concealed empty=$empty repaired=$patched samples=$samples"
+        "Live AudioTrack: decoded=$decoded concealed=$concealed empty=$empty repaired=$repaired samples=$samples"
 }
 
 // A healthy interval gives a later, unrelated route change its own repair budget.
@@ -170,7 +177,7 @@ internal class ReceiverAudio(
     private fun play() {
         routing.get()
         if (!running) return
-        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
         val format = AudioFormat.Builder().setSampleRate(Opus.SAMPLE_RATE)
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
         val minimum = AudioTrack.getMinBufferSize(Opus.SAMPLE_RATE, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -265,14 +272,14 @@ internal class ReceiverAudio(
                         val real = if (tick.raw) tick.bytes else decoder.decode(tick.bytes, outputWaitUs = 6_000)
                         if (real == null || real.isEmpty()) {
                             counters.failedDecode()
-                            concealment.gap()?.also { counters.concealedFrame(fallbackGap = true) }
+                            concealment.gap()?.also { counters.concealedFrame() }
                         } else {
                             counters.decodedFrame()
                             decodedAudio = true
                             concealment.audio(real)
                         }
                     }
-                    SpeechTick.Missing -> concealment.gap()?.also { counters.concealedFrame(fallbackGap = true) }
+                    SpeechTick.Missing -> concealment.gap()?.also { counters.concealedFrame() }
                     SpeechTick.Waiting -> {
                         Thread.sleep(3)
                         continue
@@ -314,7 +321,7 @@ internal class ReceiverAudio(
         routing.get()
         if (!running) return
         var capture = microphoneMute.state
-        Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
         val buffer = ByteArray(if (sendRaw == null) Opus.FRAME_BYTES else LanPcm.FRAME_BYTES)
         val halves = LanPcm.Pair()
         val minimum = AudioRecord.getMinBufferSize(Opus.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)

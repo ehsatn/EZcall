@@ -226,7 +226,8 @@ internal class RelayService : Service() {
     )
     // Published on the main thread for the audio/encode thread. Packets can be sealed and queued
     // to the thread-safe LanAudio directly when no calibration or route-learning bookkeeping runs.
-    @Volatile private var directLanAudio: DirectLanAudio? = null
+    // The gate invalidates the snapshot atomically with pause, ready and close state changes.
+    private val directLanAudio = DirectLanAudioGate<DirectLanAudio>()
     private class CallWifiPreparation(val call: String) {
         @Volatile var path: LanAudio? = null
     }
@@ -690,26 +691,25 @@ internal class RelayService : Service() {
         override fun onAudioPacket(attempt: Int, readiness: Int, packet: ByteArray, lanPcm: Boolean) {
             val readyAt = SystemClock.elapsedRealtime()
             val expires = readyAt + if (lanPcm) LanPcm.QUEUE_MS else AudioBridge.LIVE_QUEUE_MS
-            val direct = directLanAudio
-            var directQueued = false
-            if (direct != null && direct.attempt == attempt && direct.readiness == readiness &&
-                (!direct.lanPcmNegotiated || lanPcm) && lanAudio === direct.path &&
-                direct.path.send(packet, expires)) {
-                directQueued = true
-                if (!direct.needsMain) {
-                    audioRetryBudget.downlink(direct.callId, readyAt)
+            val direct = directLanAudio.snapshot()
+            if (direct != null) {
+                val audio = direct.value
+                val matches = audio.attempt == attempt && audio.readiness == readiness &&
+                    (!audio.lanPcmNegotiated || lanPcm) && !audio.needsMain
+                if (matches && directLanAudio.sendIfCurrent(direct) { it.path.send(packet, expires) }) {
+                    audioRetryBudget.downlink(audio.callId, readyAt)
                     return
                 }
             }
             handler.post {
                 val id = audioCall
                 if (id == null) {
-                    directLanAudio = null
+                    directLanAudio.invalidate()
                     return@post
                 }
                 if (audioCommitted && audioPublished && attempt == audioAttempt && readiness == audioReadiness &&
                     id != handsetAudioCall) {
-                    val queued = if (directQueued) true else if (pinnedMedia?.second == CallMedia.WIFI) {
+                    val queued = if (pinnedMedia?.second == CallMedia.WIFI) {
                         if (lanPcmNegotiated && !lanPcm) false else lanAudio?.send(packet, expires) == true
                     } else sendBluetoothAudio(packet, expires)
                     if (calibration.callId == id) calibration.packet(queued)
@@ -733,7 +733,7 @@ internal class RelayService : Service() {
                     }
                     updateDirectLanAudio()
                 } else {
-                    directLanAudio = null
+                    directLanAudio.invalidate()
                 }
             }
         }
@@ -2972,7 +2972,7 @@ internal class RelayService : Service() {
         lastAudioReadiness = revision
         activationReply.reset()
         audioCommitted = false
-        directLanAudio = null
+        directLanAudio.invalidate()
         transport?.setAudioActive(true)
         awaitAudioRoute()
         val attempt = audioAttempt
@@ -3007,7 +3007,7 @@ internal class RelayService : Service() {
         clearAudioDeadline()
         audioReadiness = 0
         audioCommitted = false
-        directLanAudio = null
+        directLanAudio.invalidate()
         lanAudio?.discardPending()
         transport?.setAudioActive(false)
         callAudio?.setReceiverReady(0, silenceHandset)
@@ -3066,14 +3066,14 @@ internal class RelayService : Service() {
         val path = lanAudio
         val active = id != null && path != null && audioCommitted && audioPublished &&
             pinnedMedia?.let { it.first == id && it.second == CallMedia.WIFI } == true && id != handsetAudioCall
-        directLanAudio = if (!active) null else DirectLanAudio(
+        directLanAudio.publish(if (!active) null else DirectLanAudio(
             callId = id,
             attempt = audioAttempt,
             readiness = audioReadiness,
             lanPcmNegotiated = lanPcmNegotiated,
             path = path,
             needsMain = calibration.callId == id || learningRoute != null
-        )
+        ))
     }
 
     private fun closeLanAudio() {
@@ -3083,7 +3083,7 @@ internal class RelayService : Service() {
         advertisedLanRevision = 0
         offeredPreparedWifi = false
         lanPcmNegotiated = false
-        directLanAudio = null
+        directLanAudio.invalidate()
         lanAudio?.close()
         lanAudio = null
     }
@@ -3412,7 +3412,7 @@ internal class RelayService : Service() {
         audioPublished = false
         audioReadiness = 0
         audioCommitted = false
-        directLanAudio = null
+        directLanAudio.invalidate()
         transport?.setAudioActive(false)
         callAudio?.end(reason, restoreHandset = restoreHandset)
     }

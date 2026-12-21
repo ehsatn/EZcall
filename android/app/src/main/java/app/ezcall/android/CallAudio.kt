@@ -417,7 +417,10 @@ internal class CallAudio(private val context: Context, private val events: Event
                 current.downlink.pack(frames)
             }
         }
-        for (packet in packets) events.onAudioPacket(current.attempt, readiness, current.seal.seal(packet), raw)
+        for (packet in packets) {
+            val sealed = synchronized(current.seal) { current.seal.seal(packet) }
+            events.onAudioPacket(current.attempt, readiness, sealed, raw)
+        }
     }
 
     private fun decode(current: Stream, readiness: Int, payload: ByteArray, receivedAt: Long, number: Long, raw: Boolean) {

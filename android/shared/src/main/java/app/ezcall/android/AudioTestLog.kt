@@ -21,6 +21,7 @@ internal class AudioTestLog(private val role: String, val testID: String? = null
 
     fun elapsedMs() = now() - startedAt
 
+    @Synchronized
     fun add(detail: String) {
         if (entries.size == 160) entries.removeFirst()
         val line = "+${elapsedMs()} ms  $detail"
@@ -28,11 +29,13 @@ internal class AudioTestLog(private val role: String, val testID: String? = null
         if (testID != null) Log.i("EzcallTestCall", "$role $testID $line")
     }
 
+    @Synchronized
     @Suppress("DEPRECATION")
     fun describeDevice(context: Context) {
         val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
-        device = "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), app ${version ?: "unknown"}"
-        Log.i("EzcallTestCall", "$role $testID $device")
+        val description = "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), app ${version ?: "unknown"}"
+        device = description
+        runCatching { Log.i("EzcallTestCall", "$role $testID $description") }
     }
 
     @Synchronized

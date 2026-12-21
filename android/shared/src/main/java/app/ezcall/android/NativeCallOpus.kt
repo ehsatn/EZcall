@@ -1,6 +1,6 @@
 package app.ezcall.android
 
-internal class NativeCallOpus private constructor(packetLimit: Int) : Opus.CallEncoder {
+internal class NativeCallOpus(packetLimit: Int) : Opus.CallEncoder {
     private var state = open(Opus.bitRate(packetLimit))
     private val packet = ByteArray(packetLimit)
     private var fallback: Opus.CallEncoder? = null

@@ -6,6 +6,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+// Raw 10 ms PCM packets are retained for future negotiation and iPhone Receiver interoperability.
+// The Android Receiver currently advertises libopus_downlink only and negotiates Opus downlink.
 class LanPcmTest {
     @Test fun wifiBlockFitsTheAuthenticatedAudioEnvelope() {
         val block = ByteArray(LanPcm.FRAME_BYTES) { it.toByte() }

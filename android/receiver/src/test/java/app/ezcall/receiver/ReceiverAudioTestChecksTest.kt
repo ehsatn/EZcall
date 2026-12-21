@@ -1,5 +1,7 @@
 package app.ezcall.receiver
 
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import app.ezcall.android.AudioTestLog
 import app.ezcall.android.AudioTestMetric
 import org.junit.Assert.assertEquals
@@ -8,7 +10,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Collections
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 class ReceiverAudioTestChecksTest {
     @Test fun muteInvalidatesInFlightReadsAndQueuedOutputAcrossRapidUnmute() {
@@ -46,7 +52,9 @@ class ReceiverAudioTestChecksTest {
     }
 
     @Test
-    fun downlinkGapsUseThePacketDurationWithinEachRouteAndFormat() {
+    fun downlinkGapsUseThePacketDurationWithinEachRouteAndRetainedFormat() {
+        // The raw Wi-Fi PCM format reporting is retained even though the Android Receiver
+        // currently negotiates Opus downlink only and never advertises lan_pcm_10.
         val reception = ReceiverDownlinkReception()
         val wifi = ReceiverCallTransport.WIFI
         val ble = ReceiverCallTransport.BLUETOOTH
@@ -81,23 +89,88 @@ class ReceiverAudioTestChecksTest {
     }
 
     @Test
-    fun playbackCountersSeparateConcealmentFromDecodedFrames() {
+    fun playbackCountersCountSyntheticGapFramesAsBothConcealedAndRepaired() {
         val counters = PlaybackCounters()
         counters.decodedFrame()
         counters.failedDecode()
-        counters.concealedFrame(fallbackGap = true)
-        counters.concealedFrame(fallbackGap = false)
+        counters.concealedFrame()
+        counters.concealedFrame()
         assertEquals(
-            "Live AudioTrack: decoded=1 concealed=2 empty=1 repaired=1 samples=960",
+            "Live AudioTrack: decoded=1 concealed=2 empty=1 repaired=2 samples=960",
             counters.summary(960),
         )
-        // Consecutive PLC stays bounded until a real decoded frame resets it.
-        counters.concealedFrame(fallbackGap = false)
+        // There is no separate native PLC path: synthetic gap frames stay bounded and both
+        // counters advance together until a real decoded frame resets the gap.
+        counters.concealedFrame()
         assertEquals(2, counters.concealed)
+        assertEquals(2, counters.repaired)
         counters.decodedFrame()
-        counters.concealedFrame(fallbackGap = false)
+        counters.concealedFrame()
         assertEquals(3, counters.concealed)
+        assertEquals(3, counters.repaired)
         assertEquals(2, counters.decoded)
+    }
+
+
+    @Test
+    fun audioTestLogSerializesConcurrentAddsCountsTextAndDeviceDescription() {
+        val log = AudioTestLog("Receiver") { 0L }
+        val start = CountDownLatch(1)
+        val errors = Collections.synchronizedList(mutableListOf<Throwable>())
+        val context = object : ContextWrapper(null) {
+            override fun getPackageName(): String = "app.ezcall.receiver"
+            override fun getPackageManager(): PackageManager = throw UnsupportedOperationException("unavailable")
+        }
+        val workers = mutableListOf<Thread>()
+        val done = CountDownLatch(7)
+        for (writer in 0 until 4) {
+            workers += thread(name = "test-log-writer-$writer") {
+                try {
+                    start.await()
+                    repeat(50) { index ->
+                        log.add("entry $writer-$index")
+                        log.count(AudioTestMetric.UPLINK_QUEUED)
+                    }
+                } catch (error: Throwable) {
+                    errors += error
+                } finally {
+                    done.countDown()
+                }
+            }
+        }
+        repeat(2) { reader ->
+            workers += thread(name = "test-log-reader-$reader") {
+                try {
+                    start.await()
+                    repeat(100) { log.text() }
+                } catch (error: Throwable) {
+                    errors += error
+                } finally {
+                    done.countDown()
+                }
+            }
+        }
+        workers += thread(name = "test-log-device") {
+            try {
+                start.await()
+                repeat(50) { log.describeDevice(context) }
+            } catch (error: Throwable) {
+                errors += error
+            } finally {
+                done.countDown()
+            }
+        }
+        start.countDown()
+        assertTrue(done.await(10, TimeUnit.SECONDS))
+        workers.forEach { it.join(5_000) }
+        assertTrue("Concurrent AudioTestLog access threw: $errors", errors.isEmpty())
+        val output = log.text()
+        assertTrue(output.contains("UPLINK_QUEUED=200"))
+        assertTrue(output.contains(", Android "))
+        assertTrue(output.contains("app "))
+        assertFalse(output.contains("Test ID:"))
+        val entryCount = output.lines().count { it.startsWith("+") }
+        assertTrue(entryCount in 1..160)
     }
 
     @Test

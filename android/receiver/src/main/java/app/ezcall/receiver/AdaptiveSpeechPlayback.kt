@@ -122,7 +122,9 @@ internal class AdaptiveSpeechPlayback(paired: Boolean) {
         private const val OPUS_CAPACITY = 5
         // Wi-Fi power-save can hold 10 ms PCM frames in ~100 ms bursts. Keep enough
         // bounded raw audio for those bursts, with a higher age cap, while Opus/BLE
-        // retains its original five-frame latency budget.
+        // retains its original five-frame latency budget. The Android Receiver does not
+        // advertise LanPcm.CAPABILITY yet, so this retained raw profile is not active in
+        // Android call diagnostics until a future lan_pcm_10 negotiation enables it.
         private const val RAW_CAPACITY = 16
         private const val RAW_MAX_TARGET = 12
         private const val RAW_MAX_AGE_MS = 180L

@@ -109,7 +109,10 @@ class AdaptiveSpeechPlaybackTest {
         assertTrue(buffer.report().contains("expired=2"))
     }
 
-    @Test fun rawPowerSaveBurstsFitInABoundedRawQueue() {
+    // Raw 10 ms playout is retained for future negotiation. The Android Receiver currently
+    // negotiates Opus downlink only (BleReceiver.ready omits lan_pcm_10), so these checks keep
+    // the dormant buffer honest without claiming it is active in Android diagnostics.
+    @Test fun retainedUnnegotiatedRawQueueFitsPowerSaveBursts() {
         val buffer = AdaptiveSpeechPlayback(paired = false)
         repeat(16) { number ->
             assertFalse(buffer.offer(payload, number.toLong(), receivedAt = 0, raw = true))
@@ -120,7 +123,7 @@ class AdaptiveSpeechPlaybackTest {
         repeat(15) { index -> assertEquals(2L + index, number(buffer.next(now = 0))) }
     }
 
-    @Test fun rawBurstsRetainMoreThanOneHundredMillisecondsWithoutTrimming() {
+    @Test fun retainedUnnegotiatedRawBurstsRetainMoreThanOneHundredMillisecondsWithoutTrimming() {
         val buffer = AdaptiveSpeechPlayback(paired = false)
         repeat(12) { number ->
             assertFalse(buffer.offer(payload, number.toLong(), receivedAt = 0, raw = true))
@@ -130,7 +133,7 @@ class AdaptiveSpeechPlaybackTest {
         assertTrue(buffer.report().contains("target=20ms"))
     }
 
-    @Test fun rawJitterBufferUsesRawAgeAndGrowsToABoundedTarget() {
+    @Test fun retainedUnnegotiatedRawJitterBufferUsesRawAgeAndGrowsToABoundedTarget() {
         val stale = AdaptiveSpeechPlayback(paired = false)
         stale.offer(payload, 0, receivedAt = 0, raw = true)
         stale.offer(payload, 1, receivedAt = 0, raw = true)
