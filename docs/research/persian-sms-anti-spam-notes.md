@@ -2,7 +2,7 @@
 
 ## Scope and method
 
-Notes from a static review of a locally installed Persian SMS anti-spam client. The application name, package, version, identifiable class/file names, proprietary rule lists and assets are deliberately omitted. No runtime network traffic was captured, and no third-party lists or data were copied. The goal is to capture the anti-spam architecture and turn it into an independent EZcall design.
+Notes from a static review of a locally installed Persian SMS anti-spam client. The application name, package, version, identifiable class/file names, proprietary rule lists and assets are deliberately omitted. No runtime network traffic was captured, and no third-party lists or data were copied. The goal is to capture the anti-spam architecture and turn it into an independent EZcall design. These are static-analysis observations with confidence limits, not reproduced runtime claims; the reviewed build's exact version/hash is intentionally withheld to avoid identifying it.
 
 ## Observed anti-spam pipeline
 
@@ -81,7 +81,7 @@ The reviewed client performs filtering locally, without sending each message or 
    - Layer 0: normalization + trusted-sender allowlist.
    - Layer 1: explicit user black/white lists and personal rules.
    - Layer 2: deterministic rule engine with reason codes.
-   - Layer 3: small trained classifier/embedding model (see `ml/`) with calibrated confidence.
+   - Layer 3: small trained classifier/embedding model with calibrated confidence.
    - Layer 4: optional small LLM verifier only for genuinely ambiguous cases; never in the hot path by default.
 
 2. **Zero tolerance for OTP/bank false positives**
@@ -98,6 +98,7 @@ The reviewed client performs filtering locally, without sending each message or 
    - Held-out tests on Persian/Arabic digit variants, ZWNJ, typos, LTR/English mixed text and adversarial hard negatives.
    - Track spam precision/recall/F1, per-category accuracy, and **OTP/bank false-positive count** separately; target zero critical false positives.
    - Benchmark latency, memory and battery on the Redmi test phone.
+   - Build an independently licensed evaluation set (newly generated synthetic messages plus consented, de-identified examples), version it, and keep source/license notes. Never copy third-party rule lists, allowlists or message corpora. Gate any automatic quarantine behind held-out precision checks and zero OTP/bank false positives; otherwise present results as review-only suggestions.
 
 5. **UX**
    - Dedicated folders/categories (OTP, bank/transactions, service, delivery, operator, promo, personal) with search and bulk actions.
