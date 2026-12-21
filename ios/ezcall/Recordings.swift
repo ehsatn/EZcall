@@ -44,12 +44,16 @@ enum RecordingFiles {
 }
 
 /// Random per-installation 32-byte key kept in the Keychain, accessible after first unlock on this device only.
+/// Key bytes returned here, and copies made by Swift/Foundation/CryptoKit internals, are not necessarily
+/// zeroized when released; `forget` deletes the Keychain item without claiming secure physical erasure.
 enum RecordingVault {
-    private static let query: [String: Any] = [
-        kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "app.xcall.relay.recordings",
-        kSecAttrAccount as String: "vault-key"
-    ]
+    private static var query: [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "app.xcall.relay.recordings",
+            kSecAttrAccount as String: "vault-key"
+        ]
+    }
     private static let lock = NSLock()
 
     static func key() throws -> Data {
@@ -95,17 +99,34 @@ enum RecordingVault {
               let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
             return false
         }
-        return files.contains { $0.hasSuffix(".ezrec") || $0.hasSuffix(".part") || $0 == "index.ezidx" }
+        return files.contains {
+            $0.hasSuffix(".ezrec") || $0.hasSuffix(".part") ||
+                $0 == RecordingIndexStorage.fileName || $0.hasPrefix(RecordingIndexStorage.quarantinePrefix)
+        }
     }
 }
 
 /// Local encrypted recording storage. Files use the same chunked AES-256-GCM format as the Sender,
 /// with a separate installation key from the Keychain. Only finalized files appear in the encrypted index.
+/// Every file-system operation runs on a private serial background queue; callers must not invoke the
+/// synchronous `appendImport`, `finishImport`, `abortImport` or `openReader` helpers from the main thread.
 final class RecordingStore: @unchecked Sendable {
     static let shared = RecordingStore()
     static let changedNotification = Notification.Name("app.xcall.relay.recordings.changed")
 
-    final class Import {
+    enum Issue: Error, Equatable, Sendable {
+        case corruptIndex
+        case keyUnavailable
+        case storageUnavailable
+    }
+
+    struct ListResult: Equatable, Sendable {
+        let entries: [RecordingMeta]
+        let issue: Issue?
+    }
+
+    /// Import state is mutable only while executing on the store's serial queue.
+    final class Import: @unchecked Sendable {
         let meta: RecordingMeta
         let partURL: URL
         let finalURL: URL
@@ -128,80 +149,144 @@ final class RecordingStore: @unchecked Sendable {
         }
     }
 
-    private let lock = NSLock()
-
-    private init() {
-        cleanupOrphans()
+    private enum IndexState {
+        case absent
+        case loaded([RecordingMeta], skipped: Int)
+        case corrupt
+        case unavailable
     }
 
-    func list() -> [RecordingMeta] {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let directory = try? RecordingFiles.directory(create: true),
-              let entries = try? readIndexLocked(directory: directory) else { return [] }
-        let existing = entries.filter { entry in
-            guard RecordingMeta.validID(entry.id), let file = finalURL(directory, entry.id) else { return false }
-            return FileManager.default.fileExists(atPath: file.path)
-        }
-        if existing.count != entries.count {
-            try? writeIndexLocked(existing, directory: directory)
-        }
-        return existing.sorted { left, right in
-            left.startedAt == right.startedAt ? left.id < right.id : left.startedAt > right.startedAt
+    private let queue = DispatchQueue(label: "app.xcall.relay.recordings.store", qos: .userInitiated)
+
+    private init() {}
+
+    private func perform<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                do { continuation.resume(returning: try work()) }
+                catch { continuation.resume(throwing: error) }
+            }
         }
     }
 
-    func delete(_ id: String) -> Bool {
+    func list() async -> ListResult {
+        (try? await perform { self.listOnQueue() }) ??
+            ListResult(entries: [], issue: .storageUnavailable)
+    }
+
+    func delete(_ id: String) async -> Bool {
         guard RecordingMeta.validID(id) else { return false }
+        return (try? await perform { self.deleteOnQueue(id) }) ?? false
+    }
+
+    func clearAll() async {
+        try? await perform { self.clearAllOnQueue() }
+    }
+
+    /// Used by Forget and Delete Data: deletes encrypted files then the vault key in that order.
+    func clearAllAndForgetVault() {
+        queue.async {
+            self.clearAllOnQueue()
+            RecordingVault.forget()
+        }
+    }
+
+    /// Schedules the startup sweep off the main thread. The app calls this during launch.
+    func scheduleStartupCleanup() {
+        queue.async { self.cleanupOrphansOnQueue() }
+    }
+
+    func beginImport(_ meta: RecordingMeta) async throws -> Import {
+        try await perform { try self.beginImportOnQueue(meta) }
+    }
+
+    /// Must be called from a background queue (the LAN client's serial queue in the app).
+    func appendImport(_ active: Import, plaintext: Data) throws {
+        try queue.sync { try self.appendImportOnQueue(active, plaintext: plaintext) }
+    }
+
+    /// Must be called from a background queue (the LAN client's serial queue in the app).
+    func finishImport(_ active: Import) throws -> RecordingMeta {
+        try queue.sync { try self.finishImportOnQueue(active) }
+    }
+
+    func abortImport(_ active: Import) {
+        queue.async { self.abortImportOnQueue(active) }
+    }
+
+    /// Must be called from a background queue (the playback producer task in the app).
+    func openReader(_ id: String) throws -> RecordingStreamReader {
+        try queue.sync { try self.openReaderOnQueue(id) }
+    }
+
+    private func listOnQueue() -> ListResult {
+        guard let directory = try? RecordingFiles.directory(create: true) else {
+            return ListResult(entries: [], issue: .storageUnavailable)
+        }
+        switch loadIndexOnQueue(directory: directory) {
+        case .absent:
+            let hasRecoverableFiles = RecordingIndexStorage.hasQuarantine(in: directory) ||
+                hasFinalRecordingFiles(directory)
+            return ListResult(entries: [], issue: hasRecoverableFiles ? .corruptIndex : nil)
+        case .unavailable:
+            return ListResult(entries: [], issue: .keyUnavailable)
+        case .corrupt:
+            return ListResult(entries: [], issue: .corruptIndex)
+        case .loaded(let entries, let skipped):
+            let existing = entries.filter { entry in
+                guard RecordingMeta.validID(entry.id), let file = finalURL(directory, entry.id) else { return false }
+                return FileManager.default.fileExists(atPath: file.path)
+            }
+            if existing.count != entries.count || skipped > 0 {
+                try? writeIndexOnQueue(existing, directory: directory)
+            }
+            return ListResult(entries: existing.sorted { left, right in
+                left.startedAt == right.startedAt ? left.id < right.id : left.startedAt > right.startedAt
+            }, issue: nil)
+        }
+    }
+
+    private func deleteOnQueue(_ id: String) -> Bool {
         var removed = false
         var changed = false
-        lock.lock()
-        defer {
-            lock.unlock()
-            if changed { notifyChanged() }
-        }
         guard let directory = try? RecordingFiles.directory(create: true) else { return false }
-        if let final = finalURL(directory, id) {
-            if FileManager.default.fileExists(atPath: final.path) {
-                try? FileManager.default.removeItem(at: final)
-                changed = true
-            }
+        if let final = finalURL(directory, id), FileManager.default.fileExists(atPath: final.path) {
+            try? FileManager.default.removeItem(at: final)
+            changed = true
         }
         let part = directory.appendingPathComponent("\(id).ezrec.part")
         if FileManager.default.fileExists(atPath: part.path) {
             try? FileManager.default.removeItem(at: part)
             changed = true
         }
-        if let entries = try? readIndexLocked(directory: directory) {
+        if case .loaded(let entries, _) = loadIndexOnQueue(directory: directory) {
             let remaining = entries.filter { $0.id != id }
             if remaining.count != entries.count {
                 removed = true
                 changed = true
-                try? writeIndexLocked(remaining, directory: directory)
+                try? writeIndexOnQueue(remaining, directory: directory)
             }
         }
+        if changed { notifyChanged() }
         return removed
     }
 
-    func clearAll() {
-        lock.lock()
-        defer { lock.unlock() }
+    private func clearAllOnQueue() {
         guard let directory = try? RecordingFiles.directory(create: true),
               let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         else { return }
-        for file in files where file.lastPathComponent.hasSuffix(".ezrec") ||
-            file.lastPathComponent.hasSuffix(".part") || file.lastPathComponent == "index.ezidx" {
-            try? FileManager.default.removeItem(at: file)
+        for file in files {
+            let name = file.lastPathComponent
+            if name.hasSuffix(".ezrec") || name.hasSuffix(".part") ||
+                name == RecordingIndexStorage.fileName || name.hasPrefix(RecordingIndexStorage.quarantinePrefix) {
+                try? FileManager.default.removeItem(at: file)
+            }
         }
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(name: RecordingStore.changedNotification, object: nil)
-        }
+        notifyChanged()
     }
 
-    func beginImport(_ meta: RecordingMeta) throws -> Import {
+    private func beginImportOnQueue(_ meta: RecordingMeta) throws -> Import {
         guard RecordingMeta.validID(meta.id) else { throw RecordingFormatError.malformed }
-        lock.lock()
-        defer { lock.unlock() }
         let directory = try RecordingFiles.directory(create: true)
         let final = directory.appendingPathComponent("\(meta.id).ezrec")
         let part = directory.appendingPathComponent("\(meta.id).ezrec.part")
@@ -225,12 +310,10 @@ final class RecordingStore: @unchecked Sendable {
         return Import(meta: meta, partURL: part, finalURL: final, key: key, salt: salt, handle: handle)
     }
 
-    func appendImport(_ active: Import, plaintext: Data) throws {
+    private func appendImportOnQueue(_ active: Import, plaintext: Data) throws {
         guard !active.closed, !plaintext.isEmpty, plaintext.count <= RecordingChunkCipher.chunkBytes else {
             throw RecordingFormatError.malformed
         }
-        lock.lock()
-        defer { lock.unlock() }
         guard active.totalPlain + Int64(plaintext.count) <= 500_000_000 else {
             throw RecordingFormatError.malformed
         }
@@ -246,14 +329,10 @@ final class RecordingStore: @unchecked Sendable {
         }
     }
 
-    func finishImport(_ active: Import) throws -> RecordingMeta {
+    private func finishImportOnQueue(_ active: Import) throws -> RecordingMeta {
         var finished: RecordingMeta?
         var changed = false
-        lock.lock()
-        defer {
-            lock.unlock()
-            if changed { notifyChanged() }
-        }
+        defer { if changed { notifyChanged() } }
         guard !active.closed, active.totalPlain > 0 else { throw RecordingFormatError.malformed }
         do {
             if !active.buffer.isEmpty {
@@ -274,14 +353,22 @@ final class RecordingStore: @unchecked Sendable {
             active.published = true
             let values = try? active.finalURL.resourceValues(forKeys: [.fileSizeKey])
             let size = Int64(values?.fileSize ?? 0)
-            let endedAt = active.meta.endedAt > 0 ? active.meta.endedAt
+            let rawEndedAt = active.meta.endedAt > 0 ? active.meta.endedAt
                 : Int64(Date().timeIntervalSince1970 * 1_000)
+            let endedAt = min(max(rawEndedAt, active.meta.startedAt), RecordingMeta.maxTimestampMs)
             let meta = active.meta.withLocalFile(bytes: size, endedAt: endedAt)
             let directory = try RecordingFiles.directory(create: true)
-            var entries = try readIndexLocked(directory: directory)
+            var entries: [RecordingMeta]
+            switch loadIndexOnQueue(directory: directory) {
+            case .loaded(let loaded, _):
+                entries = loaded
+            case .absent, .corrupt, .unavailable:
+                // A corrupt index has already been quarantined; a new import rebuilds a fresh index.
+                entries = []
+            }
             entries.removeAll { $0.id == meta.id }
             entries.append(meta)
-            try writeIndexLocked(entries, directory: directory)
+            try writeIndexOnQueue(entries, directory: directory)
             finished = meta
             changed = true
         } catch {
@@ -298,24 +385,27 @@ final class RecordingStore: @unchecked Sendable {
         return finished!
     }
 
-    func abortImport(_ active: Import) {
-        lock.lock()
-        defer { lock.unlock() }
+    private func abortImportOnQueue(_ active: Import) {
         if !active.closed {
             active.closed = true
             try? active.handle.close()
         }
         active.buffer.removeAll(keepingCapacity: false)
-        try? FileManager.default.removeItem(at: active.partURL)
         if active.published {
             try? FileManager.default.removeItem(at: active.finalURL)
+            if let directory = try? RecordingFiles.directory(create: true),
+               case .loaded(let entries, _) = loadIndexOnQueue(directory: directory) {
+                let remaining = entries.filter { $0.id != active.meta.id }
+                if remaining.count != entries.count {
+                    try? writeIndexOnQueue(remaining, directory: directory)
+                }
+            }
         }
+        try? FileManager.default.removeItem(at: active.partURL)
     }
 
-    func openReader(_ id: String) throws -> RecordingStreamReader {
+    private func openReaderOnQueue(_ id: String) throws -> RecordingStreamReader {
         guard RecordingMeta.validID(id) else { throw RecordingFormatError.malformed }
-        lock.lock()
-        defer { lock.unlock() }
         let directory = try RecordingFiles.directory(create: true)
         let file = directory.appendingPathComponent("\(id).ezrec")
         guard FileManager.default.fileExists(atPath: file.path) else {
@@ -325,63 +415,85 @@ final class RecordingStore: @unchecked Sendable {
         return try RecordingStreamReader(url: file, key: key)
     }
 
-    private func cleanupOrphans() {
-        lock.lock()
-        defer { lock.unlock() }
+    private func cleanupOrphansOnQueue() {
         guard let directory = try? RecordingFiles.directory(create: true),
               let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
         else { return }
-        for file in files where file.lastPathComponent.hasSuffix(".part") {
-            try? FileManager.default.removeItem(at: file)
-        }
-        let indexURL = directory.appendingPathComponent("index.ezidx")
-        let entries: [RecordingMeta]?
-        if FileManager.default.fileExists(atPath: indexURL.path) {
-            entries = try? readIndexLocked(directory: directory)
-        } else {
-            entries = []
-        }
-        guard let entries else { return }
-        let ids = Set(entries.map(\.id))
-        for file in files where file.lastPathComponent.hasSuffix(".ezrec") {
-            let name = file.lastPathComponent
-            let id = String(name.dropLast(".ezrec".count))
-            if !RecordingMeta.validID(id) || !ids.contains(id) {
-                try? FileManager.default.removeItem(at: file)
+        let fileManager = FileManager.default
+        let state = loadIndexOnQueue(directory: directory)
+        let quarantine = RecordingIndexStorage.hasQuarantine(in: directory)
+        switch state {
+        case .unavailable, .corrupt:
+            // Never delete recordings when the index could not be read or decrypted.
+            return
+        case .absent:
+            if quarantine {
+                // Wait for a new import to rebuild the index; preserve every recording file.
+                return
+            }
+            for file in files where file.lastPathComponent.hasSuffix(".part") {
+                try? fileManager.removeItem(at: file)
+            }
+            // Do not delete unindexed .ezrec files when an index is absent: they may be recoverable.
+            return
+        case .loaded(let entries, let skipped):
+            let existing = entries.filter { entry in
+                guard RecordingMeta.validID(entry.id), let file = finalURL(directory, entry.id) else { return false }
+                return fileManager.fileExists(atPath: file.path)
+            }
+            if existing.count != entries.count || skipped > 0 {
+                try? writeIndexOnQueue(existing, directory: directory)
+            }
+            for file in files where file.lastPathComponent.hasSuffix(".part") {
+                try? fileManager.removeItem(at: file)
+            }
+            if quarantine { return }
+            let ids = Set(existing.map(\.id))
+            for file in files where file.lastPathComponent.hasSuffix(".ezrec") {
+                let name = file.lastPathComponent
+                let id = String(name.dropLast(".ezrec".count))
+                if !RecordingMeta.validID(id) || !ids.contains(id) {
+                    try? fileManager.removeItem(at: file)
+                }
             }
         }
-        let existing = entries.filter { entry in
-            guard RecordingMeta.validID(entry.id), let file = finalURL(directory, entry.id) else { return false }
-            return FileManager.default.fileExists(atPath: file.path)
+    }
+
+    private func loadIndexOnQueue(directory: URL) -> IndexState {
+        let indexURL = directory.appendingPathComponent(RecordingIndexStorage.fileName)
+        guard FileManager.default.fileExists(atPath: indexURL.path) else { return .absent }
+        let key: SymmetricKey
+        do {
+            key = SymmetricKey(data: try RecordingVault.key())
+        } catch {
+            return .unavailable
         }
-        if existing.count != entries.count {
-            try? writeIndexLocked(existing, directory: directory)
+        switch RecordingIndexStorage.load(directory: directory, key: key) {
+        case .absent:
+            return .absent
+        case .loaded(let entries, let skipped):
+            return .loaded(entries, skipped: skipped)
+        case .corrupt:
+            return .corrupt
         }
     }
 
-    private func readIndexLocked(directory: URL) throws -> [RecordingMeta] {
-        let indexURL = directory.appendingPathComponent("index.ezidx")
-        guard FileManager.default.fileExists(atPath: indexURL.path) else { return [] }
-        let stored = try Data(contentsOf: indexURL)
-        let key = SymmetricKey(data: try RecordingVault.key())
-        let plain = try RecordingIndexCipher.open(stored, key: key)
-        let entries = try JSONDecoder().decode([RecordingMeta].self, from: plain)
-        return entries.map { $0.normalized() }.filter {
-            RecordingMeta.validID($0.id) && $0.startedAt > 0 && $0.durationMs >= 0 && $0.bytes >= 0
-        }
-    }
-
-    private func writeIndexLocked(_ entries: [RecordingMeta], directory: URL) throws {
+    private func writeIndexOnQueue(_ entries: [RecordingMeta], directory: URL) throws {
         let key = SymmetricKey(data: try RecordingVault.key())
         let plain = try JSONEncoder().encode(entries)
         let sealed = try RecordingIndexCipher.seal(plain, key: key)
-        try sealed.write(to: directory.appendingPathComponent("index.ezidx"),
+        try sealed.write(to: directory.appendingPathComponent(RecordingIndexStorage.fileName),
                          options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 
     private func finalURL(_ directory: URL, _ id: String) -> URL? {
         guard RecordingMeta.validID(id) else { return nil }
         return directory.appendingPathComponent("\(id).ezrec")
+    }
+
+    private func hasFinalRecordingFiles(_ directory: URL) -> Bool {
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return false }
+        return files.contains { $0.hasSuffix(".ezrec") }
     }
 
     private func notifyChanged() {
@@ -462,15 +574,18 @@ final class RecordingStreamReader: @unchecked Sendable {
 /// On-demand TCP client for one `recording_lan` offer. Binds to an on-link Wi-Fi/bridge interface,
 /// sends the authenticated empty proof frame, validates every bounded frame and the exact plaintext size,
 /// and rejects trailing bytes after the last chunk.
-@MainActor
-final class RecordingLanClient {
-    private final class Peer {
+/// On-demand TCP client for one `recording_lan` offer. Binds to an on-link Wi-Fi/bridge interface,
+/// sends the authenticated empty proof frame, validates every bounded frame and the exact plaintext size,
+/// and rejects trailing bytes after the last chunk. All socket state and callbacks run on one serial
+/// background queue; `onChunk` performs the record import off the main actor and the UI callbacks hop
+/// back to the main actor inside RelayController.
+final class RecordingLanClient: @unchecked Sendable {
+    private final class Peer: @unchecked Sendable {
         enum Stage { case connecting, proof, receiving, eof }
         let connection: NWConnection
         var link: SecureLink
         var stage: Stage = .connecting
-        var generation = 0
-        var timeoutTask: Task<Void, Never>?
+        var timeoutGeneration: UInt64 = 0
 
         init(connection: NWConnection, link: SecureLink) {
             self.connection = connection
@@ -479,23 +594,25 @@ final class RecordingLanClient {
     }
 
     private let offer: RecordingLanOffer
-    private let onChunk: (Data) throws -> Void
-    private let onProgress: (Int64) -> Void
-    private let onFinished: (Bool) -> Void
+    private let onChunk: @Sendable (Data) throws -> Void
+    private let onProgress: @Sendable (Int64) -> Void
+    private let onFinished: @Sendable (Bool) -> Void
     private let monitors = [NWPathMonitor(), NWPathMonitor(requiredInterfaceType: .wifi),
                             NWPathMonitor(requiredInterfaceType: .other)]
+    private let queue = DispatchQueue(label: "app.xcall.relay.recording-lan", qos: .userInitiated)
     private var pendingPaths: Int
     private var tried = Set<String>()
     private var peers: [Peer] = []
     private var active: Peer?
     private var received: Int64 = 0
+    private var lastProgressAt: UInt64 = 0
     private var closed = false
     private var finished = false
 
     init(offer: RecordingLanOffer,
-         onChunk: @escaping (Data) throws -> Void,
-         onProgress: @escaping (Int64) -> Void,
-         onFinished: @escaping (Bool) -> Void) {
+         onChunk: @escaping @Sendable (Data) throws -> Void,
+         onProgress: @escaping @Sendable (Int64) -> Void,
+         onFinished: @escaping @Sendable (Bool) -> Void) {
         self.offer = offer
         self.onChunk = onChunk
         self.onProgress = onProgress
@@ -503,37 +620,52 @@ final class RecordingLanClient {
         pendingPaths = monitors.count
     }
 
+    deinit {
+        monitors.forEach { $0.cancel() }
+        for peer in peers { peer.connection.cancel() }
+    }
+
     func start() {
+        queue.async { [self] in startOnQueue() }
+    }
+
+    func cancel() {
+        queue.async { [self] in cancelOnQueue() }
+    }
+
+    private func startOnQueue() {
         guard !finished, !closed, !offer.endpoints.isEmpty, offer.key.count == 32,
               offer.bytes > 0, offer.bytes <= 500_000_000 else {
             finish(false)
             return
         }
-        for monitor in monitors {
-            monitor.pathUpdateHandler = { [weak self, weak monitor] path in
-                DispatchQueue.main.async {
-                    guard let self, let monitor, monitor.pathUpdateHandler != nil, !self.closed else { return }
-                    monitor.pathUpdateHandler = nil
-                    monitor.cancel()
-                    self.pendingPaths -= 1
-                    self.open(on: path)
-                }
+        for (index, monitor) in monitors.enumerated() {
+            monitor.pathUpdateHandler = { [weak self] path in
+                guard let self, !self.closed else { return }
+                let monitor = self.monitors[index]
+                guard monitor.pathUpdateHandler != nil else { return }
+                monitor.pathUpdateHandler = nil
+                monitor.cancel()
+                self.pendingPaths -= 1
+                self.open(on: path)
             }
-            monitor.start(queue: .main)
+            monitor.start(queue: queue)
         }
     }
 
-    func cancel() {
+    private func cancelOnQueue() {
         guard !closed else { return }
         closed = true
         finished = true
         active = nil
-        monitors.forEach { $0.cancel() }
         for peer in peers {
-            peer.timeoutTask?.cancel()
             peer.connection.cancel()
         }
         peers.removeAll()
+        for monitor in monitors {
+            monitor.pathUpdateHandler = nil
+            monitor.cancel()
+        }
     }
 
     private func open(on path: NWPath) {
@@ -557,21 +689,19 @@ final class RecordingLanClient {
                 let peer = Peer(connection: connection, link: link)
                 peers.append(peer)
                 connection.stateUpdateHandler = { [weak self, weak peer] state in
-                    DispatchQueue.main.async {
-                        guard let self, let peer, self.peers.contains(where: { $0 === peer }), !self.closed else {
-                            return
-                        }
-                        switch state {
-                        case .ready: self.beginProof(peer)
-                        case .failed, .cancelled:
-                            // Once a transfer is active, the pending receive completion or timeout reports errors.
-                            if self.active !== peer { self.fail(peer) }
-                        default: break
-                        }
+                    guard let self, let peer, self.peers.contains(where: { $0 === peer }), !self.closed else {
+                        return
+                    }
+                    switch state {
+                    case .ready: self.beginProof(peer)
+                    case .failed, .cancelled:
+                        // Once a transfer is active, the pending receive completion or timeout reports errors.
+                        if self.active !== peer { self.fail(peer) }
+                    default: break
                     }
                 }
                 armTimeout(peer, seconds: 12)
-                connection.start(queue: .main)
+                connection.start(queue: queue)
             }
         }
         if peers.isEmpty && pendingPaths == 0 && !finished {
@@ -586,10 +716,8 @@ final class RecordingLanClient {
               let proof = try? RelayWire.frame(sealed) else { return fail(peer) }
         armTimeout(peer, seconds: 5)
         peer.connection.send(content: proof, completion: .contentProcessed { [weak self, weak peer] error in
-            DispatchQueue.main.async {
-                guard let self, let peer, self.peers.contains(where: { $0 === peer }), !self.closed else { return }
-                if error == nil { self.receiveLength(peer) } else { self.fail(peer) }
-            }
+            guard let self, let peer, self.peers.contains(where: { $0 === peer }), !self.closed else { return }
+            if error == nil { self.receiveLength(peer) } else { self.fail(peer) }
         })
     }
 
@@ -599,13 +727,11 @@ final class RecordingLanClient {
         armTimeout(peer, seconds: 20)
         peer.connection.receive(minimumIncompleteLength: 4, maximumLength: 4) {
             [weak self, weak peer] data, _, _, error in
-            DispatchQueue.main.async {
-                guard let self, let peer, self.peers.contains(where: { $0 === peer }), !self.closed else { return }
-                guard error == nil, let data, data.count == 4 else { return self.fail(peer) }
-                let size = data.reduce(0) { ($0 << 8) | Int($1) }
-                guard (25...RelayWire.limit).contains(size) else { return self.fail(peer) }
-                self.receiveBody(peer, size: size)
-            }
+            guard let self, let peer, self.peers.contains(where: { $0 === peer }), !self.closed else { return }
+            guard error == nil, let data, data.count == 4 else { return self.fail(peer) }
+            let size = data.reduce(0) { ($0 << 8) | Int($1) }
+            guard (25...RelayWire.limit).contains(size) else { return self.fail(peer) }
+            self.receiveBody(peer, size: size)
         }
     }
 
@@ -613,66 +739,67 @@ final class RecordingLanClient {
         armTimeout(peer, seconds: 20)
         peer.connection.receive(minimumIncompleteLength: size, maximumLength: size) {
             [weak self, weak peer] data, _, _, error in
-            DispatchQueue.main.async {
-                guard let self, let peer, self.peers.contains(where: { $0 === peer }), !self.closed else { return }
-                guard error == nil, let data, data.count == size else { return self.fail(peer) }
-                guard let plain = try? peer.link.open(data), !plain.isEmpty,
-                      plain.count <= 16 * 1_024,
-                      self.received + Int64(plain.count) <= self.offer.bytes else {
-                    return self.fail(peer)
+            guard let self, let peer, self.peers.contains(where: { $0 === peer }), !self.closed else { return }
+            guard error == nil, let data, data.count == size else { return self.fail(peer) }
+            guard let plain = try? peer.link.open(data), !plain.isEmpty,
+                  plain.count <= 16 * 1_024,
+                  self.received + Int64(plain.count) <= self.offer.bytes else {
+                return self.fail(peer)
+            }
+            if self.active == nil {
+                self.active = peer
+                for other in self.peers where other !== peer {
+                    other.connection.cancel()
                 }
-                if self.active == nil {
-                    self.active = peer
-                    for other in self.peers where other !== peer {
-                        other.connection.cancel()
-                    }
-                    self.peers = [peer]
-                }
-                do {
-                    try self.onChunk(plain)
-                } catch {
-                    return self.fail(peer)
-                }
-                self.received += Int64(plain.count)
+                self.peers = [peer]
+            }
+            do {
+                try self.onChunk(plain)
+            } catch {
+                return self.fail(peer)
+            }
+            self.received += Int64(plain.count)
+            let now = DispatchTime.now().uptimeNanoseconds
+            if self.received == self.offer.bytes || now &- self.lastProgressAt >= 50_000_000 {
+                self.lastProgressAt = now
                 self.onProgress(self.received)
-                if self.received == self.offer.bytes {
-                    self.verifyEOF(peer)
-                } else {
-                    self.receiveLength(peer)
-                }
+            }
+            if self.received == self.offer.bytes {
+                self.verifyEOF(peer)
+            } else {
+                self.receiveLength(peer)
             }
         }
     }
 
-    private func verifyEOF(_ peer: Peer) {
-        peer.stage = .eof
-        armTimeout(peer, seconds: 2)
+    private func verifyEOF(_ peer: Peer, arm: Bool = true) {
+        if arm {
+            peer.stage = .eof
+            armTimeout(peer, seconds: 2)
+        }
         peer.connection.receive(minimumIncompleteLength: 1, maximumLength: 1) {
             [weak self, weak peer] data, _, isComplete, error in
-            DispatchQueue.main.async {
-                guard let self, let peer, self.peers.contains(where: { $0 === peer }), !self.closed else { return }
-                if let data, !data.isEmpty {
-                    return self.fail(peer)
-                }
-                if isComplete {
-                    self.finish(true)
-                } else if error == nil && data == nil {
-                    self.verifyEOF(peer)
-                } else {
-                    self.fail(peer)
-                }
+            guard let self, let peer, self.peers.contains(where: { $0 === peer }), !self.closed else { return }
+            if let data, !data.isEmpty {
+                return self.fail(peer)
+            }
+            if isComplete {
+                self.finish(true)
+            } else if error == nil && data == nil {
+                self.verifyEOF(peer, arm: false)
+            } else {
+                self.fail(peer)
             }
         }
     }
 
     private func armTimeout(_ peer: Peer, seconds: TimeInterval) {
-        peer.timeoutTask?.cancel()
-        peer.generation += 1
-        let generation = peer.generation
-        peer.timeoutTask = Task { [weak self, weak peer] in
-            do { try await Task.sleep(for: .seconds(max(0, seconds))) } catch { return }
-            guard !Task.isCancelled, let self, let peer, !self.closed, !self.finished,
-                  self.peers.contains(where: { $0 === peer }), peer.generation == generation else { return }
+        peer.timeoutGeneration &+= 1
+        let generation = peer.timeoutGeneration
+        queue.asyncAfter(deadline: .now() + max(0, seconds)) { [weak self, weak peer] in
+            guard let self, let peer, !self.closed, !self.finished,
+                  self.peers.contains(where: { $0 === peer }),
+                  peer.timeoutGeneration == generation else { return }
             self.fail(peer)
         }
     }
@@ -680,8 +807,6 @@ final class RecordingLanClient {
     private func fail(_ peer: Peer) {
         guard peers.contains(where: { $0 === peer }) else { return }
         peers.removeAll { $0 === peer }
-        peer.timeoutTask?.cancel()
-        peer.timeoutTask = nil
         peer.connection.cancel()
         if active === peer {
             active = nil
@@ -698,13 +823,14 @@ final class RecordingLanClient {
         finished = true
         closed = true
         active = nil
-        monitors.forEach { $0.cancel() }
         for peer in peers {
-            peer.timeoutTask?.cancel()
-            peer.timeoutTask = nil
             peer.connection.cancel()
         }
         peers.removeAll()
+        for monitor in monitors {
+            monitor.pathUpdateHandler = nil
+            monitor.cancel()
+        }
         onFinished(ok)
     }
 

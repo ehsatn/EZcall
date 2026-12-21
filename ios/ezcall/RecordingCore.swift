@@ -40,7 +40,7 @@ struct RecordingMeta: Codable, Identifiable, Hashable, Sendable {
             direction: direction?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? direction : nil,
             sim: sim.flatMap { $0 >= 0 ? $0 : nil },
             startedAt: startedAt,
-            endedAt: endedAt,
+            endedAt: min(max(endedAt, startedAt), Self.maxTimestampMs),
             durationMs: durationMs,
             bytes: bytes
         )
@@ -59,39 +59,59 @@ struct RecordingMeta: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
+    /// Practical upper bound for recording timestamps (2100-01-01T00:00:00Z in milliseconds).
+    static let maxTimestampMs: Int64 = 4_102_444_800_000
+
     private static func isBoolean(_ number: NSNumber) -> Bool {
         CFGetTypeID(number) == CFBooleanGetTypeID()
     }
 
+    /// Parses a JSON integer without letting `Double(Int64.max)` rounding admit 2^63.
     static func jsonInt64(_ value: Any?) -> Int64? {
         guard let number = value as? NSNumber, !isBoolean(number) else { return nil }
         let double = number.doubleValue
         guard double.isFinite, double.rounded(.towardZero) == double,
-              double >= Double(Int64.min), double <= Double(Int64.max) else { return nil }
-        return number.int64Value
+              double >= -9_223_372_036_854_775_808.0,
+              double < 9_223_372_036_854_775_808.0 else { return nil }
+        let integer = number.int64Value
+        let exactDoubleLimit: Int64 = 9_007_199_254_740_992
+        guard integer >= -exactDoubleLimit, integer <= exactDoubleLimit,
+              Double(integer) == double else { return nil }
+        return integer
     }
 
     /// Truncates to at most `limit` UTF-16 code units without splitting a scalar.
     static func truncate(_ value: String, _ limit: Int) -> String {
         guard limit > 0, value.utf16.count > limit else { return value }
-        var result = ""
+        var scalars: [Unicode.Scalar] = []
+        scalars.reserveCapacity(min(limit, value.unicodeScalars.count))
         var used = 0
         for scalar in value.unicodeScalars {
             let width = scalar.utf16.count
             if used + width > limit { break }
-            result.unicodeScalars.append(scalar)
+            scalars.append(scalar)
             used += width
         }
-        return result
+        return String(String.UnicodeScalarView(scalars))
+    }
+
+    static func isValidIndexEntry(_ meta: RecordingMeta) -> Bool {
+        validID(meta.id) &&
+            meta.startedAt > 0 && meta.startedAt <= maxTimestampMs &&
+            meta.endedAt >= meta.startedAt && meta.endedAt <= maxTimestampMs &&
+            meta.durationMs >= 0 && meta.durationMs <= 86_400_000 &&
+            meta.bytes >= 0 && meta.bytes <= 1_000_000_000
     }
 
     static func fromWire(_ object: [String: Any]) -> RecordingMeta? {
         guard let id = object["recording"] as? String, validID(id),
-              let startedAt = jsonInt64(object["started_at"]), startedAt > 0,
+              let startedAt = jsonInt64(object["started_at"]),
+              (1...maxTimestampMs).contains(startedAt),
               let durationMs = jsonInt64(object["duration_ms"]), (0...86_400_000).contains(durationMs),
               let bytes = jsonInt64(object["bytes"]), (0...1_000_000_000).contains(bytes)
         else { return nil }
-        let endedAt = max(jsonInt64(object["ended_at"]) ?? startedAt, startedAt)
+        let rawEndedAt = jsonInt64(object["ended_at"]) ?? startedAt
+        let endedAt = min(max(rawEndedAt, startedAt), maxTimestampMs)
         let callId = truncate((object["call_id"] as? String) ?? "", 40)
         let number = truncate((object["number"] as? String) ?? "", 80)
         let rawName = truncate((object["name"] as? String) ?? "", 160)
@@ -263,6 +283,275 @@ enum RecordingIndexCipher {
     }
 }
 
+enum RecordingIndexDecodeError: Error {
+    case notArray
+}
+
+/// Lenient index decoder: one malformed entry is skipped instead of hiding every valid entry.
+enum RecordingIndexCodec {
+    struct DecodeResult: Equatable, Sendable {
+        let entries: [RecordingMeta]
+        let skipped: Int
+    }
+
+    static func decode(_ data: Data) throws -> DecodeResult {
+        let json: Any
+        do {
+            json = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+        } catch {
+            throw error
+        }
+        guard let items = json as? [Any] else { throw RecordingIndexDecodeError.notArray }
+        var entries: [RecordingMeta] = []
+        entries.reserveCapacity(items.count)
+        var skipped = 0
+        for raw in items {
+            guard let object = raw as? [String: Any],
+                  JSONSerialization.isValidJSONObject(object),
+                  let itemData = try? JSONSerialization.data(withJSONObject: object),
+                  let meta = try? JSONDecoder().decode(RecordingMeta.self, from: itemData) else {
+                skipped += 1
+                continue
+            }
+            let normalized = meta.normalized()
+            guard RecordingMeta.isValidIndexEntry(normalized) else {
+                skipped += 1
+                continue
+            }
+            entries.append(normalized)
+        }
+        return DecodeResult(entries: entries, skipped: skipped)
+    }
+}
+
+enum RecordingIndexLoadResult: Equatable, Sendable {
+    case absent
+    case loaded([RecordingMeta], skipped: Int)
+    case corrupt(quarantinedTo: String?)
+}
+
+/// Loads the encrypted index. A corrupt or undecryptable file is moved aside to an
+/// `index.ezidx.corrupt-...` quarantine name instead of being silently treated as empty.
+enum RecordingIndexStorage {
+    static let fileName = "index.ezidx"
+    static let quarantinePrefix = "index.ezidx.corrupt-"
+
+    static func load(directory: URL, key: SymmetricKey, now: Date = Date()) -> RecordingIndexLoadResult {
+        let indexURL = directory.appendingPathComponent(fileName)
+        let fileManager = FileManager.default
+        guard fileManager.fileExists(atPath: indexURL.path) else { return .absent }
+        let stored: Data
+        do {
+            stored = try Data(contentsOf: indexURL)
+        } catch {
+            return .corrupt(quarantinedTo: quarantine(indexURL, directory: directory, now: now))
+        }
+        let plain: Data
+        do {
+            plain = try RecordingIndexCipher.open(stored, key: key)
+        } catch {
+            return .corrupt(quarantinedTo: quarantine(indexURL, directory: directory, now: now))
+        }
+        do {
+            let decoded = try RecordingIndexCodec.decode(plain)
+            return .loaded(decoded.entries, skipped: decoded.skipped)
+        } catch {
+            return .corrupt(quarantinedTo: quarantine(indexURL, directory: directory, now: now))
+        }
+    }
+
+    static func hasQuarantine(in directory: URL) -> Bool {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else {
+            return false
+        }
+        return names.contains { $0.hasPrefix(quarantinePrefix) }
+    }
+
+    private static func quarantine(_ indexURL: URL, directory: URL, now: Date) -> String? {
+        let fileManager = FileManager.default
+        let stamp = Int64(now.timeIntervalSince1970 * 1_000)
+        for attempt in 0..<100 {
+            let suffix = attempt == 0 ? "" : "-\(attempt)"
+            let destination = directory.appendingPathComponent("\(quarantinePrefix)\(stamp)\(suffix)")
+            if fileManager.fileExists(atPath: destination.path) { continue }
+            do {
+                try fileManager.moveItem(at: indexURL, to: destination)
+                return destination.lastPathComponent
+            } catch {
+                continue
+            }
+        }
+        return nil
+    }
+}
+
+/// Decides which user-visible errors a reset of in-flight recording requests should surface.
+enum RecordingInterruption: Equatable, Sendable {
+    case silent
+    case linkLost
+    case background
+}
+
+struct RecordingInterruptionOutcome: Equatable, Sendable {
+    let reportRefreshError: Bool
+    let reportDownloadError: Bool
+    let failedDownloadID: String?
+}
+
+enum RecordingRequestReset {
+    static func outcome(activeRefresh: Bool, activeDownloadID: String?,
+                        reason: RecordingInterruption) -> RecordingInterruptionOutcome {
+        switch reason {
+        case .silent:
+            return RecordingInterruptionOutcome(reportRefreshError: false, reportDownloadError: false,
+                                                failedDownloadID: nil)
+        case .linkLost:
+            return RecordingInterruptionOutcome(reportRefreshError: activeRefresh,
+                                                reportDownloadError: activeDownloadID != nil,
+                                                failedDownloadID: activeDownloadID)
+        case .background:
+            return RecordingInterruptionOutcome(reportRefreshError: false,
+                                                reportDownloadError: activeDownloadID != nil,
+                                                failedDownloadID: activeDownloadID)
+        }
+    }
+}
+
+/// Keeps at most about 600 KiB of preallocated PCM (144,000 buffered samples plus one 5,760-sample
+/// decoded packet) for a 48 kHz mono recording. The render callback never allocates, never compacts
+/// storage and uses a non-blocking lock attempt; if the producer is updating the indices at that
+/// instant the callback outputs silence. `push` waits on the producer thread when the ring is full.
+/// Cancelling releases the buffered indexes but the fixed ring remains allocated until the buffer
+/// is released; PCM and keys are not zeroized on release.
+final class RecordingPCMBuffer: @unchecked Sendable {
+    private struct State {
+        var readIndex: UInt64 = 0
+        var writeIndex: UInt64 = 0
+        var finished = false
+        var cancelled = false
+    }
+
+    let maxBufferedSamples: Int
+    let capacity: Int
+    private let storage: UnsafeMutablePointer<Float>
+    private let lock = NSLock()
+    private var state = State()
+
+    init(maxBufferedSamples: Int = 48_000 * 3, maxPushFrames: Int = 5_760) {
+        let buffered = max(1, maxBufferedSamples)
+        let push = max(1, maxPushFrames)
+        self.maxBufferedSamples = buffered
+        self.capacity = buffered + push
+        self.storage = .allocate(capacity: buffered + push)
+        self.storage.initialize(repeating: 0, count: buffered + push)
+    }
+
+    deinit { storage.deallocate() }
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return state.cancelled
+    }
+
+    var bufferedSampleCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return Int(state.writeIndex - state.readIndex)
+    }
+
+    var drainedAndFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return state.finished && state.writeIndex == state.readIndex
+    }
+
+    func push(_ frames: [Float]) {
+        guard !frames.isEmpty else { return }
+        var offset = 0
+        while offset < frames.count {
+            let startWrite: Int
+            let count: Int
+            lock.lock()
+            if state.cancelled || state.finished {
+                lock.unlock()
+                return
+            }
+            let buffered = Int(state.writeIndex - state.readIndex)
+            let free = capacity - buffered
+            if free == 0 {
+                lock.unlock()
+                Thread.sleep(forTimeInterval: 0.005)
+                continue
+            }
+            count = min(free, frames.count - offset)
+            startWrite = Int(state.writeIndex % UInt64(capacity))
+            lock.unlock()
+
+            frames.withUnsafeBufferPointer { source in
+                guard let base = source.baseAddress else { return }
+                let first = min(count, capacity - startWrite)
+                storage.advanced(by: startWrite).update(from: base + offset, count: first)
+                if count > first {
+                    storage.update(from: base + offset + first, count: count - first)
+                }
+            }
+
+            lock.lock()
+            if state.cancelled || state.finished {
+                lock.unlock()
+                return
+            }
+            state.writeIndex += UInt64(count)
+            lock.unlock()
+            offset += count
+        }
+    }
+
+    func finish() {
+        lock.lock()
+        if !state.cancelled { state.finished = true }
+        lock.unlock()
+    }
+
+    func cancel() {
+        lock.lock()
+        state.cancelled = true
+        state.finished = true
+        state.readIndex = 0
+        state.writeIndex = 0
+        lock.unlock()
+    }
+
+    /// Real-time callback path: no allocation, no compaction and no blocking lock wait.
+    func pull(into output: UnsafeMutablePointer<Float>, count: Int) {
+        guard count > 0 else { return }
+        guard lock.try() else {
+            output.update(repeating: 0, count: count)
+            return
+        }
+        defer { lock.unlock() }
+        if state.cancelled {
+            output.update(repeating: 0, count: count)
+            return
+        }
+        let available = Int(state.writeIndex - state.readIndex)
+        let take = min(available, count)
+        if take > 0 {
+            let start = Int(state.readIndex % UInt64(capacity))
+            let first = min(take, capacity - start)
+            output.update(from: storage.advanced(by: start), count: first)
+            if take > first {
+                output.advanced(by: first).update(from: storage, count: take - first)
+            }
+            state.readIndex += UInt64(take)
+        }
+        if count > take {
+            output.advanced(by: take).update(repeating: 0, count: count - take)
+        }
+    }
+}
+
 /// CRC-32/MPEG-2 used by Ogg pages (non-reflected polynomial 0x04c11db7, initial value 0).
 enum RecordingOgg {
     private static let crcTable: [UInt32] = {
@@ -302,14 +591,19 @@ struct RecordingOpusHead: Equatable, Sendable {
               bytes[8] == 1
         else { return nil }
         let channels = Int(bytes[9])
-        guard channels == 1 else { return nil }
+        guard channels == 1, bytes[18] == 0 else { return nil }
         let preSkip = Int(bytes[10]) | (Int(bytes[11]) << 8)
         return RecordingOpusHead(channels: channels, preSkip: preSkip)
     }
 }
 
-/// Incremental Ogg demuxer for the mono 48 kHz Opus stream written by the Sender. Packets may span pages.
+/// Incremental Ogg demuxer for the mono 48 kHz Opus stream written by the Sender. Packets may span
+/// pages. Only Sender streams are supported: granule positions are not validated and playback does
+/// not trim an EOS packet using the Ogg granule; OpusHead pre-skip is applied and the full decoded
+/// packets are played. In-progress packets are capped at 16 KiB before appending so a crafted
+/// continued-lacing stream cannot grow memory without bound.
 struct RecordingOggDemuxer {
+    static let maximumPacketBytes = 16 * 1024
     private var buffer: [UInt8] = []
     private var pendingPacket: [UInt8] = []
     private var sawBOS = false
@@ -319,6 +613,10 @@ struct RecordingOggDemuxer {
     private static let maximumPageBytes = 27 + 255 + 255 * 255
 
     mutating func feed(_ chunk: Data) throws -> [Data] {
+        guard chunk.count <= RecordingChunkCipher.chunkBytes,
+              buffer.count + chunk.count <= Self.maximumPageBytes + RecordingChunkCipher.chunkBytes else {
+            throw RecordingFormatError.malformed
+        }
         buffer.append(contentsOf: chunk)
         var received: [Data] = []
         while true {
@@ -369,6 +667,9 @@ struct RecordingOggDemuxer {
             for index in 0..<segmentCount {
                 let length = Int(page[27 + index])
                 if length > 0 {
+                    guard pendingPacket.count + length <= Self.maximumPacketBytes else {
+                        throw RecordingFormatError.malformed
+                    }
                     pendingPacket.append(contentsOf: page[offset..<(offset + length)])
                 }
                 offset += length

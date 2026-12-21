@@ -21,9 +21,15 @@ struct RecordingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var localRecordings: [RecordingMeta] = []
+    @State private var localError: String?
+    @State private var localLoadID = 0
     @State private var pendingDelete: RecordingMeta?
 
     private let store = RecordingStore.shared
+
+    private var callActive: Bool {
+        relay.callAudioActive || relay.phoneCall != nil || relay.activeCall != nil
+    }
 
     private var rows: [RecordingRow] {
         let localIDs = Set(localRecordings.map(\.id))
@@ -79,6 +85,11 @@ struct RecordingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 if let error = relay.recordingsError {
+                    Text(error)
+                        .font(.subheadline)
+                        .foregroundStyle(.red)
+                }
+                if let error = localError {
                     Text(error)
                         .font(.subheadline)
                         .foregroundStyle(.red)
@@ -139,10 +150,14 @@ struct RecordingsView: View {
             }
         }
         .onAppear {
+            player.updateCallState(active: callActive)
             reloadLocal()
             if relay.status == .connected && relay.recordingSupported {
                 relay.refreshRecordings()
             }
+        }
+        .onChange(of: callActive) { active in
+            player.updateCallState(active: active)
         }
         .onChange(of: relay.status) { status in
             if status == .connected {
@@ -219,7 +234,7 @@ struct RecordingsView: View {
                                 .frame(minWidth: 44, minHeight: 44)
                         }
                         .buttonStyle(.borderless)
-                        .disabled(!playing && (relay.callAudioActive || relay.phoneCall != nil || relay.activeCall != nil))
+                        .disabled(!playing && callActive)
                         .accessibilityLabel(Text(verbatim: playing ? ezText("Stop") : ezText("Play")))
                         Button(role: .destructive) {
                             pendingDelete = meta
@@ -328,15 +343,40 @@ struct RecordingsView: View {
     }
 
     private func reloadLocal() {
-        localRecordings = store.list()
+        localLoadID += 1
+        let loadID = localLoadID
+        let store = self.store
+        Task { @MainActor in
+            let result = await store.list()
+            guard loadID == self.localLoadID else { return }
+            self.localRecordings = result.entries
+            switch result.issue {
+            case .corruptIndex:
+                self.localError = ezText("The local recording list was damaged and has been set aside. Download a recording again to rebuild it.")
+            case .keyUnavailable:
+                self.localError = ezText("Could not unlock saved recordings.")
+            case .storageUnavailable:
+                self.localError = ezText("Could not read saved recordings.")
+            case nil:
+                self.localError = nil
+            }
+            if let playing = self.player.playingID,
+               !self.localRecordings.contains(where: { $0.id == playing }) {
+                self.player.stop()
+            }
+        }
     }
 
     private func delete(_ meta: RecordingMeta) {
         if player.playingID == meta.id {
             player.stop()
         }
-        _ = store.delete(meta.id)
-        reloadLocal()
         pendingDelete = nil
+        let id = meta.id
+        let store = self.store
+        Task { @MainActor in
+            _ = await store.delete(id)
+            self.reloadLocal()
+        }
     }
 }

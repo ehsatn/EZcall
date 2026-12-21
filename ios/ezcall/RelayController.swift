@@ -1017,6 +1017,7 @@ final class RelayController: NSObject, ObservableObject {
         guard !initialized else { return }
         initialized = true
         calls.relay = self
+        RecordingStore.shared.scheduleStartupCleanup()
         #if DEBUG && targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--ui-testing-seed-keep-data") {
             seedRetainedHistoryForUITests()
@@ -1060,6 +1061,8 @@ final class RelayController: NSObject, ObservableObject {
                      UIApplication.willTerminateNotification] {
             center.addObserver(self, selector: #selector(flushPendingSave), name: name, object: nil)
         }
+        center.addObserver(self, selector: #selector(recordingLeftForeground),
+                           name: UIApplication.willResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(preferencesChanged),
                            name: UserDefaults.didChangeNotification, object: nil)
         notificationLanguage = EzcallLanguage.current
@@ -1067,6 +1070,17 @@ final class RelayController: NSObject, ObservableObject {
 
     @objc private func flushPendingSave() {
         flushPersist()
+    }
+
+    @objc private func recordingLeftForeground() {
+        interruptRecordingDownloadForBackground()
+    }
+
+    /// A foreground-only LAN transfer cannot continue in the background; stop it cleanly and report why.
+    func interruptRecordingDownloadForBackground() {
+        guard recordingDownloadID != nil || pendingRecordingDownload != nil ||
+                recordingImport != nil || recordingClient != nil else { return }
+        resetRecordingRequests(reason: .background)
     }
 
     @objc nonisolated private func preferencesChanged() {
@@ -1481,7 +1495,7 @@ final class RelayController: NSObject, ObservableObject {
         guard vaultRead else { return }
         if id == nil { stopBluetooth() }
         drainPersistWrites()
-        resetRecordingRequests()
+        resetRecordingRequests(reason: .silent)
         do {
             let keepInbox = keepingData || data.hasDeviceContacts || (id != nil && hasLocalInbox)
             let next: RelayData
@@ -1505,8 +1519,7 @@ final class RelayController: NSObject, ObservableObject {
             rememberPushRevocations()
             try LocalVault.removePairing(keepingInbox: keepInbox)
             if !keepingData {
-                RecordingStore.shared.clearAll()
-                RecordingVault.forget()
+                RecordingStore.shared.clearAllAndForgetVault()
             }
             recordings = []
             recordingsError = nil
@@ -3667,7 +3680,7 @@ final class RelayController: NSObject, ObservableObject {
         if networkPending { finishNetwork(false) }
         receivedCapabilities = false
         recordingSupported = false
-        resetRecordingRequests()
+        resetRecordingRequests(reason: .linkLost)
         supportsEndStatus = false
         supportsSmsLAN = false
         smsLANRetryAfter = ContinuousClock.now
@@ -4482,7 +4495,7 @@ final class RelayController: NSObject, ObservableObject {
             supportsSmsLAN = capabilities.sms_lan_v1 == true
             recordingSupported = capabilities.recordings == true
             if !recordingSupported {
-                resetRecordingRequests()
+                resetRecordingRequests(reason: .silent)
                 recordings = []
                 recordingsError = nil
                 recordingDownloadError = nil
@@ -5958,7 +5971,13 @@ final class RelayController: NSObject, ObservableObject {
         }
     }
 
-    private func resetRecordingRequests() {
+    private func resetRecordingRequests(reason: RecordingInterruption = .silent) {
+        let activeDownloadID = pendingRecordingDownload?.meta.id ?? recordingDownloadID
+        let outcome = RecordingRequestReset.outcome(
+            activeRefresh: recordingsRequestID != nil || recordingsLoading,
+            activeDownloadID: activeDownloadID,
+            reason: reason
+        )
         recordingClient?.cancel()
         recordingClient = nil
         if let active = recordingImport {
@@ -5974,6 +5993,15 @@ final class RelayController: NSObject, ObservableObject {
         recordingDownloadID = nil
         recordingDownloadProgress = nil
         recordingsLoading = false
+        if outcome.reportRefreshError {
+            recordingsError = ezText("Could not load recordings. Try again.")
+        }
+        if outcome.reportDownloadError {
+            recordingDownloadError = reason == .background
+                ? ezText("Download stopped because EasyCall left the foreground. Keep the app open and try again.")
+                : ezText("Transfer failed. Keep both phones on the same Wi-Fi and try again.")
+            recordingDownloadErrorID = outcome.failedDownloadID
+        }
     }
 
     private func failRecordingDownload(requestID: String? = nil, message: String) {
@@ -6059,57 +6087,64 @@ final class RelayController: NSObject, ObservableObject {
                 return
             }
             let store = RecordingStore.shared
-            let imported: RecordingStore.Import
-            do {
-                imported = try store.beginImport(meta)
-            } catch {
-                failRecordingDownload(requestID: id, message: transferFailure)
-                return
-            }
-            recordingImport = imported
-            recordingDownloadDeadline?.invalidate()
-            recordingDownloadDeadline = nil
-            let client = RecordingLanClient(
-                offer: offer,
-                onChunk: { [weak self] chunk in
-                    guard let self, self.recordingImport === imported else {
-                        throw RecordingFormatError.malformed
-                    }
-                    try store.appendImport(imported, plaintext: chunk)
-                },
-                onProgress: { [weak self] received in
-                    guard let self, self.pendingRecordingDownload?.requestID == id else { return }
-                    self.recordingDownloadProgress = min(1, Double(received) / Double(offer.bytes))
-                },
-                onFinished: { [weak self] ok in
-                    guard let self, self.pendingRecordingDownload?.requestID == id,
-                          self.recordingImport === imported else { return }
-                    let finished: Bool
-                    if ok {
-                        do {
-                            _ = try store.finishImport(imported)
-                            finished = true
-                        } catch {
-                            store.abortImport(imported)
-                            finished = false
-                        }
-                    } else {
-                        store.abortImport(imported)
-                        finished = false
-                    }
-                    self.recordingImport = nil
-                    self.recordingClient = nil
-                    self.recordingDownloadDeadline?.invalidate()
-                    self.recordingDownloadDeadline = nil
-                    self.pendingRecordingDownload = nil
-                    self.recordingDownloadID = nil
-                    self.recordingDownloadProgress = nil
-                    self.recordingDownloadError = finished ? nil : transferFailure
-                    self.recordingDownloadErrorID = finished ? nil : meta.id
+            Task { @MainActor [weak self] in
+                let imported: RecordingStore.Import
+                do {
+                    imported = try await store.beginImport(meta)
+                } catch {
+                    self?.failRecordingDownload(requestID: id, message: transferFailure)
+                    return
                 }
-            )
-            recordingClient = client
-            client.start()
+                guard let self, self.pendingRecordingDownload?.requestID == id,
+                      self.recordingImport == nil else {
+                    store.abortImport(imported)
+                    return
+                }
+                self.recordingImport = imported
+                self.recordingDownloadDeadline?.invalidate()
+                self.recordingDownloadDeadline = nil
+                let client = RecordingLanClient(
+                    offer: offer,
+                    onChunk: { chunk in
+                        try store.appendImport(imported, plaintext: chunk)
+                    },
+                    onProgress: { [weak self] received in
+                        let progress = min(1, Double(received) / Double(offer.bytes))
+                        Task { @MainActor [weak self] in
+                            guard let self, self.pendingRecordingDownload?.requestID == id else { return }
+                            self.recordingDownloadProgress = progress
+                        }
+                    },
+                    onFinished: { [weak self] ok in
+                        var finished = false
+                        if ok {
+                            do {
+                                _ = try store.finishImport(imported)
+                                finished = true
+                            } catch {
+                                store.abortImport(imported)
+                            }
+                        } else {
+                            store.abortImport(imported)
+                        }
+                        Task { @MainActor [weak self] in
+                            guard let self, self.pendingRecordingDownload?.requestID == id,
+                                  self.recordingImport === imported else { return }
+                            self.recordingImport = nil
+                            self.recordingClient = nil
+                            self.recordingDownloadDeadline?.invalidate()
+                            self.recordingDownloadDeadline = nil
+                            self.pendingRecordingDownload = nil
+                            self.recordingDownloadID = nil
+                            self.recordingDownloadProgress = nil
+                            self.recordingDownloadError = finished ? nil : transferFailure
+                            self.recordingDownloadErrorID = finished ? nil : meta.id
+                        }
+                    }
+                )
+                self.recordingClient = client
+                client.start()
+            }
         default:
             break
         }

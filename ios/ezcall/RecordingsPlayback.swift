@@ -1,91 +1,11 @@
 import AVFoundation
 import Combine
-import CryptoKit
 import Darwin
 import Foundation
-import os
 
 enum RecordingPlaybackError: Error {
     case format
     case codec
-}
-
-/// Bounded thread-safe PCM queue between the decrypt/decoder producer and the realtime audio render callback.
-final class RecordingPCMBuffer: @unchecked Sendable {
-    private struct State: Sendable {
-        var samples: [Float] = []
-        var head = 0
-        var finished = false
-        var cancelled = false
-    }
-
-    let maxBufferedSamples: Int
-    private let state = OSAllocatedUnfairLock(initialState: State())
-
-    init(maxBufferedSamples: Int = 48_000 * 3) {
-        self.maxBufferedSamples = maxBufferedSamples
-    }
-
-    var isCancelled: Bool {
-        state.withLockUnchecked { $0.cancelled }
-    }
-
-    var bufferedSampleCount: Int {
-        state.withLockUnchecked { $0.samples.count - $0.head }
-    }
-
-    var drainedAndFinished: Bool {
-        state.withLockUnchecked { $0.finished && ($0.samples.count - $0.head) == 0 }
-    }
-
-    func push(_ frames: [Float]) {
-        guard !frames.isEmpty else { return }
-        state.withLockUnchecked { current in
-            guard !current.cancelled else { return }
-            current.samples.append(contentsOf: frames)
-        }
-    }
-
-    func finish() {
-        state.withLockUnchecked { $0.finished = true }
-    }
-
-    func cancel() {
-        state.withLockUnchecked { current in
-            current.cancelled = true
-            current.finished = true
-            current.samples.removeAll(keepingCapacity: false)
-            current.head = 0
-        }
-    }
-
-    func pull(into output: UnsafeMutablePointer<Float>, count: Int) {
-        guard count > 0 else { return }
-        state.withLockUnchecked { current in
-            if current.cancelled {
-                output.update(repeating: 0, count: count)
-                return
-            }
-            let available = current.samples.count - current.head
-            let take = min(available, count)
-            if take > 0 {
-                let start = current.head
-                current.samples.withUnsafeBufferPointer { values in
-                    if let base = values.baseAddress {
-                        output.update(from: base + start, count: take)
-                    }
-                }
-                current.head += take
-            }
-            if count > take {
-                output.advanced(by: take).update(repeating: 0, count: count - take)
-            }
-            if current.head > 0 && (current.head >= current.samples.count || current.head >= 48_000) {
-                current.samples.removeFirst(current.head)
-                current.head = 0
-            }
-        }
-    }
 }
 
 private final class RecordingOpusDecoder {
@@ -167,7 +87,10 @@ private final class RecordingOpusDecoder {
 }
 
 enum RecordingPlaybackProducer {
-    /// Decrypts the local chunked file and decodes Ogg Opus in bounded memory. Never stores plaintext on disk.
+    /// Decrypts the local chunked file and decodes Ogg Opus in bounded memory. Never stores plaintext on disk,
+    /// though decrypted chunks, decoded samples and Opus internal state are not zeroized on release.
+    /// Supports the Sender's mono 48 kHz Ogg/Opus format: OpusHead pre-skip is applied, while Ogg granule
+    /// positions and EOS-granule end trimming are intentionally not interpreted (full packets are played).
     static func produce(id: String, buffer: RecordingPCMBuffer) -> Bool {
         do {
             let reader = try RecordingStore.shared.openReader(id)
@@ -233,6 +156,13 @@ final class RecordingPlaybackController: ObservableObject {
     private var completionTask: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
     private var sessionActive = false
+    private var callBlocksPlayback = false
+
+    /// RecordingsView calls this from relay.phoneCall, relay.activeCall and relay.callAudioActive changes.
+    func updateCallState(active: Bool) {
+        callBlocksPlayback = active
+        if active { stop() }
+    }
 
     func toggle(_ id: String) {
         if playingID == id {
@@ -249,6 +179,7 @@ final class RecordingPlaybackController: ObservableObject {
     func start(_ id: String) {
         teardown()
         playbackError = nil
+        guard !callBlocksPlayback else { return }
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000,
                                          channels: 1, interleaved: false) else {
             playbackError = ezText("Could not play this recording.")
@@ -275,10 +206,7 @@ final class RecordingPlaybackController: ObservableObject {
         } catch {
             engine.stop()
             engine.detach(source)
-            if sessionActive {
-                sessionActive = false
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-            }
+            deactivateSessionIfOwned()
             playbackError = ezText("Could not play this recording.")
             return
         }
@@ -329,10 +257,15 @@ final class RecordingPlaybackController: ObservableObject {
         engine = nil
         sourceNode = nil
         removeObservers()
-        if sessionActive {
-            sessionActive = false
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        }
+        deactivateSessionIfOwned()
+    }
+
+    /// Never deactivates the shared AVAudioSession while a relay call owns call audio.
+    private func deactivateSessionIfOwned() {
+        guard sessionActive else { return }
+        sessionActive = false
+        guard !callBlocksPlayback else { return }
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     private func installObservers(engine: AVAudioEngine) {
