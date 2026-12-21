@@ -44,7 +44,11 @@ internal class CallAudio(private val context: Context, private val events: Event
 
     /** Enables the recording tee for one active call, or clears it with a null call id. */
     fun setRecordingTap(callId: String?, sink: PcmTap?) {
-        recordingTap = if (callId != null && sink != null) RecordingTap(callId, sink) else null
+        val next = if (callId != null && sink != null) RecordingTap(callId, sink) else null
+        if (recordingTap == next) return
+        recordingTap = next
+        // A half-frame buffered under the previous tap must never pair with the new recording.
+        stream?.let { current -> synchronized(current) { current.recordingHalves.clear() } }
     }
 
     interface Events {
@@ -120,7 +124,7 @@ internal class CallAudio(private val context: Context, private val events: Event
                          val recordable: Boolean) {
         val key = ByteArray(32).also(SecureRandom()::nextBytes)
         val seal = Wire.AudioSeal(key, Wire.AudioSeal.ANDROID_TO_IPHONE, Wire.AudioSeal.IPHONE_TO_ANDROID)
-        val recordingHalves = CallRecordingPcm.Halves()
+        val recordingHalves = CallRecordingPcm.RecordingHalvesGate()
         @Volatile var number: GuidedNumber? = null
         @Volatile var playing: GuidedNumber? = null
         var numberBank: GuidedVoice? = null
@@ -445,6 +449,8 @@ internal class CallAudio(private val context: Context, private val events: Event
                 }
             }
             val recording = recordsCallAudio(current.recordable, recordingTap?.callId, current.callId)
+            // Leaving raw 10 ms mode discards any unmatched raw half-frame.
+            current.recordingHalves.onRawMode(raw)
             if (raw) {
                 current.capturedHalves.clear()
                 current.downlink.reset()

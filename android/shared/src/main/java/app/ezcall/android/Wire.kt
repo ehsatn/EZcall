@@ -41,8 +41,19 @@ internal object Wire {
     fun smsLanSession(key: ByteArray, central: Boolean = false): Session {
         require(key.size == 32)
         val c2a = hmac(key, "xcall/v1/sms-lan/c2a".toByteArray())
-        val a2c = hmac(key, "xcall/v1/sms-lan/a2c".toByteArray())
-        return if (central) Session(a2c, c2a, byteArrayOf()) else Session(c2a, a2c, byteArrayOf())
+        val a2c = try {
+            hmac(key, "xcall/v1/sms-lan/a2c".toByteArray())
+        } catch (error: Throwable) {
+            c2a.fill(0)
+            throw error
+        }
+        return try {
+            // Session copies each direction key into its own SecretKeySpec; wipe our temporaries.
+            if (central) Session(a2c, c2a, byteArrayOf()) else Session(c2a, a2c, byteArrayOf())
+        } finally {
+            c2a.fill(0)
+            a2c.fill(0)
+        }
     }
 
     fun derive(psk: ByteArray, shared: ByteArray, client: ByteArray, server: ByteArray, central: Boolean = false): Session {
@@ -51,7 +62,12 @@ internal object Wire {
         val c2a = hmac(prk, "xcall/v1/c2a".toByteArray() + 1.toByte())
         val a2c = hmac(prk, "xcall/v1/a2c".toByteArray() + 1.toByte())
         val next = hmac(prk, "xcall/v1/next".toByteArray() + 1.toByte())
-        return if (central) Session(a2c, c2a, next) else Session(c2a, a2c, next)
+        return try {
+            if (central) Session(a2c, c2a, next) else Session(c2a, a2c, next)
+        } finally {
+            c2a.fill(0)
+            a2c.fill(0)
+        }
     }
 
     fun makeHello(psk: ByteArray, incoming: ByteArray): Pair<ByteArray, Session> {

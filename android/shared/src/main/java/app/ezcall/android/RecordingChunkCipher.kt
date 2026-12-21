@@ -73,6 +73,8 @@ internal class EncryptedRecordingOutputStream(
     private var used = 0
     private var index = 0
     private var closed = false
+    private var flushed = false
+    private var sinkClosed = false
 
     init {
         sink.write(RecordingChunkCipher.header(salt))
@@ -101,9 +103,11 @@ internal class EncryptedRecordingOutputStream(
 
     private fun flushChunk() {
         if (used == 0) return
-        val sealed = RecordingChunkCipher.seal(key, salt, index++, buffer, 0, used)
+        val chunkIndex = index
+        val sealed = RecordingChunkCipher.seal(key, salt, chunkIndex, buffer, 0, used)
         sink.write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(sealed.size).array())
         sink.write(sealed)
+        index = chunkIndex + 1
         used = 0
     }
 
@@ -115,9 +119,28 @@ internal class EncryptedRecordingOutputStream(
 
     override fun close() {
         if (closed) return
-        closed = true
-        flushChunk()
-        sink.close()
+        // Emit the final partial chunk at most once; a failed sink close stays retryable.
+        if (!flushed) {
+            try {
+                flushChunk()
+                flushed = true
+            } catch (error: Throwable) {
+                runCatching { sink.close() }
+                sinkClosed = true
+                closed = true
+                throw error
+            }
+        }
+        try {
+            if (!sinkClosed) {
+                sink.close()
+                sinkClosed = true
+            }
+            closed = true
+        } catch (error: Throwable) {
+            // Keep closed=false so a later close() retries only sink.close(), never the final chunk.
+            throw error
+        }
     }
 
     private fun ensureOpen() {

@@ -35,4 +35,17 @@ internal object CallRecordingPcm {
 
         fun clear() = pair.clear()
     }
+
+    /** Tracks the raw 10 ms recording tee so mode/tap changes cannot pair a stale pending half. */
+    class RecordingHalvesGate {
+        private val halves = Halves()
+
+        fun clear() = halves.clear()
+
+        fun onRawMode(raw: Boolean) {
+            if (!raw) halves.clear()
+        }
+
+        fun push(half: ByteArray): ByteArray? = halves.push(half)
+    }
 }

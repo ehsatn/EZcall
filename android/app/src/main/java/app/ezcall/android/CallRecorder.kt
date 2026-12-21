@@ -10,25 +10,44 @@ import java.util.concurrent.locks.LockSupport
  * Records both directions of a relayed call on the Sending phone.
  *
  * Audio frames arrive from the call-audio threads and are only offered to bounded queues, so the
- * live call path never blocks or allocates a file operation. A low-priority worker mixes downlink
- * and Receiver uplink in 20 ms frames, encodes Opus at ~32 kbps, and writes the chunk-encrypted
- * Ogg/Opus recording on a background thread. If the worker falls behind, recording frames are
- * dropped and the call stays untouched.
+ * live call path performs no file I/O or storage waits; it still performs bounded in-memory tap,
+ * copy and queue operations. A low-priority worker mixes downlink and Receiver uplink in 20 ms
+ * frames, encodes Opus at ~32 kbps, and writes the chunk-encrypted Ogg/Opus recording on a
+ * background thread. If the worker falls behind, recording frames are dropped and the call stays
+ * untouched.
  */
 internal class CallRecorder(
-    context: Context,
-    private val store: RecordingStore = RecordingStore.get(context),
+    context: Context? = null,
+    private val store: RecordingStore = RecordingStore.get(checkNotNull(context) { "RecordingStore requires a Context" }),
     private val encoderFactory: () -> Opus.CallEncoder? = {
         NativeCallOpus.openEncoderOrNull(RECORDING_PACKET_LIMIT)
             ?: runCatching { Opus.Encoder(RECORDING_PACKET_LIMIT) }.getOrNull()
     },
     private val elapsed: () -> Long = { SystemClock.elapsedRealtime() },
+    private val threadFactory: (Runnable) -> Thread = { runnable ->
+        Thread(runnable, "ezcall-recording").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY - 1
+        }
+    },
     private val onState: (Status) -> Unit = {},
 ) : CallAudio.PcmTap {
     sealed interface Status {
         data class Recording(val meta: RecordingMeta) : Status
         data class Finished(val callId: String, val recordingId: String, val meta: RecordingMeta?) : Status
         data class Failed(val callId: String, val recordingId: String, val message: String) : Status
+    }
+
+    sealed interface StartResult {
+        data class Started(val meta: RecordingMeta) : StartResult
+        object Busy : StartResult
+        object Failed : StartResult
+    }
+
+    private sealed interface Finalization {
+        data class Completed(val meta: RecordingMeta) : Finalization
+        object Empty : Finalization
+        data class Failed(val message: String) : Finalization
     }
 
     private val lock = Any()
@@ -40,22 +59,35 @@ internal class CallRecorder(
     val activeCallId: String? get() = session?.takeIf { !it.stopping }?.callId
     val activeRecordingId: String? get() = session?.takeIf { !it.stopping }?.recordingId
 
-    /** Starts recording [callId]. Returns false if a recording is already active or setup fails. */
-    fun start(callId: String, number: String, name: String?, direction: String?, sim: Int?): RecordingMeta? {
+    /** Starts recording [callId]. Returns a distinct busy result if a session still exists. */
+    fun start(callId: String, number: String, name: String?, direction: String?, sim: Int?): StartResult {
         synchronized(lock) {
-            if (session != null) return null
-            val encoder = runCatching { encoderFactory() }.getOrNull() ?: return null
+            if (session != null) return StartResult.Busy
+            val encoder = runCatching { encoderFactory() }.getOrNull() ?: return StartResult.Failed
             val active = try {
                 store.create(callId, number, name, direction, sim)
             } catch (error: Throwable) {
                 runCatching { encoder.release() }
-                return null
+                return StartResult.Failed
             }
-            val current = Session(active, encoder)
+            val current = try {
+                Session(active, encoder)
+            } catch (error: Throwable) {
+                runCatching { encoder.release() }
+                runCatching { store.abort(active) }
+                return StartResult.Failed
+            }
             session = current
             halves.clear()
-            current.thread.start()
-            return current.active.meta
+            try {
+                current.thread.start()
+            } catch (error: Throwable) {
+                session = null
+                runCatching { encoder.release() }
+                runCatching { store.abort(active) }
+                return StartResult.Failed
+            }
+            return StartResult.Started(current.active.meta)
         }
     }
 
@@ -117,10 +149,7 @@ internal class CallRecorder(
         val mixed = ByteArray(CallRecordingPcm.FRAME_BYTES)
         @Volatile var stopping = false
         var encodedPackets = 0L
-        val thread = Thread(this, "ezcall-recording").apply {
-            isDaemon = true
-            priority = Thread.NORM_PRIORITY - 1
-        }
+        val thread = threadFactory(this)
 
         override fun run() {
             var failure: Throwable? = null
@@ -161,12 +190,12 @@ internal class CallRecorder(
             } catch (error: Throwable) {
                 failure = error
             } finally {
-                val meta = finalizeRecording(failure)
+                val outcome = finalizeRecording(failure)
                 synchronized(lock) { if (session === this) session = null }
-                val status = if (failure != null && meta == null) {
-                    Status.Failed(callId, recordingId, "Recording failed")
-                } else {
-                    Status.Finished(callId, recordingId, meta)
+                val status = when (outcome) {
+                    is Finalization.Completed -> Status.Finished(callId, recordingId, outcome.meta)
+                    Finalization.Empty -> Status.Finished(callId, recordingId, null)
+                    is Finalization.Failed -> Status.Failed(callId, recordingId, outcome.message)
                 }
                 onState(status)
             }
@@ -185,22 +214,32 @@ internal class CallRecorder(
             while (queue.poll() != null) dropped.incrementAndGet()
         }
 
-        private fun finalizeRecording(failure: Throwable?): RecordingMeta? {
+        private fun finalizeRecording(failure: Throwable?): Finalization {
             return try {
-                if (failure != null) {
-                    active.ogg.finish()
-                    active.encrypted.close()
-                    store.abort(active)
-                    null
-                } else if (encodedPackets == 0L) {
-                    store.abort(active)
-                    null
-                } else {
-                    store.finish(active, encodedPackets * FRAME_MS)
+                when {
+                    failure != null -> {
+                        runCatching { active.ogg.finish() }
+                        runCatching { active.encrypted.close() }
+                        runCatching { store.abort(active) }
+                        Finalization.Failed("Recording failed")
+                    }
+                    encodedPackets == 0L -> {
+                        runCatching { store.abort(active) }
+                        Finalization.Empty
+                    }
+                    else -> {
+                        val meta = runCatching { store.finish(active, encodedPackets * FRAME_MS) }.getOrNull()
+                        if (meta == null) {
+                            runCatching { store.abort(active) }
+                            Finalization.Failed("Recording failed")
+                        } else {
+                            Finalization.Completed(meta)
+                        }
+                    }
                 }
             } catch (_: Throwable) {
                 runCatching { store.abort(active) }
-                null
+                Finalization.Failed("Recording failed")
             } finally {
                 runCatching { encoder.release() }
                 if (droppedDownlink.get() + droppedUplink.get() > 0) {

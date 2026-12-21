@@ -212,9 +212,9 @@ internal class RelayService : Service() {
     private val retryTransport = Runnable { openTransport() }
     @Volatile private var callAudio: CallAudio? = null
     private val callRecorder by lazy {
-        CallRecorder(applicationContext) { status ->
+        CallRecorder(applicationContext, onState = { status ->
             handler.post { if (!stopped) onRecordingState(status) }
-        }
+        })
     }
     // The call that the receiving phone answered or placed. Only that call's audio moves to the receiving phone.
     private var relayedCall: String? = null
@@ -4153,7 +4153,8 @@ internal class RelayService : Service() {
             RelayState.notifyRecordingsChanged()
             return
         }
-        if (activeId != null) {
+        // A session that is still draining/finalizing has no activeCallId yet keeps busy=true.
+        if (activeId != null || callRecorder.busy) {
             RelayState.setRecordingState(null, message = getString(R.string.s_recording_busy))
             return
         }
@@ -4162,21 +4163,26 @@ internal class RelayService : Service() {
             RelayState.setRecordingState(null, message = getString(R.string.s_recording_unavailable))
             return
         }
-        callAudio?.setRecordingTap(id, callRecorder)
-        val meta = callRecorder.start(
+        when (val started = callRecorder.start(
             id,
             address.ifBlank { current.address },
             name,
             current.direction,
             current.sim,
-        )
-        if (meta == null) {
-            callAudio?.setRecordingTap(null, null)
-            RelayState.setRecordingState(null, message = getString(R.string.s_recording_failed))
-            return
+        )) {
+            is CallRecorder.StartResult.Started -> {
+                callAudio?.setRecordingTap(id, callRecorder)
+                RelayState.setRecordingState(id, started.meta.startedAt)
+                RelayState.notifyRecordingsChanged()
+            }
+            CallRecorder.StartResult.Busy -> {
+                RelayState.setRecordingState(null, message = getString(R.string.s_recording_busy))
+            }
+            CallRecorder.StartResult.Failed -> {
+                callAudio?.setRecordingTap(null, null)
+                RelayState.setRecordingState(null, message = getString(R.string.s_recording_failed))
+            }
         }
-        RelayState.setRecordingState(id, meta.startedAt)
-        RelayState.notifyRecordingsChanged()
     }
 
     private fun listRecordings(link: ReceiverLink, id: String) {
@@ -4228,7 +4234,13 @@ internal class RelayService : Service() {
                 return@execute
             }
             val offerPacket = PhoneData.packet("recording_lan", requestId)
-            server.offer(recordingId).write(offerPacket)
+            val offer = server.offer(recordingId)
+            try {
+                offer.write(offerPacket)
+            } finally {
+                // The JSON/base64 strings are immutable JVM copies; wipe the owned key copy we made.
+                offer.key.fill(0)
+            }
             synchronized(recordingServers) { recordingServers[requestId] = link.id to server }
             handler.post {
                 if (stopped || generation != activeGeneration || link !in liveLinks) {

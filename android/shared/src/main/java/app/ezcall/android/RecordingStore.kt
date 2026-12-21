@@ -6,6 +6,7 @@ import android.util.AtomicFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.security.SecureRandom
@@ -42,10 +43,44 @@ internal fun RecordingMeta.toWire(): JSONObject = JSONObject().apply {
     put("bytes", bytes)
 }
 
-internal data class RecordingSweepResult(val removedParts: Int, val removedRecordings: Int)
+internal data class RecordingSweepResult(val removedParts: Int, val removedRecordings: Int, val recoveredParts: Int = 0)
+
+/** True only when [file] has a complete EZREC1 header and chunk framing up to its exact length. */
+internal fun isCompleteEncryptedRecording(file: File): Boolean = runCatching {
+    val length = file.length()
+    if (length < RecordingChunkCipher.HEADER_BYTES) return false
+    RandomAccessFile(file, "r").use { input ->
+        val header = ByteArray(RecordingChunkCipher.HEADER_BYTES)
+        input.readFully(header)
+        if (String(header, 0, RecordingChunkCipher.MAGIC.length, Charsets.US_ASCII) != RecordingChunkCipher.MAGIC) return false
+        var position = RecordingChunkCipher.HEADER_BYTES.toLong()
+        var chunks = 0
+        var lastPlain = 0
+        while (position < length) {
+            if (length - position < 4) return false
+            input.seek(position)
+            val lengthBytes = ByteArray(4)
+            input.readFully(lengthBytes)
+            val chunkLength = java.nio.ByteBuffer.wrap(lengthBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).int
+            if (chunkLength < RecordingChunkCipher.TAG_BYTES ||
+                chunkLength > RecordingChunkCipher.CHUNK_BYTES + RecordingChunkCipher.TAG_BYTES) return false
+            val plain = chunkLength - RecordingChunkCipher.TAG_BYTES
+            if (plain <= 0) return false
+            if (chunks > 0 && lastPlain != RecordingChunkCipher.CHUNK_BYTES) return false
+            val payloadAt = position + 4
+            if (payloadAt + chunkLength > length) return false
+            lastPlain = plain
+            chunks++
+            position = payloadAt + chunkLength
+        }
+        position == length && chunks > 0 && lastPlain in 1..RecordingChunkCipher.CHUNK_BYTES
+    }
+}.getOrDefault(false)
 
 /**
- * Cleans the app-private recording directory at startup. `.part` files are always abandoned.
+ * Cleans the app-private recording directory at startup. A complete `.part` whose ID is in a
+ * readable index is first promoted to `.ezrec`: the finalization path commits the index before
+ * renaming, so this recovers a crash in that window. Remaining `.part` files are abandoned.
  * Finalized `.ezrec` files are only swept when the metadata index was read successfully (an empty
  * or missing index yields an empty set). When [indexedIds] is null the index was unreadable or the
  * vault key was unavailable, so finalized recordings must be preserved.
@@ -53,6 +88,18 @@ internal data class RecordingSweepResult(val removedParts: Int, val removedRecor
 internal fun sweepRecordingDirectory(directory: File, indexedIds: Set<String>?): RecordingSweepResult {
     var removedParts = 0
     var removedRecordings = 0
+    var recoveredParts = 0
+    if (indexedIds != null) {
+        indexedIds.forEach { id ->
+            if (!id.matches(Regex("[0-9a-fA-F-]{36}"))) return@forEach
+            val finalFile = File(directory, "$id.ezrec")
+            if (finalFile.exists()) return@forEach
+            val partFile = File(directory, "$id.ezrec.part")
+            if (partFile.isFile && isCompleteEncryptedRecording(partFile) && partFile.renameTo(finalFile)) {
+                recoveredParts++
+            }
+        }
+    }
     directory.listFiles()?.forEach { file ->
         if (!file.isFile) return@forEach
         when {
@@ -63,25 +110,109 @@ internal fun sweepRecordingDirectory(directory: File, indexedIds: Set<String>?):
             }
         }
     }
-    return RecordingSweepResult(removedParts, removedRecordings)
+    return RecordingSweepResult(removedParts, removedRecordings, recoveredParts)
 }
 
 /** Startup sweep where a thrown index/key error preserves finalized recordings. */
 internal fun sweepRecordingDirectory(directory: File, loadIndexedIds: () -> Set<String>): RecordingSweepResult =
     sweepRecordingDirectory(directory, runCatching(loadIndexedIds).getOrNull())
 
+internal interface RecordingIndexStorage {
+    fun exists(): Boolean
+    fun readFully(): ByteArray
+    fun write(bytes: ByteArray)
+    fun delete()
+}
+
+private class AtomicRecordingIndexStorage(private val file: AtomicFile) : RecordingIndexStorage {
+    override fun exists(): Boolean =
+        file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()
+
+    override fun readFully(): ByteArray = file.readFully()
+
+    override fun write(bytes: ByteArray) {
+        val stream = file.startWrite()
+        try {
+            stream.write(bytes)
+            file.finishWrite(stream)
+        } catch (error: Throwable) {
+            file.failWrite(stream)
+            throw error
+        }
+    }
+
+    override fun delete() {
+        runCatching { file.delete() }
+        runCatching { file.baseFile.delete() }
+        runCatching { File(file.baseFile.path + ".bak").delete() }
+        runCatching { File(file.baseFile.path + ".new").delete() }
+    }
+}
+
+/** Plain-Java atomic index storage used by unit tests without Android framework classes. */
+internal class FileRecordingIndexStorage(file: File) : RecordingIndexStorage {
+    private val base = file
+    private val backup = File(file.path + ".bak")
+    private val fresh = File(file.path + ".new")
+
+    override fun exists(): Boolean = base.exists() || backup.exists()
+
+    override fun readFully(): ByteArray {
+        if (base.exists()) return base.readBytes()
+        if (backup.exists()) {
+            val bytes = backup.readBytes()
+            runCatching { backup.renameTo(base) }
+            return bytes
+        }
+        throw IOException("Recording index is missing")
+    }
+
+    override fun write(bytes: ByteArray) {
+        fresh.delete()
+        FileOutputStream(fresh).use { out ->
+            out.write(bytes)
+            out.fd.sync()
+        }
+        backup.delete()
+        if (base.exists() && !base.renameTo(backup)) throw IOException("Could not back up recording index")
+        if (!fresh.renameTo(base)) {
+            if (backup.exists()) backup.renameTo(base)
+            throw IOException("Could not replace recording index")
+        }
+        backup.delete()
+    }
+
+    override fun delete() {
+        runCatching { base.delete() }
+        runCatching { backup.delete() }
+        runCatching { fresh.delete() }
+    }
+}
+
+private fun recordingStorageDirectory(context: Context): File =
+    File(context.applicationContext.noBackupFilesDir, RecordingVault.DIR)
+
 /**
  * Owns the app-private recording directory and its encrypted metadata index. Only finalized
- * recordings appear in the index; an interrupted `.part` file is removed when the store next runs.
- * Finalization writes the index before renaming the `.part` file, so a crash between the two steps
- * never leaves an unindexed finalized file for startup cleanup to mistake for a stray copy.
+ * recordings appear in the index. Finalization commits the index and renames the `.part` file in
+ * one lock scope; startup recovery promotes a complete indexed `.part` left by a crash between
+ * those two disk operations.
  */
-internal class RecordingStore private constructor(context: Context) {
-    private val context = context.applicationContext
-    private val vault = RecordingVault(this.context)
-    private val directory = File(this.context.noBackupFilesDir, RecordingVault.DIR).also { it.mkdirs() }
-    private val indexFile = AtomicFile(File(directory, "index.ezidx"))
+internal class RecordingStore internal constructor(
+    storageDirectory: File,
+    private val keyProvider: () -> SecretKey,
+    private val indexStorage: RecordingIndexStorage,
+    private val onIndexCommitted: (() -> Unit)? = null,
+) {
+    private val directory = storageDirectory.also { it.mkdirs() }
     private val lock = Any()
+    private val activeImports = mutableSetOf<String>()
+
+    constructor(context: Context) : this(
+        storageDirectory = recordingStorageDirectory(context),
+        keyProvider = RecordingVault(context)::key,
+        indexStorage = AtomicRecordingIndexStorage(AtomicFile(File(recordingStorageDirectory(context), "index.ezidx"))),
+    )
 
     private sealed class IndexLoad {
         object Missing : IndexLoad()
@@ -93,14 +224,21 @@ internal class RecordingStore private constructor(context: Context) {
         // Any abandoned partial recording cannot be trusted after a process crash. Finalized files
         // missing from the encrypted index are stray copies, but only when the index itself could
         // be read: a missing vault key or corrupt index must never trigger deletion of recordings.
-        sweepRecordingDirectory(directory) {
-            when (val state = loadIndex()) {
-                is IndexLoad.Loaded -> state.entries.mapTo(mutableSetOf()) { it.id }
-                is IndexLoad.Missing -> emptySet()
-                is IndexLoad.Unreadable -> throw state.error
+        val indexedIds: Set<String>? = when (val state = loadIndex()) {
+            is IndexLoad.Loaded -> state.entries.mapTo(mutableSetOf()) { it.id }
+            is IndexLoad.Unreadable -> null
+            is IndexLoad.Missing -> {
+                if (!hasFinalizedFiles()) emptySet()
+                // A missing index is treated as empty only when the vault key is still available;
+                // otherwise preserve finalized files like an unreadable index until key access returns.
+                else if (runCatching { keyProvider() }.isSuccess) emptySet() else null
             }
         }
+        sweepRecordingDirectory(directory, indexedIds)
     }
+
+    private fun hasFinalizedFiles(): Boolean =
+        directory.listFiles()?.any { it.isFile && it.name.endsWith(".ezrec") } == true
 
     data class ActiveRecording(
         val id: String,
@@ -109,6 +247,7 @@ internal class RecordingStore private constructor(context: Context) {
         val finalFile: File,
         val ogg: OggOpusWriter,
         val encrypted: EncryptedRecordingOutputStream,
+        internal var completed: Boolean = false,
     )
 
     fun create(callId: String, number: String, name: String?, direction: String?, sim: Int?): ActiveRecording {
@@ -116,46 +255,73 @@ internal class RecordingStore private constructor(context: Context) {
         val startedAt = System.currentTimeMillis()
         val finalFile = File(directory, "$id.ezrec")
         val partFile = File(directory, "$id.ezrec.part")
-        val encrypted = EncryptedRecordingOutputStream(partFile.outputStream().buffered(16 * 1024), vault.key())
-        val serial = SecureRandom().nextInt()
-        val ogg = OggOpusWriter(encrypted, serial)
-        return ActiveRecording(
-            id = id,
-            meta = RecordingMeta(id, callId, number.take(80), name?.take(160), direction, sim, startedAt, 0L, 0L, 0L),
-            partFile = partFile,
-            finalFile = finalFile,
-            ogg = ogg,
-            encrypted = encrypted,
-        )
+        synchronized(lock) {
+            val encrypted = openEncryptedPart(partFile)
+            val serial = SecureRandom().nextInt()
+            val ogg = try {
+                OggOpusWriter(encrypted, serial)
+            } catch (error: Throwable) {
+                runCatching { encrypted.close() }
+                runCatching { partFile.delete() }
+                throw error
+            }
+            return ActiveRecording(
+                id = id,
+                meta = RecordingMeta(id, callId, number.take(80), name?.take(160), direction, sim, startedAt, 0L, 0L, 0L),
+                partFile = partFile,
+                finalFile = finalFile,
+                ogg = ogg,
+                encrypted = encrypted,
+            )
+        }
     }
 
-    fun finish(active: ActiveRecording, durationMs: Long): RecordingMeta? {
+    fun finish(active: ActiveRecording, durationMs: Long): RecordingMeta = synchronized(lock) {
+        if (active.completed) error("Recording is already finalized")
         try {
             active.ogg.finish()
             active.encrypted.close()
         } catch (error: Throwable) {
-            abort(active)
+            abortLocked(active)
             throw error
         }
         val meta = active.meta.copy(endedAt = System.currentTimeMillis(), durationMs = durationMs.coerceAtLeast(0L),
             bytes = active.partFile.length())
-        // Commit the metadata first. If the process stops before the rename, startup removes the
-        // abandoned .part file and list() drops the metadata whose final file does not exist.
-        synchronized(lock) {
-            val entries = readIndexOrThrow().toMutableList()
-            entries.removeAll { it.id == meta.id }
-            entries.add(meta)
+        // Commit the index and rename the .part file in the same lock scope so list()/clearAll()
+        // cannot observe an indexed entry without its final file and prune it as an orphan.
+        val previous = try {
+            readIndexOrThrow()
+        } catch (error: Throwable) {
+            abortLocked(active)
+            throw error
+        }
+        val entries = previous.toMutableList().apply {
+            removeAll { it.id == meta.id }
+            add(meta)
+        }
+        try {
             writeIndex(entries)
+        } catch (error: Throwable) {
+            abortLocked(active)
+            throw error
         }
+        // Test seam: a process crash after this index commit leaves the complete .part for startup recovery.
+        onIndexCommitted?.invoke()
         if (!active.partFile.renameTo(active.finalFile)) {
-            runCatching { removeIndexEntry(meta.id) }
-            abort(active)
-            error("Could not finalize recording file")
+            runCatching { writeIndex(previous) }
+            abortLocked(active)
+            throw IOException("Could not finalize recording file")
         }
-        return meta.copy(bytes = active.finalFile.length())
+        active.completed = true
+        meta.copy(bytes = active.finalFile.length())
     }
 
     fun abort(active: ActiveRecording) {
+        synchronized(lock) { abortLocked(active) }
+    }
+
+    private fun abortLocked(active: ActiveRecording) {
+        if (active.completed) return
         runCatching { active.ogg.finish() }
         runCatching { active.encrypted.close() }
         runCatching { active.partFile.delete() }
@@ -169,9 +335,19 @@ internal class RecordingStore private constructor(context: Context) {
             // that may still be recoverable once the vault key is available.
             is IndexLoad.Missing, is IndexLoad.Unreadable -> return emptyList()
         }
-        val existing = entries.filter { runCatching { finalFile(it.id).exists() }.getOrDefault(false) }
+        val existing = entries.filter { meta ->
+            if (runCatching { finalFile(meta.id).exists() }.getOrDefault(false)) true
+            else recoverIndexedPart(meta.id)
+        }
         if (existing.size != entries.size) writeIndex(existing)
         existing.sortedByDescending { it.startedAt }
+    }
+
+    private fun recoverIndexedPart(id: String): Boolean {
+        val finalFile = finalFile(id)
+        if (finalFile.exists()) return true
+        val partFile = File(directory, "$id.ezrec.part")
+        return partFile.isFile && isCompleteEncryptedRecording(partFile) && partFile.renameTo(finalFile)
     }
 
     fun delete(id: String): Boolean = synchronized(lock) {
@@ -197,10 +373,7 @@ internal class RecordingStore private constructor(context: Context) {
                         file.name.startsWith("index.ezidx"))) file.delete()
             }
             // Delete the index explicitly as well, including AtomicFile's transaction files.
-            runCatching { indexFile.delete() }
-            runCatching { indexFile.baseFile.delete() }
-            runCatching { File(indexFile.baseFile.path + ".bak").delete() }
-            runCatching { File(indexFile.baseFile.path + ".new").delete() }
+            runCatching { indexStorage.delete() }
         }
         notifyChanged()
     }
@@ -211,7 +384,7 @@ internal class RecordingStore private constructor(context: Context) {
     fun open(id: String): EncryptedRecordingFile {
         val file = finalFile(id)
         check(file.exists()) { "Recording is missing" }
-        return EncryptedRecordingFile(RandomAccessFile(file, "r"), vault.key())
+        return EncryptedRecordingFile(RandomAccessFile(file, "r"), keyProvider())
     }
 
     fun dataSource(id: String): MediaDataSource = RecordingDataSource(this, id)
@@ -221,55 +394,98 @@ internal class RecordingStore private constructor(context: Context) {
         val partFile: File,
         val finalFile: File,
         val output: EncryptedRecordingOutputStream,
+        internal var completed: Boolean = false,
     )
 
     /** Opens a local encrypted file for a recording downloaded from the paired Sender. */
     fun beginImport(meta: RecordingMeta): ActiveImport {
         val id = meta.id
         require(id.matches(Regex("[0-9a-fA-F-]{36}"))) { "Invalid recording id" }
-        val finalFile = File(directory, "$id.ezrec")
-        val partFile = File(directory, "$id.ezrec.part")
-        val output = EncryptedRecordingOutputStream(partFile.outputStream().buffered(16 * 1024), vault.key())
-        return ActiveImport(meta, partFile, finalFile, output)
+        synchronized(lock) {
+            val finalFile = File(directory, "$id.ezrec")
+            check(!finalFile.exists()) { "Recording already exists" }
+            check(id !in activeImports) { "Recording import is already active" }
+            val partFile = File(directory, "$id.ezrec.part")
+            val output = openEncryptedPart(partFile)
+            activeImports += id
+            return ActiveImport(meta, partFile, finalFile, output)
+        }
     }
 
     fun appendImport(active: ActiveImport, bytes: ByteArray) {
-        active.output.write(bytes)
+        synchronized(lock) {
+            check(!active.completed) { "Recording import is already finalized" }
+            active.output.write(bytes)
+        }
     }
 
-    fun finishImport(active: ActiveImport): RecordingMeta? {
-        try {
-            active.output.close()
-        } catch (error: Throwable) {
-            abortImport(active)
-            throw error
-        }
-        val meta = active.meta.copy(bytes = active.partFile.length(), endedAt = active.meta.endedAt.takeIf { it > 0 }
-            ?: System.currentTimeMillis())
-        try {
-            synchronized(lock) {
-                val entries = readIndexOrThrow().toMutableList()
-                entries.removeAll { it.id == meta.id }
-                entries.add(meta)
-                writeIndex(entries)
+    fun finishImport(active: ActiveImport): RecordingMeta {
+        val result = synchronized(lock) {
+            if (active.completed) error("Recording import is already finalized")
+            try {
+                active.output.close()
+            } catch (error: Throwable) {
+                abortImportLocked(active)
+                throw error
             }
-        } catch (error: Throwable) {
-            abortImport(active)
-            throw error
-        }
-        if (!active.partFile.renameTo(active.finalFile)) {
-            runCatching { removeIndexEntry(meta.id) }
-            abortImport(active)
-            error("Could not finalize downloaded recording")
+            val meta = active.meta.copy(bytes = active.partFile.length(), endedAt = active.meta.endedAt.takeIf { it > 0 }
+                ?: System.currentTimeMillis())
+            val previous = try {
+                readIndexOrThrow()
+            } catch (error: Throwable) {
+                abortImportLocked(active)
+                throw error
+            }
+            val entries = previous.toMutableList().apply {
+                removeAll { it.id == meta.id }
+                add(meta)
+            }
+            try {
+                writeIndex(entries)
+            } catch (error: Throwable) {
+                abortImportLocked(active)
+                throw error
+            }
+            if (active.finalFile.exists() || !active.partFile.renameTo(active.finalFile)) {
+                runCatching { writeIndex(previous) }
+                abortImportLocked(active)
+                throw IOException("Could not finalize downloaded recording")
+            }
+            active.completed = true
+            activeImports.remove(meta.id)
+            meta.copy(bytes = active.finalFile.length())
         }
         notifyChanged()
-        return meta.copy(bytes = active.finalFile.length())
+        return result
     }
 
     fun abortImport(active: ActiveImport) {
+        synchronized(lock) { abortImportLocked(active) }
+    }
+
+    private fun abortImportLocked(active: ActiveImport) {
+        if (active.completed) return
+        activeImports.remove(active.meta.id)
         runCatching { active.output.close() }
         runCatching { active.partFile.delete() }
-        runCatching { active.finalFile.delete() }
+        // A finalized file is only created by this import inside finishImport's lock scope; an
+        // existing pre-finalized file is refused in beginImport and never deleted here.
+    }
+
+    private fun openEncryptedPart(partFile: File): EncryptedRecordingOutputStream {
+        val sink = try {
+            partFile.outputStream().buffered(16 * 1024)
+        } catch (error: Throwable) {
+            runCatching { partFile.delete() }
+            throw error
+        }
+        return try {
+            EncryptedRecordingOutputStream(sink, keyProvider())
+        } catch (error: Throwable) {
+            runCatching { sink.close() }
+            runCatching { partFile.delete() }
+            throw error
+        }
     }
 
     private fun finalFile(id: String): File {
@@ -278,11 +494,10 @@ internal class RecordingStore private constructor(context: Context) {
     }
 
     private fun loadIndex(): IndexLoad {
-        val base = indexFile.baseFile
-        // AtomicFile may still be able to restore its .bak after an interrupted replacement.
-        if (!base.exists() && !File(base.path + ".bak").exists()) return IndexLoad.Missing
+        // AtomicFile/file storage may still be able to restore its .bak after an interrupted replacement.
+        if (!indexStorage.exists()) return IndexLoad.Missing
         return try {
-            val stored = indexFile.readFully()
+            val stored = indexStorage.readFully()
             require(stored.isNotEmpty()) { "Recording index is empty" }
             val plain = openIndex(stored)
             val array = JSONArray(String(plain, Charsets.UTF_8))
@@ -342,15 +557,8 @@ internal class RecordingStore private constructor(context: Context) {
             })
         }
         val plain = array.toString().toByteArray(Charsets.UTF_8)
-        val sealed = sealIndex(plain, vault.key())
-        val stream = indexFile.startWrite()
-        try {
-            stream.write(sealed)
-            indexFile.finishWrite(stream)
-        } catch (error: Throwable) {
-            indexFile.failWrite(stream)
-            throw error
-        }
+        val sealed = sealIndex(plain, keyProvider())
+        indexStorage.write(sealed)
     }
 
     private fun sealIndex(plain: ByteArray, key: SecretKey): ByteArray {
@@ -366,7 +574,7 @@ internal class RecordingStore private constructor(context: Context) {
         require(String(stored, 0, INDEX_MAGIC.length, Charsets.US_ASCII) == INDEX_MAGIC) { "Recording index magic mismatch" }
         val nonce = stored.copyOfRange(INDEX_MAGIC.length, IndexFormat.HEADER)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, vault.key(), GCMParameterSpec(128, nonce))
+        cipher.init(Cipher.DECRYPT_MODE, keyProvider(), GCMParameterSpec(128, nonce))
         return cipher.doFinal(stored, IndexFormat.HEADER, stored.size - IndexFormat.HEADER)
     }
 

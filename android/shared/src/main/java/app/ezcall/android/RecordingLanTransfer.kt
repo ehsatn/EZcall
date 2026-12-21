@@ -31,32 +31,92 @@ internal fun joinUnlessCurrent(worker: Thread?, waitMs: Long) {
     if (waitMs <= 0) return
     val target = worker ?: return
     if (target === Thread.currentThread()) return
-    runCatching { target.join(waitMs) }
+    try {
+        target.join(waitMs)
+    } catch (_: InterruptedException) {
+        // Preserve the caller's interrupt rather than swallowing it with join.
+        Thread.currentThread().interrupt()
+    } catch (_: Throwable) {
+    }
+}
+
+internal fun saturatingAdd(a: Long, b: Long): Long = try {
+    Math.addExact(a, b)
+} catch (_: ArithmeticException) {
+    if (a >= 0) Long.MAX_VALUE else Long.MIN_VALUE
+}
+
+internal fun saturatingSub(a: Long, b: Long): Long = try {
+    Math.subtractExact(a, b)
+} catch (_: ArithmeticException) {
+    if (a >= 0) Long.MAX_VALUE else Long.MIN_VALUE
+}
+
+internal fun saturatingMultiply(a: Long, b: Long): Long = try {
+    Math.multiplyExact(a, b)
+} catch (_: ArithmeticException) {
+    if ((a < 0) != (b < 0)) Long.MIN_VALUE else Long.MAX_VALUE
+}
+
+/** Shared effective limits for the one-use LAN recording transfer and its Receiver download timer. */
+internal object RecordingTransferPolicy {
+    const val OFFER_WAIT_MS = 50_000L
+    const val ACCEPT_IDLE_MS = 50_000L
+    const val BASE_TRANSFER_MS = 50_000L
+    const val PER_MIB_MS = 2_000L
+    const val MAX_TRANSFER_MS = 15 * 60_000L
+    const val IDLE_STALL_MS = 30_000L
+    const val IDLE_POLL_MS = 250L
+    const val PROOF_READ_TIMEOUT_MS = 5_000
+    const val SOCKET_READ_TIMEOUT_MS = 30_000
+    const val CONNECT_TIMEOUT_MS = 1_500
 }
 
 /** Bounded timing for the single-use LAN recording transfer. */
 internal data class RecordingLanTiming(
-    val acceptIdleMs: Long = 45_000L,
-    val writeStallMs: Long = 15_000L,
-    val baseTransferMs: Long = 30_000L,
-    val perMiBMs: Long = 2_000L,
-    val maxTransferMs: Long = 15 * 60_000L,
-    val pollMs: Long = 250L,
+    val acceptIdleMs: Long = RecordingTransferPolicy.ACCEPT_IDLE_MS,
+    val writeStallMs: Long = RecordingTransferPolicy.IDLE_STALL_MS,
+    val baseTransferMs: Long = RecordingTransferPolicy.BASE_TRANSFER_MS,
+    val perMiBMs: Long = RecordingTransferPolicy.PER_MIB_MS,
+    val maxTransferMs: Long = RecordingTransferPolicy.MAX_TRANSFER_MS,
+    val pollMs: Long = RecordingTransferPolicy.IDLE_POLL_MS,
+    val nanoClock: () -> Long = { System.nanoTime() },
+    val parkNanos: (Long) -> Unit = { LockSupport.parkNanos(it) },
 ) {
     /** Generous base plus enough time for the recording at roughly one MiB every two seconds. */
     fun transferTimeoutMs(bytes: Long): Long {
-        val extra = (bytes.coerceAtLeast(0L) / MIB) * perMiBMs
-        return (baseTransferMs + extra).coerceAtMost(maxTransferMs)
+        if (baseTransferMs >= maxTransferMs) return maxTransferMs
+        val mib = bytes.coerceAtLeast(0L) / MIB
+        if (perMiBMs <= 0L) return baseTransferMs
+        val allowance = maxTransferMs - baseTransferMs
+        if (mib > allowance / perMiBMs) return maxTransferMs
+        return baseTransferMs + mib * perMiBMs
     }
 
     fun transferExpired(startedAtNs: Long, lastProgressAtNs: Long, bytes: Long, nowNs: Long): Boolean =
-        nowNs - startedAtNs >= transferTimeoutMs(bytes) * 1_000_000L ||
-            nowNs - lastProgressAtNs >= writeStallMs * 1_000_000L
+        saturatingSub(nowNs, startedAtNs) >= saturatingMultiply(transferTimeoutMs(bytes), 1_000_000L) ||
+            saturatingSub(nowNs, lastProgressAtNs) >= saturatingMultiply(writeStallMs, 1_000_000L)
 
     private companion object {
         const val MIB = 1024L * 1024L
     }
 }
+
+internal data class RecordingLanClientTiming(
+    val connectTimeoutMs: Int = RecordingTransferPolicy.CONNECT_TIMEOUT_MS,
+    val readTimeoutMs: Int = RecordingTransferPolicy.SOCKET_READ_TIMEOUT_MS,
+    val nanoClock: () -> Long = { System.nanoTime() },
+)
+
+/** Applies the injected socket timeouts for one direct candidate connection. */
+internal fun connectRecordingEndpoint(
+    candidate: Socket,
+    endpoint: InetSocketAddress,
+    timing: RecordingLanClientTiming,
+): Boolean = runCatching {
+    candidate.soTimeout = timing.readTimeoutMs
+    candidate.connect(endpoint, timing.connectTimeoutMs)
+}.isSuccess
 
 /** Wire offer for an authenticated LAN transfer of one recording. */
 internal data class RecordingLanOffer(
@@ -112,7 +172,7 @@ internal class RecordingLanServer private constructor(
     @Volatile private var client: SocketChannel? = null
     private var worker: Thread? = null
 
-    fun offer(id: String): RecordingLanOffer = RecordingLanOffer(id, bytes, key, endpoints)
+    fun offer(id: String): RecordingLanOffer = RecordingLanOffer(id, bytes, key.copyOf(), endpoints)
 
     fun start(onDone: (Boolean) -> Unit) {
         check(worker == null) { "Recording transfer already started" }
@@ -124,9 +184,9 @@ internal class RecordingLanServer private constructor(
     }
 
     private fun serve(): Boolean {
-        val deadline = System.nanoTime() + timing.acceptIdleMs * 1_000_000L
+        val deadline = saturatingAdd(timing.nanoClock(), saturatingMultiply(timing.acceptIdleMs, 1_000_000L))
         while (!closed.get() && selector.isOpen) {
-            val remaining = deadline - System.nanoTime()
+            val remaining = saturatingSub(deadline, timing.nanoClock())
             if (remaining <= 0) return false
             val waitMs = minOf(500L, remaining / 1_000_000L + 1)
             if (waitMs <= 0 || selector.select(waitMs) == 0) continue
@@ -152,14 +212,14 @@ internal class RecordingLanServer private constructor(
 
     private fun transfer(channel: SocketChannel): Boolean {
         val connection = channel.socket()
-        val transferStartedAt = System.nanoTime()
+        val transferStartedAt = timing.nanoClock()
         val lastProgressAt = AtomicLong(transferStartedAt)
         val finished = AtomicBoolean(false)
         var watchdog: Thread? = null
         try {
             channel.use { socket ->
                 socket.configureBlocking(true)
-                connection.soTimeout = 5_000
+                connection.soTimeout = RecordingTransferPolicy.PROOF_READ_TIMEOUT_MS
                 val input = DataInputStream(BufferedInputStream(connection.getInputStream()))
                 val output = DataOutputStream(BufferedOutputStream(connection.getOutputStream()))
                 val session = Wire.smsLanSession(key)
@@ -167,27 +227,27 @@ internal class RecordingLanServer private constructor(
                 require(proofSize in 25..Wire.MAX_FRAME)
                 val proof = ByteArray(proofSize).also(input::readFully)
                 require(session.open(proof).isEmpty())
-                connection.soTimeout = 20_000
+                connection.soTimeout = RecordingTransferPolicy.SOCKET_READ_TIMEOUT_MS
                 connection.sendBufferSize = 64 * 1024
-                lastProgressAt.set(System.nanoTime())
+                lastProgressAt.set(timing.nanoClock())
                 // Java sockets have no portable write timeout. Close the socket from a watchdog
                 // when the overall or no-progress deadline passes, which unblocks a stalled write.
                 watchdog = thread(name = "ezcall-recording-lan-watchdog", isDaemon = true) {
                     val pollNs = timing.pollMs.coerceAtLeast(1L) * 1_000_000L
                     while (!finished.get()) {
-                        val now = System.nanoTime()
+                        val now = timing.nanoClock()
                         if (closed.get() ||
                             timing.transferExpired(transferStartedAt, lastProgressAt.get(), bytes, now)) {
                             runCatching { connection.close() }
                             return@thread
                         }
-                        LockSupport.parkNanos(pollNs)
+                        timing.parkNanos(pollNs)
                     }
                 }
                 val buffer = ByteArray(CHUNK_BYTES)
                 var offset = 0L
                 while (!closed.get()) {
-                    if (timing.transferExpired(transferStartedAt, lastProgressAt.get(), bytes, System.nanoTime())) {
+                    if (timing.transferExpired(transferStartedAt, lastProgressAt.get(), bytes, timing.nanoClock())) {
                         throw IOException("Recording transfer timed out")
                     }
                     val remaining = bytes - offset
@@ -197,14 +257,14 @@ internal class RecordingLanServer private constructor(
                     val chunk = if (count == buffer.size) buffer.copyOf() else buffer.copyOf(count)
                     output.write(Wire.frame(session.seal(chunk)))
                     offset += count
-                    lastProgressAt.set(System.nanoTime())
+                    lastProgressAt.set(timing.nanoClock())
                     if (offset % (256 * 1024) < CHUNK_BYTES) {
                         output.flush()
-                        lastProgressAt.set(System.nanoTime())
+                        lastProgressAt.set(timing.nanoClock())
                     }
                 }
                 output.flush()
-                lastProgressAt.set(System.nanoTime())
+                lastProgressAt.set(timing.nanoClock())
                 return offset == bytes && !closed.get()
             }
         } finally {
@@ -263,18 +323,56 @@ internal class RecordingLanServer private constructor(
     }
 }
 
+/** Reads authenticated frame records until exactly [expectedBytes] and then requires clean EOF. */
+internal fun readRecordingFrames(
+    input: DataInputStream,
+    session: Wire.Session,
+    expectedBytes: Long,
+    isClosed: () -> Boolean,
+    onChunk: (ByteArray) -> Unit,
+): Boolean {
+    var total = 0L
+    while (total < expectedBytes && !isClosed()) {
+        val size = input.readInt()
+        require(size in 25..Wire.MAX_FRAME)
+        val sealed = ByteArray(size).also(input::readFully)
+        val plain = session.open(sealed)
+        require(plain.isNotEmpty() && plain.size.toLong() <= expectedBytes - total)
+        onChunk(plain)
+        total += plain.size
+    }
+    if (total != expectedBytes || isClosed()) return false
+    // The declared bytes are the complete stream: a trailing frame or byte, or a peer that keeps
+    // the socket open beyond the read timeout, fails the transfer instead of being ignored.
+    return input.read() == -1
+}
+
 /** Connects to a Sender's authenticated LAN recording transfer and delivers decrypted chunks. */
 internal class RecordingLanClient(
     private val offer: RecordingLanOffer,
+    private val timing: RecordingLanClientTiming = RecordingLanClientTiming(),
 ) : Closeable {
     private val closed = AtomicBoolean(false)
     @Volatile private var socket: Socket? = null
     private var worker: Thread? = null
 
-    fun start(context: Context, onChunk: (ByteArray) -> Unit, onFinished: (Boolean) -> Unit) {
+    fun start(context: Context, onChunk: (ByteArray) -> Unit, onFinished: (Boolean) -> Unit) =
+        startWith({ open(context) }, onChunk, onFinished)
+
+    internal fun startForTest(opener: () -> Socket?, onChunk: (ByteArray) -> Unit, onFinished: (Boolean) -> Unit) =
+        startWith(opener, onChunk, onFinished)
+
+    private fun startWith(opener: () -> Socket?, onChunk: (ByteArray) -> Unit, onFinished: (Boolean) -> Unit) {
         check(worker == null) { "Recording transfer already started" }
         worker = thread(name = "ezcall-receiver-recording-lan", isDaemon = true) {
-            val ok = runCatching { receive(context, onChunk) }.getOrDefault(false)
+            val ok = runCatching {
+                val connection = opener() ?: return@runCatching false
+                if (!track(connection)) {
+                    runCatching { connection.close() }
+                    return@runCatching false
+                }
+                receiveOn(connection, onChunk)
+            }.getOrDefault(false)
             close()
             onFinished(ok)
         }
@@ -287,26 +385,15 @@ internal class RecordingLanClient(
         joinUnlessCurrent(worker, waitMs)
     }
 
-    private fun receive(context: Context, onChunk: (ByteArray) -> Unit): Boolean {
-        val connection = open(context) ?: return false
+    private fun receiveOn(connection: Socket, onChunk: (ByteArray) -> Unit): Boolean {
         connection.use {
-            it.soTimeout = 20_000
+            it.soTimeout = timing.readTimeoutMs
             val output = DataOutputStream(BufferedOutputStream(it.getOutputStream()))
             val session = Wire.smsLanSession(offer.key, central = true)
             output.write(Wire.frame(session.seal(byteArrayOf())))
             output.flush()
             val input = DataInputStream(BufferedInputStream(it.getInputStream()))
-            var total = 0L
-            while (total < offer.bytes && !closed.get()) {
-                val size = input.readInt()
-                require(size in 25..Wire.MAX_FRAME)
-                val sealed = ByteArray(size).also(input::readFully)
-                val plain = session.open(sealed)
-                require(plain.isNotEmpty() && total + plain.size <= offer.bytes)
-                onChunk(plain)
-                total += plain.size
-            }
-            return total == offer.bytes && !closed.get()
+            return readRecordingFrames(input, session, offer.bytes, { closed.get() }, onChunk)
         }
     }
 
@@ -331,11 +418,7 @@ internal class RecordingLanClient(
                     runCatching { candidate.close() }
                     return null
                 }
-                val connected = runCatching {
-                    candidate.soTimeout = 5_000
-                    candidate.connect(endpoint, 1_500)
-                }.isSuccess
-                if (connected) return candidate
+                if (connectRecordingEndpoint(candidate, endpoint, timing)) return candidate
                 runCatching { candidate.close() }
                 track(null)
             }

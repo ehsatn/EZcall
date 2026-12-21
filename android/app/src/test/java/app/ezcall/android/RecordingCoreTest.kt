@@ -194,6 +194,36 @@ class RecordingCoreTest {
     }
 
     @Test
+    fun recordingHalvesClearDropsUnmatchedRawHalf() {
+        val halves = CallRecordingPcm.Halves()
+        val half = ByteArray(LanPcm.FRAME_BYTES) { 1 }
+        val second = ByteArray(LanPcm.FRAME_BYTES) { 2 }
+        assertEquals(null, halves.push(half))
+        val paired = halves.push(second)
+        assertEquals(LanPcm.FRAME_BYTES * 2, paired?.size)
+        assertEquals(null, halves.push(half))
+        // Clearing on a recording-tap change drops the pending half.
+        halves.clear()
+        assertEquals(null, halves.push(second))
+    }
+
+    @Test
+    fun recordingRawModeTransitionDropsPendingHalf() {
+        val gate = CallRecordingPcm.RecordingHalvesGate()
+        val half = ByteArray(LanPcm.FRAME_BYTES) { 1 }
+        val second = ByteArray(LanPcm.FRAME_BYTES) { 2 }
+        assertEquals(null, gate.push(half))
+        // A non-raw frame in between must clear the pending raw half, so the next raw half starts fresh.
+        gate.onRawMode(false)
+        gate.onRawMode(true)
+        assertEquals(null, gate.push(second))
+        val paired = gate.push(half)
+        assertEquals(LanPcm.FRAME_BYTES * 2, paired?.size)
+        gate.clear()
+        assertEquals(null, gate.push(half))
+    }
+
+    @Test
     fun recordingTeeRequiresAllowedCallAndMatchingActiveTap() {
         assertTrue(recordsCallAudio(recordable = true, tapCallId = "call-1", callId = "call-1"))
         assertFalse(recordsCallAudio(recordable = true, tapCallId = null, callId = "call-1"))
