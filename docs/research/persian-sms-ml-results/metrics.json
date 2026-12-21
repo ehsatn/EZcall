@@ -548,7 +548,7 @@
         "artifact_mb": 3.65,
         "n_features": 13346,
         "n_char_features": 37895,
-        "selection": "best val spam F1 then lowest critical FP then macro F1"
+        "selection": "lowest critical FP then best val spam F1 then macro F1"
       },
       "splits": {
         "val": {

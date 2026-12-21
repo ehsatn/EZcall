@@ -31,6 +31,8 @@ Category counts (train / val / test / adversarial):
 
 Dataset SHA-256: `train` 866b96ef6fffba0d…, `val` bf33a40f669fc85f…, `test` 8b900a40f6f6b645…, `adversarial` ab5a5baaf303366c…
 
+Dataset QA: 4,200 rows were generated across 700 template/sender families, then reviewed in a second OMP-pass (`zai/glm-5.4:high`): 3,285 accepted, 218 relabeled, 569 repaired and kept, 128 dropped (4,072 kept); 56 reviewer relabels were reverted under the OTP/bank/service safety policy, and 11 fuzzy near-duplicates were removed during curation, yielding 4,061 curated rows + 80 adversarial rows. OMP usage across generation, QA and adversarial second opinion: 1,367 calls, 2,160,620 input tokens, 802,506 output tokens (OMP-reported cost $6.5936).
+
 ## 2. Main results (spam P/R/F1, critical OTP/bank false positives, category, latency)
 
 Critical FP = true `ham` predicted `spam` on `otp` or `bank` rows (zero tolerance target). HardNeg FP = false positives among hard-negative ham rows. Latency is single-message wall time on this machine (GPU for neural models; CPU for rules/TF-IDF; mean ms; see latency table for p50/p95).
@@ -72,7 +74,7 @@ Confusion matrices (binary and 9×9 category) are in `confusion_matrices.md`. Re
 | Rules baseline | 0 (handwritten) | script only (~44.8 KB) | mean 3.08 ms, p50 3.22, p95 4.47 | pure Python; CPU single-thread |
 | TF-IDF + LinearSVC | 13346 word + 37895 char features | 3.65 MB joblib | mean 1.07 ms, p50 1.06, p95 1.22 | CPU single-thread, includes featurization |
 | Tiny hashed MLP | 2,622,219 params; 40960 input dims | torch 10.49 MB; ONNX fp32 10.49 MB; ONNX int8 2.63 MB | PyTorch GPU mean 0.93 ms, p50 0.80, p95 1.46; ONNX CPU onnx_fp32: mean 0.65 ms, p50 0.63, p95 0.79; onnx_int8: mean 0.60 ms, p50 0.59, p95 0.72 | includes Python hashing feature extraction for ONNX timing |
-| E5-small + LogReg | 117.65M encoder params (384-d) + linear heads | encoder ~0.47 GB fp32 (HF cache) + classifier 0.020 MB | GPU mean 6.05 ms, p50 5.86, p95 8.11; CPU mean 13.46 ms (20-row sample) | full-pipeline single-message; ONNX export not attempted for the E5 encoder |
+| E5-small + LogReg | 117.65M encoder params (384-d) + linear heads | classifier 15,464 bytes (0.015 MB); encoder ~0.47 GB fp32 in HF cache | GPU mean 6.05 ms, p50 5.86, p95 8.11 (measured on 200/405 test rows); CPU mean 13.46 ms (20-row sample) | full-pipeline single-message; ONNX export not attempted for the E5 encoder |
 | Qwen3.5-0.8B base zero-shot | 0.87B total (4-bit NF4 loaded) | base weights 1.75 GB bf16 (HF cache) | mean 294.84 ms, p50 279.95, p95 338.47; 117.95 output tok/s | GPU batch 1 greedy; peak alloc 1.064 GB |
 | Qwen3.5-0.8B QLoRA fine-tuned | 21.6M trainable LoRA params (4-bit base) | adapter 106.6 MB; merged 1767.0 MB | mean 340.85 ms, p50 310.47, p95 545.38; 60.77 output tok/s | GPU batch 1 greedy; peak alloc 1.145 GB |
 
@@ -104,7 +106,7 @@ CPU/phone estimate: rules or the int8 ONNX tiny MLP are the only candidates suit
 ## 4. Qwen3.5-0.8B zero-shot vs QLoRA fine-tuned
 
 - Base: `Qwen/Qwen3.5-0.8B`; local HF cache (`hf_cache`), public download, Apache-2.0. Loaded with Unsloth 2026.12.14 + transformers 5.18.0 in 4-bit.
-- Prompt: fixed system instruction (schema + 23 canonical bank codes) + `SMS:\n<text>` user turn; identical prompt for base and fine-tuned evaluation; greedy decoding, max_new_tokens=64.
+- Prompt: fixed system instruction (schema + 24 canonical bank codes) + `SMS:\n<text>` user turn; identical prompt for base and fine-tuned evaluation; greedy decoding, max_new_tokens=64.
 - Training: 3245 train rows, 3.0 epochs, lr 0.0002, bs 8 × accum 2, LoRA r=32, alpha=64, target modules include linear-attention projections, response-only loss=True.
 - Train time: 547.31 s; steps: 609; final train loss: 0.0193; peak GPU allocated/reserved: 4.395 / 4.528 GB.
 - Training loss logged at steps: 10:0.2840, 20:0.0930, 30:0.0678, 40:0.0543, 50:0.0673, 60:0.0514 … 580:0.0012, 590:0.0016, 600:0.0015
@@ -116,7 +118,7 @@ CPU/phone estimate: rules or the int8 ONNX tiny MLP are the only candidates suit
 | adversarial | base zero-shot | 0.610 | 0.438 | 1.000 | 19 | 0.237 | 0.125 | 70.0% | 35.4 |
 | test | QLoRA fine-tuned | 0.971 | 0.986 | 0.958 | 0 | 0.965 | 0.967 | 100.0% | 20.8 |
 | adversarial | QLoRA fine-tuned | 0.984 | 1.000 | 0.969 | 0 | 0.988 | 0.980 | 100.0% | 22.0 |
-- Base prompt sensitivity check (36 stratified validation rows, not test): same long system prompt F1=0.40 / critical FP 7; concise zero-shot prompt F1=0.60 / critical FP 2 / strict JSON 53%; concise few-shot F1=0.43 / critical FP 6 / JSON 94%; long+few-shot F1=0.45 / critical FP 6 / JSON 100%. All variants are weak and over-flag legitimate messages, so the base failure is not an artifact of a single prompt.
+- Informal exploratory prompt-sensitivity probe (36 stratified validation rows, not test; raw predictions are not part of the saved result artifacts, so treat as unreproduced directional evidence): same long system prompt F1=0.40 / critical FP 7; concise zero-shot F1=0.60 / critical FP 2 / strict JSON 53%; concise few-shot F1=0.43 / critical FP 6 / JSON 94%; long+few-shot F1=0.45 / critical FP 6 / JSON 100%. All variants in this probe were weak and over-flagged legitimate messages, consistent with the saved base-model test results.
 
 - Base test: strict JSON valid 303/405 (74.8%), schema valid 74.8%, truncated 0, bank accuracy on known 48.6%, amount exact on known 47.8%.
 

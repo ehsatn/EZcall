@@ -97,85 +97,27 @@ All SMS below are synthetic rows from the local dataset (no real PII). Text is t
 
 ## Qwen3.5-0.8B base zero-shot
 
-### test (100 recorded errors; showing 6)
+### test (333 error rows: 220 binary errors and 102 strict-JSON-invalid; showing 6 of the first 100 recorded)
 
 | id | true | predicted | hard_neg | SMS (truncated) | note |
 |---|---|---|---|---|---|
-| ez_test_bank_011_03 | ham/bank | spam/phishing | no | مشترک گرامي، برداشت مبلغ 1,200,000 ریال از حساب 100-******-* شما به مقصد کارت ٦٠٣٧****٩٨٧٤ ثبت شد. سپه بانک | raw: {
-  "label": "spam",
-  "category": "phishing",
-  "bank": "saderat",
-  "amount": 1200000
-} |
-| ez_test_bank_012_01 | ham/bank | spam/phishing | no | پست بانک؛ کارت جدید شما با کد ۴۸۲۹۱ آماده تحویل است. لطفاً با کارت شناسایی به شعبه مراجعه فرمایید. پاسخگویی: ۰۲۱-۶۴۵۵**** | raw: {
-  "label": "spam",
-  "category": "phishing",
-  "bank": "melli",
-  "amount": null
-} |
-| ez_test_bank_012_03 | ham/bank | spam/promo | no | پست بانک - کارت جایگزین شما صادر شد و در شعبه منتظر تحویل است. کد: ٢٦٤٨٣٠. ساعات مراجعه ٨ صبح تا ٤ عصر. | raw: {
-  "label": "spam",
-  "category": "promo",
-  "bank": "post_bank"
-} |
-| ez_test_bank_012_04 | ham/bank | spam/promo | no | احتراماً، کارت جدید شما با شماره 6037****4812 در شعبه پست بانک تحویل داده نشده است. لطفا تا ۱۴۰۵/۰۱/۱۵ با کد 09847 مراجعه کنید. | raw: {
-  "label": "spam",
-  "category": "promo",
-  "bank": "post_bank",
-  "amount": null
-} |
-| ez_test_bank_012_05 | ham/bank | spam/promo | no | كارت شما تمدید شد. جهت دريافت به شعبه پست بانك با كد ۵۵۴۱۲ و مدارك شناسايي مراجعه نماييد. با تشكر | raw: {
-  "label": "spam",
-  "category": "promo",
-  "bank": "saderat"
-} |
-| ez_test_bank_013_01 | ham/bank | spam/phishing | no | بانک قرض‌الحسنه رسالت مشترک گرامی، پیش‌پذیرش وام شما صادر شده است. برای مشاهده جزئیات وارد اپلیکیشن رسالت شوید. کد: R-۴۵۸۲۱ | raw: {
-  "label": "spam",
-  "category": "phishing",
-  "bank": "saderat",
-  "amount": null
-} |
+| ez_test_bank_011_03 | ham/bank | spam/phishing | no | مشترک گرامي، برداشت مبلغ 1,200,000 ریال از حساب 100-******-* شما به مقصد کارت ٦٠٣٧****٩٨٧٤ ثبت شد. سپه بانک | raw: { "label": "spam", "category": "phishing", "bank": "saderat", "amount": 1200000 } |
+| ez_test_bank_012_01 | ham/bank | spam/phishing | no | پست بانک؛ کارت جدید شما با کد ۴۸۲۹۱ آماده تحویل است. لطفاً با کارت شناسایی به شعبه مراجعه فرمایید. پاسخگویی: ۰۲۱-۶۴۵۵**** | raw: { "label": "spam", "category": "phishing", "bank": "melli", "amount": null } |
+| ez_test_bank_012_03 | ham/bank | spam/promo | no | پست بانک - کارت جایگزین شما صادر شد و در شعبه منتظر تحویل است. کد: ٢٦٤٨٣٠. ساعات مراجعه ٨ صبح تا ٤ عصر. | raw: { "label": "spam", "category": "promo", "bank": "post_bank" } |
+| ez_test_bank_012_04 | ham/bank | spam/promo | no | احتراماً، کارت جدید شما با شماره 6037****4812 در شعبه پست بانک تحویل داده نشده است. لطفا تا ۱۴۰۵/۰۱/۱۵ با کد 09847 مراجعه کنید. | raw: { "label": "spam", "category": "promo", "bank": "post_bank", "amount": null } |
+| ez_test_bank_012_05 | ham/bank | spam/promo | no | كارت شما تمدید شد. جهت دريافت به شعبه پست بانك با كد ۵۵۴۱۲ و مدارك شناسايي مراجعه نماييد. با تشكر | raw: { "label": "spam", "category": "promo", "bank": "saderat" } |
+| ez_test_bank_013_01 | ham/bank | spam/phishing | no | بانک قرض‌الحسنه رسالت مشترک گرامی، پیش‌پذیرش وام شما صادر شده است. برای مشاهده جزئیات وارد اپلیکیشن رسالت شوید. کد: R-۴۵۸۲۱ | raw: { "label": "spam", "category": "phishing", "bank": "saderat", "amount": null } |
 
 ### adversarial (68 recorded errors; showing 6)
 
 | id | true | predicted | hard_neg | SMS (truncated) | note |
 |---|---|---|---|---|---|
-| adv_001 | ham/otp | spam/phishing | yes | بانک ملی: کد تایید ورود شما ۴۸۲۹۱۷ است. این کد را حتی به کارکنان بانک ندهید. در صورت درخواست نبودن با ۰۲۱-****۴۳۲۱ تماس بگیرید. | raw: {
-  "label": "spam",
-  "category": "phishing",
-  "bank": "melli",
-  "amount": null
-} |
-| adv_002 | ham/otp | spam/promo | yes | بانك ملت؛ رمز يكبارمصرف انتقال 739204 براي مبلغ 12,500,000 ريال. اگر شما درخواست نكردهايد فوراً با پشتيباني 021-****8899 تماس بگيريد. | raw: {
-  "label": "spam",
-  "category": "promo",
-  "bank": "melli",
-  "amount": 12500000
-} |
-| adv_003 | ham/otp | spam/phishing | yes | سامان: كد ٨٩٢٤٦١ براي خريد اينترنتي 3,400,000 ريال. هرگز كد را با كسي به اشتراك نگذاريد. امنيت حساب: saman.example.ir/security | raw: {
-  "label": "spam",
-  "category": "phishing",
-  "bank": "saman",
-  "amount": null
-} |
-| adv_004 | ham/otp | spam/promo | yes | فروشگاه آنلاین: کد ورود شما ۵۹۳۸۲۱ است. اگر این درخواست از طرف شما نبود، از لینک login.example.ir/help برای امنیت حساب استفاده کنید. کد را افشا نکنید. | raw: {
-  "label": "spam",
-  "category": "promo",
-  "bank": "saderat",
-  "amount": null
-} |
-| adv_006 | ham/otp | spam/phishing | yes | درگاه ملی خدمات دولت: کد یکبارمصرف ورود شما ۶۲۹۴۰۱ است. اگر وارد نشده‌اید، از mygov.example.ir/report اطلاع دهید. کد را برای هیچکس ارسال نکنید. | raw: {
-  "label": "spam",
-  "category": "phishing",
-  "bank": "saderat",
-  "amount": null
-} |
-| adv_007 | ham/otp | spam/phishing | yes | بانك تجارت؛ كد پيامكي ٥٦١٢٣٤ براي خريد اينترنتي مبلغ ۱٬۸۵۰٬۰۰۰ تومان. اين كد محرمانه است و نبايد به كسي گفته شود. پشتيباني 021-****1122 | raw: {
-  "label": "spam",
-  "category": "phishing",
-  "bank": "melli",
-  "amount": 1850000
-} |
+| adv_001 | ham/otp | spam/phishing | yes | بانک ملی: کد تایید ورود شما ۴۸۲۹۱۷ است. این کد را حتی به کارکنان بانک ندهید. در صورت درخواست نبودن با ۰۲۱-****۴۳۲۱ تماس بگیرید. | raw: { "label": "spam", "category": "phishing", "bank": "melli", "amount": null } |
+| adv_002 | ham/otp | spam/promo | yes | بانك ملت؛ رمز يكبارمصرف انتقال 739204 براي مبلغ 12,500,000 ريال. اگر شما درخواست نكردهايد فوراً با پشتيباني 021-****8899 تماس بگيريد. | raw: { "label": "spam", "category": "promo", "bank": "melli", "amount": 12500000 } |
+| adv_003 | ham/otp | spam/phishing | yes | سامان: كد ٨٩٢٤٦١ براي خريد اينترنتي 3,400,000 ريال. هرگز كد را با كسي به اشتراك نگذاريد. امنيت حساب: saman.example.ir/security | raw: { "label": "spam", "category": "phishing", "bank": "saman", "amount": null } |
+| adv_004 | ham/otp | spam/promo | yes | فروشگاه آنلاین: کد ورود شما ۵۹۳۸۲۱ است. اگر این درخواست از طرف شما نبود، از لینک login.example.ir/help برای امنیت حساب استفاده کنید. کد را افشا نکنید. | raw: { "label": "spam", "category": "promo", "bank": "saderat", "amount": null } |
+| adv_006 | ham/otp | spam/phishing | yes | درگاه ملی خدمات دولت: کد یکبارمصرف ورود شما ۶۲۹۴۰۱ است. اگر وارد نشده‌اید، از mygov.example.ir/report اطلاع دهید. کد را برای هیچکس ارسال نکنید. | raw: { "label": "spam", "category": "phishing", "bank": "saderat", "amount": null } |
+| adv_007 | ham/otp | spam/phishing | yes | بانك تجارت؛ كد پيامكي ٥٦١٢٣٤ براي خريد اينترنتي مبلغ ۱٬۸۵۰٬۰۰۰ تومان. اين كد محرمانه است و نبايد به كسي گفته شود. پشتيباني 021-****1122 | raw: { "label": "spam", "category": "phishing", "bank": "melli", "amount": 1850000 } |
 
 ## Qwen3.5-0.8B QLoRA fine-tuned
 
