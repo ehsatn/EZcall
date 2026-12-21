@@ -1,7 +1,7 @@
 # ezcall-guard
 
-Draft standalone directory / caller-reputation server for EZcall (Numberbox-style
-caller and spam ID) with Ed25519-signed snapshots for edge distribution.
+Draft standalone directory / caller-reputation server for EZcall with
+Ed25519-signed snapshots for edge distribution.
 
 > **Status:** draft RFC implementation for discussion. Not deployed, not audited,
 > and not a drop-in replacement for any existing service. See the limitations
@@ -12,7 +12,9 @@ caller and spam ID) with Ed25519-signed snapshots for edge distribution.
 - **Single Rust binary** (`ezcall-guard`): `axum` + `tokio` HTTP server with a
   bundled SQLite (`rusqlite` with `bundled` feature) storage layer. A small
   hyper/axum serve wrapper adds an HTTP/1 header-read timeout
-  (`EZCALL_GUARD_HEADER_TIMEOUT_SECS`), a request timeout middleware
+  (`EZCALL_GUARD_HEADER_TIMEOUT_SECS`), a concurrent-connection cap
+  (`EZCALL_GUARD_MAX_CONNECTIONS`, default 1024; excess accepted sockets are
+  closed immediately without being served), a request timeout middleware
   (`EZCALL_GUARD_REQUEST_TIMEOUT_SECS`), and a bounded graceful-shutdown drain
   (`EZCALL_GUARD_SHUTDOWN_TIMEOUT_SECS`).
 - **SQLite** runs in WAL mode with `synchronous=NORMAL`, a 5 s busy timeout, a
@@ -39,21 +41,38 @@ caller and spam ID) with Ed25519-signed snapshots for edge distribution.
     reports have decayed to zero weight returns the prior mean with confidence 0,
     avoiding a discontinuity when old evidence decays away.
 - **Snapshots**: deterministic compact binary plus a signed JSON manifest with
-  Ed25519 (`verify_strict` on verification). DB meta and entries are read in a
-  single deferred transaction on one connection; builds are serialized with a
-  build mutex and double-checked cache so concurrent misses coalesce. Cached
-  snapshot bytes/manifest are stored as `bytes::Bytes` and shared with cheap
-  refcount clones; a newer cached version is never replaced by an older one.
-  Any mutation (report/import) bumps the version. Snapshot endpoint requests are
-  rate limited separately.
+  Ed25519 (`verify_strict` on verification). `snapshot_meta` reads version and
+  updated_at in one SQL statement, and `snapshot_data` reads the same pair plus
+  all entries in a single deferred transaction on one connection, so cache
+  metadata and content never tear across concurrent writes. Builds are
+  serialized with a build mutex and double-checked cache so concurrent misses
+  coalesce. Cached snapshot bytes/manifest are stored as `bytes::Bytes` and
+  shared with cheap refcount clones; a newer cached version is never replaced by
+  an older one. Any mutation (report/import) bumps version and timestamp in the
+  same transaction. Snapshot endpoint requests are rate limited separately.
 - **Rate limiting**: in-memory token buckets keyed by SHA-256 of the client
   address (and endpoint bucket name). Raw IPs are not stored in limiter state.
   Separate buckets exist for lookup, report, snapshot, and failed admin auth.
-  The key map is bounded with O(1) FIFO eviction, and even `refill=0` is clamped
-  to a minimum of one token per hour so clients cannot be permanently locked
-  out. `EZCALL_GUARD_TRUST_PROXY=1` prefers a syntactically valid
-  `CF-Connecting-IP`, then the first valid `X-Forwarded-For` hop, then the socket
-  remote address; when disabled, forwarding headers are never consulted.
+  Lookup, report, and snapshot limits run as route middleware **before JSON/body
+  extraction**, so malformed or oversized bodies cannot bypass throttling; the
+  request is counted once and handlers do not check the limiter again. Admin
+  auth runs before its body extractor as well, so failed auth attempts are
+  counted before parsing. The key map is bounded with O(1) FIFO eviction, and
+  even `refill=0` is clamped to a minimum of one token per hour so clients
+  cannot be permanently locked out.
+- **Proxy trust (fail closed)**: forwarding headers are consulted only when
+  `EZCALL_GUARD_TRUST_PROXY=1` **and** the immediate socket peer is inside
+  `EZCALL_GUARD_TRUSTED_PROXIES` (comma-separated IPs/CIDRs; default loopback
+  `127.0.0.0/8,::1/128`). Only then is a syntactically valid
+  `CF-Connecting-IP` preferred, then the first valid `X-Forwarded-For` hop, then
+  the socket remote address. When proxy trust is disabled, the peer is outside
+  the trusted ranges, or the peer address is unknown (no `ConnectInfo`), all
+  forwarding headers are ignored and the socket address (or `unknown`) is used.
+  Invalid/empty CIDR configuration fails startup. In deployment, set
+  `EZCALL_GUARD_TRUSTED_PROXIES` to the exact proxy subnet(s) (for example the
+  loopback address of a local reverse proxy, or the published edge/proxy egress
+  ranges) and restrict network access so clients cannot connect to the origin
+  directly; do not pair `TRUST_PROXY=1` with an overly broad range.
 - **Privacy**: logs contain only request metadata (allowlisted route label,
   allowlisted method with non-standard tokens mapped to `OTHER`, status,
   duration, request id). Bodies, headers, raw paths, phone numbers, notes and
@@ -260,7 +279,11 @@ reserved bytes are zero, `version >= 1`, `created_at <= 10_000_000_000`,
 `entry_count` against remaining bytes (before `try_reserve`), canonical E.164
 numbers, valid label/category, sorted strictly ascending unique numbers,
 `score_bp`/`confidence_bp <= 10000`, `updated_at <= 10_000_000_000`, and no
-trailing bytes.
+trailing bytes. The encoder applies the same bounds (canonical number,
+non-empty ≤64-character label with no control chars, canonical lowercase
+category, finite score/confidence in `0..=1`, non-negative `reports` fitting
+u32, `updated_at` in bounds, no duplicate numbers, version/timestamp bounds) and
+returns an error instead of clamping or emitting an undecodable snapshot.
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -309,11 +332,15 @@ verify the binary `snapshot_signature` with `verify_snapshot` using
 `key_id` (and manifest ETag), overlap old/new keys in client allowlists during a
 rollout, then remove the old key. Replay protection: after trusting a snapshot,
 enforce a monotonically increasing `version` and a freshness window on
-`created_at` (see `verify_snapshot_freshness`; rejects `version <=` last accepted
-except an idempotent equal-version retry with identical checksum, future
-timestamps, and stale snapshots). An attacker replaying an older signed
-snapshot is rejected by version/freshness checks even though its signature is
-valid.
+`created_at`. `verify_snapshot_freshness` is strict and rejects every
+`version <= last_accepted_version` (including equal versions), future
+timestamps, and stale snapshots. Callers that support idempotent retries should
+use `verify_snapshot_update`, which returns `SnapshotUpdate::New` for a newer
+version, `SnapshotUpdate::IdempotentRetry` only for an equal version whose
+checksum exactly matches the previously accepted checksum, and errors for an
+equal version with a missing/different checksum or an older version; freshness
+is still enforced. An attacker replaying an older signed snapshot is rejected
+even though its signature is valid.
 
 Signing key: `EZCALL_GUARD_SIGNING_KEY` is 64 hex characters (32-byte Ed25519
 seed). Generating a key is out of scope; use a CSPRNG and a secret manager in
@@ -330,7 +357,8 @@ manifest.
 | `EZCALL_GUARD_POOL_SIZE` | `4` | Max pooled SQLite connections (clamped 1..64) |
 | `EZCALL_GUARD_ADMIN_TOKEN` | unset | Admin bearer token; unset => import 503 |
 | `EZCALL_GUARD_SIGNING_KEY` | unset | 32-byte Ed25519 seed as 64 hex chars; unset => snapshots 503 |
-| `EZCALL_GUARD_TRUST_PROXY` | `0` | `1`/`true`: prefer valid `CF-Connecting-IP`, then first valid `X-Forwarded-For` hop, then socket remote addr. `0`: use socket remote addr only, never forwarding headers |
+| `EZCALL_GUARD_TRUST_PROXY` | `0` | `1`/`true`: trust forwarding headers only from peers in `EZCALL_GUARD_TRUSTED_PROXIES` (then prefer valid `CF-Connecting-IP`, then first valid `X-Forwarded-For` hop, then socket remote addr). `0`: use socket remote addr only, never forwarding headers. Missing peer info fails closed |
+| `EZCALL_GUARD_TRUSTED_PROXIES` | `127.0.0.0/8,::1/128` | Comma-separated IP/CIDR source ranges allowed to supply forwarding headers when proxy trust is on; invalid/empty values fail startup |
 | `EZCALL_GUARD_REPORT_RATE_CAPACITY` | `30` | Report bucket capacity |
 | `EZCALL_GUARD_REPORT_RATE_REFILL_PER_SEC` | `0.5` | Report refill rate (minimum effective refill 1/hour) |
 | `EZCALL_GUARD_LOOKUP_RATE_CAPACITY` | `120` | Lookup bucket capacity |
@@ -347,6 +375,7 @@ manifest.
 | `EZCALL_GUARD_REQUEST_TIMEOUT_SECS` | `15` | Per-request handler timeout (seconds, >= 1) |
 | `EZCALL_GUARD_SHUTDOWN_TIMEOUT_SECS` | `10` | Graceful-shutdown drain timeout (seconds, >= 1) |
 | `EZCALL_GUARD_DB_CHECKOUT_TIMEOUT_MS` | `5000` | Max wait for a pooled SQLite connection (ms, >= 1) |
+| `EZCALL_GUARD_MAX_CONNECTIONS` | `1024` | Max concurrent TCP connections served (>= 1); connections over the cap are accepted then closed immediately |
 
 Invalid numeric or key values (including NaN, infinity, non-finite values, and
 integer values out of range) cause startup failure. Environment values are
@@ -370,17 +399,26 @@ Coverage includes:
   parameter validation;
 - token bucket exhaustion/refill, FIFO eviction, refill=0 guard, non-finite
   config defense, key isolation, bounded map;
-- storage tests: pool checkout timeout, atomic snapshot meta+entries transaction;
+- snapshot encoder/decoder validation parity (invalid numbers, labels,
+  categories, scores/confidences, reports, timestamps and duplicate entries
+  error), freshness/idempotent `verify_snapshot_update` semantics;
+- storage tests: pool checkout timeout, atomic snapshot meta+entries
+  transaction, concurrent consistency of version/updated_at in `snapshot_meta`;
 - integration API tests: health, admin auth (503/401/429/200) and import
-  validation, partial count seeding preservation, label/category precedence,
-  batch lookups (one `json_each` query, unknowns, dedupe, body-size limit),
-  idempotent reports and conflicts, label/correction updates, rate limiting per
-  hashed client, client-IP trust (`CF-Connecting-IP` priority, syntax validation,
-  no header fallback when untrusted), custom method logging allowlist, snapshot
-  manifest/binary/ETag formula/304/determinism/tamper/wrong-key/key-rotation/
-  strict Ed25519 verification, coalesced concurrent snapshot builds and snapshot
-  rate limit, version bumping, JSON fallback/method errors, request timeout;
-- server test: stalled HTTP header connection closed by header-read timeout.
+  validation, failed-auth throttling before body parsing, partial count seeding
+  preservation, label/category precedence, batch lookups (one `json_each` query,
+  unknowns, dedupe, body-size limit), idempotent reports and conflicts,
+  label/correction updates, rate limiting per hashed client and throttling of
+  invalid-JSON/oversized bodies before extraction without double-counting,
+  client-IP trust (`CF-Connecting-IP` priority, syntax validation, trusted
+  source CIDRs, untrusted/missing-peer fail closed), custom method logging
+  allowlist, snapshot manifest/binary/ETag formula/304/determinism/tamper/
+  wrong-key/key-rotation/strict Ed25519 verification, coalesced concurrent
+  snapshot builds and snapshot rate limit, version bumping, JSON fallback/method
+  errors, request timeout;
+- server tests: stalled HTTP header connection closed by header-read timeout,
+  graceful-shutdown timeout, concurrent connection cap closes excess sockets and
+  releases permits after disconnect.
 
 ## Benchmark / load script
 
@@ -427,9 +465,11 @@ a quiet dedicated host for meaningful figures.
 - **Unauthenticated reports**: `/v1/report` has no account/device auth in this
   draft. Rate limiting is per hashed client address and can be Sybil-attacked
   (rotating IPs) or distorted by proxy headers if `EZCALL_GUARD_TRUST_PROXY=1`
-  is configured incorrectly. Production needs edge validation, attestation or
-  API tokens, and abuse review before trusting scores. Do not trust scores as a
-  sole blocklist signal.
+  and `EZCALL_GUARD_TRUSTED_PROXIES` are configured incorrectly (for example
+  trusting a range that clients can connect from directly). Keep the origin
+  network-restricted to the proxy and configure exact proxy CIDRs. Production
+  needs edge validation, attestation or API tokens, and abuse review before
+  trusting scores. Do not trust scores as a sole blocklist signal.
 - **Rate limits are per process and in-memory**: they reset on restart and do
   not coordinate across instances. The key map is bounded with FIFO eviction:
   an attacker rotating many keys can evict other active buckets (limits for
@@ -445,6 +485,14 @@ a quiet dedicated host for meaningful figures.
   timeout and returns 503 `database_busy`; expired requests that were spawned in
   blocking tasks may still finish in the background after the client times out.
   No replication/backup automation here.
+- **Connection cap is global, not per-IP**: the server keeps at most
+  `EZCALL_GUARD_MAX_CONNECTIONS` concurrent TCP tasks and closes accepted
+  sockets over the cap immediately (no HTTP 503 response or queue). A client
+  opening many idle connections can still consume the cap and starve others;
+  use a reverse proxy/edge with per-client connection limits or a firewall if
+  that is a concern. HTTP/2 connection-level flow control and per-request body
+  streaming limits beyond the configured JSON body caps are not implemented in
+  this draft.
 - **No TLS, CORS, or built-in auth for lookup/snapshot**: terminate TLS at a
   reverse proxy/edge and restrict network exposure. CORS headers are not set.
   Header-read timeout is per HTTP/1 header read via hyper's configurable timeout;
@@ -457,9 +505,10 @@ a quiet dedicated host for meaningful figures.
 - **Manifest/trust caveats**: manifest fields are signed and snapshot bytes are
   signed separately with `verify_strict`, but `snapshot_url` is advisory and
   unsigned; replay/freshness/key-pinning enforcement is the client's
-  responsibility (`verify_snapshot_freshness` and key/key_id allowlists are
-  provided as helpers/documentation). Key rotation requires overlapping pinned
-  keys on clients; no key-distribution channel is built in.
+  responsibility (`verify_snapshot_freshness`, `verify_snapshot_update` with
+  explicit checksum idempotency, and key/key_id allowlists are provided as
+  helpers/documentation). Key rotation requires overlapping pinned keys on
+  clients; no key-distribution channel is built in.
 - **Scoring is heuristic**: priors/half-life defaults are placeholders for
   discussion, not calibrated on real traffic. Label/correction reports update
   labels and counts but do not move spam/not_spam weights. Snapshot scores are

@@ -20,6 +20,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let snapshot_enabled = config.app.signing_key.is_some();
     let header_timeout = config.header_timeout;
     let shutdown_timeout = config.shutdown_timeout;
+    let max_connections = config.max_connections;
     let app = build_app(&config, unix_now())?;
 
     let host: std::net::IpAddr = listen_host.parse().map_err(|_| {
@@ -32,10 +33,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     // Startup log contains configuration summary only, never secrets.
     eprintln!(
-        "{{\"event\":\"startup\",\"listen\":\"{}\",\"db\":\"{}\",\"pool_size\":{},\"admin_enabled\":{},\"snapshot_enabled\":{}}}",
+        "{{\"event\":\"startup\",\"listen\":\"{}\",\"db\":\"{}\",\"pool_size\":{},\"max_connections\":{},\"admin_enabled\":{},\"snapshot_enabled\":{}}}",
         addr,
         db_path.display(),
         pool_size,
+        max_connections,
         admin_enabled,
         snapshot_enabled
     );
@@ -45,6 +47,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         app,
         header_timeout,
         shutdown_timeout,
+        max_connections,
         shutdown_signal(),
     )
     .await?;

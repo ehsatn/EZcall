@@ -660,16 +660,27 @@ impl Db {
         Ok(raw.parse::<u64>().unwrap_or(1))
     }
 
+    /// Read version and update timestamp in one SQL statement so the pair is
+    /// always from the same statement snapshot (no torn read between updates).
+    fn read_meta(conn: &Connection) -> DbResult<(u64, i64)> {
+        let (version_raw, updated_raw): (String, String) = conn.query_row(
+            "SELECT \
+                (SELECT value FROM meta WHERE key = 'snapshot_version'), \
+                (SELECT value FROM meta WHERE key = 'snapshot_updated_at')",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok((
+            version_raw.parse::<u64>().unwrap_or(1),
+            updated_raw.parse::<i64>().unwrap_or(0),
+        ))
+    }
+
     /// Lightweight fast-path meta read for cache lookups (not for snapshot content).
+    /// Uses a single SQL statement so version/updated_at are atomic together.
     pub fn snapshot_meta(&self) -> DbResult<(u64, i64)> {
         let conn = self.checkout()?;
-        let version = Self::read_version(&conn)?;
-        let updated: String = conn.query_row(
-            "SELECT value FROM meta WHERE key = 'snapshot_updated_at'",
-            [],
-            |row| row.get(0),
-        )?;
-        Ok((version, updated.parse::<i64>().unwrap_or(0)))
+        Self::read_meta(&conn)
     }
 
     /// Atomic snapshot read: meta + entries in one deferred transaction on one
@@ -681,13 +692,7 @@ impl Db {
     ) -> DbResult<(u64, i64, Vec<SnapshotEntry>)> {
         let mut conn = self.checkout()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Deferred)?;
-        let version = Self::read_version(&tx)?;
-        let updated: String = tx.query_row(
-            "SELECT value FROM meta WHERE key = 'snapshot_updated_at'",
-            [],
-            |row| row.get(0),
-        )?;
-        let eval_now = updated.parse::<i64>().unwrap_or(0);
+        let (version, eval_now) = Self::read_meta(&tx)?;
         let entries = Self::read_snapshot_entries(&tx, eval_now, scoring)?;
         tx.commit()?;
         Ok((version, eval_now, entries))
@@ -863,6 +868,51 @@ mod tests {
         assert_eq!(entries[0].number, "+989123456789");
         assert_eq!(entries[0].label.as_deref(), Some("Bank"));
         assert_eq!(entries[0].reports, 2);
+        drop(db);
+        cleanup(&path);
+    }
+
+    #[test]
+    fn snapshot_meta_version_and_timestamp_are_consistent_under_concurrent_writes() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let path = temp_db_path("meta-atomic");
+        let base = 1_700_000_000i64;
+        let db = Db::open(&path, 4, base).unwrap();
+        let scoring = ScoringParams::default();
+        let done = Arc::new(AtomicBool::new(false));
+        let writer_db = db.clone();
+        let writer_done = done.clone();
+        let writer = std::thread::spawn(move || {
+            let entry = ImportEntry {
+                number: "+989123456789".into(),
+                label: Some("Bank".into()),
+                category: Some("verified".into()),
+                spam_count: Some(1),
+                not_spam_count: None,
+                updated_at: None,
+            };
+            for i in 1..=200 {
+                writer_db
+                    .admin_import(&[entry.clone()], base + i, &scoring)
+                    .unwrap();
+            }
+            writer_done.store(true, Ordering::SeqCst);
+        });
+        let mut reads = 0;
+        while !done.load(Ordering::SeqCst) {
+            let (version, updated) = db.snapshot_meta().unwrap();
+            assert_eq!(
+                updated,
+                base + (version as i64 - 1),
+                "torn snapshot_meta read: version={version} updated={updated}"
+            );
+            reads += 1;
+        }
+        writer.join().unwrap();
+        let (version, updated) = db.snapshot_meta().unwrap();
+        assert_eq!(version, 201);
+        assert_eq!(updated, base + 200);
+        assert!(reads > 0);
         drop(db);
         cleanup(&path);
     }

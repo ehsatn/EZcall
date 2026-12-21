@@ -7,7 +7,7 @@ use ezcall_guard::scoring::ScoringParams;
 use ezcall_guard::snapshot::{
     decode_snapshot, sha256_hex, verify_manifest_and_snapshot, SnapshotManifest,
 };
-use ezcall_guard::{build_app, unix_now, AppConfig, LogSink, RuntimeConfig};
+use ezcall_guard::{build_app, unix_now, AppConfig, LogSink, RuntimeConfig, TrustedProxies};
 use futures_util::future::join_all;
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
@@ -84,6 +84,42 @@ fn build_server_full(
         port: 0,
         db_path: path.clone(),
         pool_size: 4,
+        max_connections: 1024,
+        header_timeout: Duration::from_secs(10),
+        request_timeout: Duration::from_secs(15),
+        shutdown_timeout: Duration::from_secs(10),
+        db_checkout_timeout: Duration::from_millis(5_000),
+        app: app_config,
+    };
+    let app = build_app(&runtime, unix_now()).unwrap();
+    TestServer { app, path }
+}
+
+fn build_server_with_trusted_proxies(
+    trusted_proxies: TrustedProxies,
+    report_cap: f64,
+    report_refill: f64,
+) -> TestServer {
+    let path = unique_path("api-trusted");
+    let app_config = AppConfig::new(
+        Some(ADMIN),
+        Some(SEED_HEX),
+        ScoringParams::default(),
+        TokenBucketLimiter::new(report_cap, report_refill, 10_000),
+        TokenBucketLimiter::new(100.0, 0.0, 10_000),
+        TokenBucketLimiter::new(100.0, 0.0, 10_000),
+        TokenBucketLimiter::new(100.0, 0.0, 10_000),
+        true,
+        Duration::from_secs(15),
+    )
+    .unwrap()
+    .with_trusted_proxies(trusted_proxies);
+    let runtime = RuntimeConfig {
+        host: "127.0.0.1".into(),
+        port: 0,
+        db_path: path.clone(),
+        pool_size: 4,
+        max_connections: 1024,
         header_timeout: Duration::from_secs(10),
         request_timeout: Duration::from_secs(15),
         shutdown_timeout: Duration::from_secs(10),
@@ -132,7 +168,14 @@ fn server() -> TestServer {
     )
 }
 
-async fn send(app: &Router, req: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
+async fn send(app: &Router, mut req: Request<Body>) -> (StatusCode, HeaderMap, Vec<u8>) {
+    // Default oneshot requests to a loopback peer so tests exercise the default
+    // trusted-proxy range; tests that need an untrusted/missing peer insert
+    // their own ConnectInfo explicitly.
+    if req.extensions().get::<ConnectInfo<SocketAddr>>().is_none() {
+        req.extensions_mut()
+            .insert(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))));
+    }
     let resp = app.clone().oneshot(req).await.unwrap();
     let status = resp.status();
     let headers = resp.headers().clone();
@@ -625,6 +668,286 @@ async fn report_rate_limit_is_per_client_hash() {
     // Lookup uses a separate limiter/bucket and is still available.
     let (status, _, _) = send(&s.app, lookup_req(json!([number]), "198.51.100.7")).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn rate_limit_runs_before_body_extraction_for_lookup_and_report() {
+    let s = server_with(Some(ADMIN), Some(SEED_HEX), 1.0, 0.0, 1.0, 0.0, true);
+    let headers = [
+        ("content-type", "application/json"),
+        ("x-forwarded-for", "203.0.113.120"),
+    ];
+
+    // Invalid JSON consumes the lookup token before body extraction.
+    let (status, _, body) = send(
+        &s.app,
+        request("POST", "/v1/lookup", Some("{".into()), &headers),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(parse(&body)["error"], "invalid_json");
+    let (status, _, _) = send(
+        &s.app,
+        lookup_req(json!(["+989123456789"]), "203.0.113.120"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+    // Oversized body consumes a token before the body-limit extractor runs.
+    let big_lookup = format!("{{\"numbers\":[\"+{}\"]}}", "9".repeat(70 * 1024));
+    let (status, _, _) = send(
+        &s.app,
+        request(
+            "POST",
+            "/v1/lookup",
+            Some(big_lookup),
+            &[
+                ("content-type", "application/json"),
+                ("x-forwarded-for", "203.0.113.121"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    let (status, _, _) = send(
+        &s.app,
+        lookup_req(json!(["+989123456789"]), "203.0.113.121"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+    // Same for report: invalid JSON is parsed only after throttling.
+    let (status, _, body) = send(
+        &s.app,
+        request(
+            "POST",
+            "/v1/report",
+            Some("{".into()),
+            &[
+                ("content-type", "application/json"),
+                ("idempotency-key", "rl-bad-1"),
+                ("x-forwarded-for", "203.0.113.122"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(parse(&body)["error"], "invalid_json");
+    let (status, _, _) = send(
+        &s.app,
+        report_req(
+            "+989123456789",
+            "spam",
+            Some("rl-good-1"),
+            json!({}),
+            "203.0.113.122",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+    let big_report = json!({
+        "number": "+989123456789",
+        "kind": "spam",
+        "note": "x".repeat(70 * 1024),
+    })
+    .to_string();
+    let (status, _, _) = send(
+        &s.app,
+        request(
+            "POST",
+            "/v1/report",
+            Some(big_report),
+            &[
+                ("content-type", "application/json"),
+                ("idempotency-key", "rl-big-1"),
+                ("x-forwarded-for", "203.0.113.123"),
+            ],
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    let (status, _, _) = send(
+        &s.app,
+        report_req(
+            "+989123456789",
+            "spam",
+            Some("rl-good-2"),
+            json!({}),
+            "203.0.113.123",
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+
+    // Normal requests are counted once each (capacity 2 exactly allows two).
+    let fresh = build_server_full(
+        Some(ADMIN),
+        Some(SEED_HEX),
+        100.0,
+        0.0,
+        2.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        true,
+        None,
+    );
+    for _ in 0..2 {
+        let (status, _, _) = send(
+            &fresh.app,
+            lookup_req(json!(["+989123456789"]), "203.0.113.124"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let (status, _, _) = send(
+        &fresh.app,
+        lookup_req(json!(["+989123456789"]), "203.0.113.124"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn admin_failed_auth_limit_still_runs_before_body_parsing() {
+    let s = build_server_full(
+        Some(ADMIN),
+        Some(SEED_HEX),
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        1.0,
+        0.0,
+        true,
+        None,
+    );
+    // Invalid JSON body with a wrong token is rejected by auth first and counts.
+    let bad_json = request(
+        "POST",
+        "/v1/admin/import",
+        Some("{".into()),
+        &[
+            ("content-type", "application/json"),
+            ("authorization", "Bearer wrong"),
+        ],
+    );
+    let (status, headers, body) = send(&s.app, bad_json).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(headers.get("www-authenticate").unwrap(), "Bearer");
+    assert_eq!(parse(&body)["error"], "unauthorized");
+
+    let entries = json!([{ "number": "+989123456789" }]);
+    let (status, _, body) = send(&s.app, import_req(Some("still-wrong"), entries.clone())).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(parse(&body)["error"], "rate_limited");
+
+    // Valid credentials bypass the failed-auth bucket and still import.
+    let (status, _, _) = send(&s.app, import_req(Some(ADMIN), entries)).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn trusted_proxy_source_ranges_fail_closed_and_use_custom_cidrs() {
+    let n = "+989120000260";
+    // trust_proxy=1 but the immediate peer is not in the trusted ranges:
+    // forwarding headers must be ignored and the peer address used instead.
+    let s = build_server_full(
+        Some(ADMIN),
+        Some(SEED_HEX),
+        2.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        true,
+        None,
+    );
+    for (key, cf) in [("range-1", "203.0.113.210"), ("range-2", "203.0.113.211")] {
+        let req = with_connect_info(
+            report_req_with_headers(n, key, &[("cf-connecting-ip", cf), ("x-forwarded-for", cf)]),
+            [198, 51, 100, 200],
+            1111,
+        );
+        assert_eq!(send(&s.app, req).await.0, StatusCode::OK);
+    }
+    let third = with_connect_info(
+        report_req_with_headers(
+            n,
+            "range-3",
+            &[
+                ("cf-connecting-ip", "203.0.113.212"),
+                ("x-forwarded-for", "203.0.113.212"),
+            ],
+        ),
+        [198, 51, 100, 200],
+        1111,
+    );
+    assert_eq!(send(&s.app, third).await.0, StatusCode::TOO_MANY_REQUESTS);
+
+    // Missing ConnectInfo fails closed: no forwarding header is trusted.
+    let no_peer = build_server_full(
+        Some(ADMIN),
+        Some(SEED_HEX),
+        2.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        100.0,
+        0.0,
+        true,
+        None,
+    );
+    for (key, cf) in [("nopeer-1", "203.0.113.220"), ("nopeer-2", "203.0.113.221")] {
+        let req = report_req_with_headers(n, key, &[("cf-connecting-ip", cf)]);
+        let resp = no_peer.app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+    }
+    let third = report_req_with_headers(n, "nopeer-3", &[("cf-connecting-ip", "203.0.113.222")]);
+    let resp = no_peer.app.clone().oneshot(third).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    // Explicit trusted CIDR list: peers inside it may supply CF-Connecting-IP.
+    let custom = build_server_with_trusted_proxies(
+        TrustedProxies::parse_csv("203.0.113.0/24").unwrap(),
+        2.0,
+        0.0,
+    );
+    for (key, cf) in [("cidr-1", "198.51.100.1"), ("cidr-2", "198.51.100.1")] {
+        let req = with_connect_info(
+            report_req_with_headers(n, key, &[("cf-connecting-ip", cf)]),
+            [203, 0, 113, 9],
+            1111,
+        );
+        assert_eq!(send(&custom.app, req).await.0, StatusCode::OK);
+    }
+    let third = with_connect_info(
+        report_req_with_headers(n, "cidr-3", &[("cf-connecting-ip", "198.51.100.1")]),
+        [203, 0, 113, 9],
+        1111,
+    );
+    assert_eq!(
+        send(&custom.app, third).await.0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let other_cf = with_connect_info(
+        report_req_with_headers(n, "cidr-4", &[("cf-connecting-ip", "198.51.100.2")]),
+        [203, 0, 113, 9],
+        1111,
+    );
+    assert_eq!(send(&custom.app, other_cf).await.0, StatusCode::OK);
+
+    // Same trusted peer + loopback default still works for CF header priority (existing test).
 }
 
 #[tokio::test]

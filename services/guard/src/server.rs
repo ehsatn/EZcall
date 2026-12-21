@@ -1,6 +1,7 @@
-//! Minimal hyper/axum server wrapper adding HTTP/1 header-read timeout and a
-//! bounded graceful-shutdown drain. Uses the same auto HTTP builder as
-//! `axum::serve` but exposes the header timeout that `axum::serve` does not.
+//! Minimal hyper/axum server wrapper adding HTTP/1 header-read timeout,
+//! a bounded concurrent-connection limit, and a bounded graceful-shutdown
+//! drain. Uses the same auto HTTP builder as `axum::serve` but exposes the
+//! header timeout and connection cap that `axum::serve` does not.
 
 use axum::body::Body;
 use axum::extract::ConnectInfo;
@@ -13,9 +14,10 @@ use std::future::Future;
 use std::io;
 use std::net::SocketAddr;
 use std::pin::pin;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{watch, Semaphore};
 use tokio::task::JoinSet;
 use tower::ServiceExt as _;
 
@@ -24,6 +26,7 @@ pub async fn serve<F>(
     app: Router,
     header_timeout: Duration,
     shutdown_timeout: Duration,
+    max_connections: usize,
     shutdown: F,
 ) -> io::Result<()>
 where
@@ -31,6 +34,7 @@ where
 {
     let (signal_tx, signal_rx) = watch::channel(false);
     let mut tasks: JoinSet<()> = JoinSet::new();
+    let connection_limit = Arc::new(Semaphore::new(max_connections.max(1)));
     tokio::pin!(shutdown);
 
     loop {
@@ -39,10 +43,17 @@ where
             Some(_) = tasks.join_next(), if !tasks.is_empty() => {}
             accepted = listener.accept() => {
                 let (stream, peer) = accepted?;
+                let Ok(permit) = connection_limit.clone().try_acquire_owned() else {
+                    // Over the concurrent-connection limit: close immediately
+                    // without spawning a task or reading any bytes.
+                    drop(stream);
+                    continue;
+                };
                 let _ = stream.set_nodelay(true);
                 let app = app.clone();
                 let close_rx = signal_rx.clone();
                 tasks.spawn(async move {
+                    let _permit = permit;
                     let io = TokioIo::new(stream);
                     let service = app.map_request(move |mut req: hyper::Request<Incoming>| {
                         req.extensions_mut().insert(ConnectInfo::<SocketAddr>(peer));

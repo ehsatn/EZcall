@@ -4,12 +4,16 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import worker, {
   createTokenBucket,
+  normalizeClientIp,
   normalizeNumber,
   resetLimitersForTests,
   resetSnapshotCachesForTests,
 } from '../src/index.js'
 
 const enc = new TextEncoder()
+// Explicit local/dev opt-in used by tests that send forwarding headers from
+// plain Node Request objects (which have no Cloudflare edge `request.cf`).
+const TRUST_LOCAL_IP_HEADERS = '1'
 const sha = (value) =>
   createHash('sha256')
     .update(Buffer.from(typeof value === 'string' ? enc.encode(value) : value))
@@ -249,6 +253,7 @@ test('lookup proxy validates, normalizes, dedupes and never caches POST', async 
   try {
     const env = {
       ORIGIN: 'http://origin.test/',
+      EDGE_TRUST_CLIENT_IP_HEADERS: TRUST_LOCAL_IP_HEADERS,
       EDGE_LOOKUP_RATE_CAPACITY: '10',
       EDGE_LOOKUP_RATE_REFILL_PER_SEC: '0',
     }
@@ -292,7 +297,10 @@ test('lookup rejects malformed requests without echoing raw input or contacting 
   resetLimitersForTests()
   const mock = withMockOrigin(async () => new Response('{}', { status: 200 }))
   try {
-    const env = { ORIGIN: 'http://origin.test' }
+    const env = {
+      ORIGIN: 'http://origin.test',
+      EDGE_TRUST_CLIENT_IP_HEADERS: TRUST_LOCAL_IP_HEADERS,
+    }
     const send = (body, headers = { 'content-type': 'application/json' }) =>
       worker.fetch(
         request('POST', '/v1/lookup', {
@@ -340,7 +348,11 @@ test('lookup rejects malformed requests without echoing raw input or contacting 
     assert.equal(mock.calls.length, 0)
 
     // Streaming body limit (env-configured smaller than payload).
-    const tiny = { ORIGIN: 'http://origin.test', EDGE_MAX_BODY_BYTES: '20' }
+    const tiny = {
+      ORIGIN: 'http://origin.test',
+      EDGE_MAX_BODY_BYTES: '20',
+      EDGE_TRUST_CLIENT_IP_HEADERS: TRUST_LOCAL_IP_HEADERS,
+    }
     const oversized = await worker.fetch(
       request('POST', '/v1/lookup', {
         headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.41' },
@@ -397,7 +409,7 @@ test('lookup returns 503 when ORIGIN is unset and 502 when origin fails', async 
         headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.99' },
         body: JSON.stringify({ numbers: ['+989123456789'] }),
       }),
-      { ORIGIN: 'https://origin.example' },
+      { ORIGIN: 'https://origin.example', EDGE_TRUST_CLIENT_IP_HEADERS: TRUST_LOCAL_IP_HEADERS },
       {},
     )
     assert.equal(failed.status, 502)
@@ -413,6 +425,7 @@ test('lookup rate limit is per hashed client address', async () => {
   try {
     const env = {
       ORIGIN: 'https://origin.example',
+      EDGE_TRUST_CLIENT_IP_HEADERS: TRUST_LOCAL_IP_HEADERS,
       EDGE_LOOKUP_RATE_CAPACITY: '2',
       EDGE_LOOKUP_RATE_REFILL_PER_SEC: '0',
     }
@@ -445,7 +458,10 @@ test('worker logs never contain raw phone numbers, IPs or headers', async () => 
   resetLimitersForTests()
   const mock = withMockOrigin(async () => new Response('{"results":[]}', { status: 200 }))
   try {
-    const env = { ORIGIN: 'https://origin.example' }
+    const env = {
+      ORIGIN: 'https://origin.example',
+      EDGE_TRUST_CLIENT_IP_HEADERS: TRUST_LOCAL_IP_HEADERS,
+    }
     const { lines } = await captureLogs(() =>
       worker.fetch(
         request('POST', '/v1/lookup', {
@@ -654,6 +670,7 @@ test('snapshot metadata cache and Cache API avoid unnecessary work', async () =>
 test('health and snapshot endpoints are rate limited per hashed client', async () => {
   resetLimitersForTests()
   const healthEnv = {
+    EDGE_TRUST_CLIENT_IP_HEADERS: TRUST_LOCAL_IP_HEADERS,
     EDGE_HEALTH_RATE_CAPACITY: '1',
     EDGE_HEALTH_RATE_REFILL_PER_SEC: '0',
   }
@@ -668,6 +685,7 @@ test('health and snapshot endpoints are rate limited per hashed client', async (
   resetLimitersForTests()
   const env = {
     SNAPSHOT_MANIFEST: '{"version":1}',
+    EDGE_TRUST_CLIENT_IP_HEADERS: TRUST_LOCAL_IP_HEADERS,
     EDGE_SNAPSHOT_RATE_CAPACITY: '1',
     EDGE_SNAPSHOT_RATE_REFILL_PER_SEC: '0',
   }
@@ -685,7 +703,11 @@ test('origin proxy rejects redirects, opaque/zero status and handles 204/304', a
   const run = async (originResponse, envExtra = {}) => {
     const mock = withMockOrigin(async () => originResponse())
     try {
-      const env = { ORIGIN: 'https://origin.example', ...envExtra }
+      const env = {
+        ORIGIN: 'https://origin.example',
+        EDGE_TRUST_CLIENT_IP_HEADERS: TRUST_LOCAL_IP_HEADERS,
+        ...envExtra,
+      }
       return await worker.fetch(
         request('POST', '/v1/lookup', {
           headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.95' },
@@ -744,7 +766,7 @@ test('origin proxy passes an AbortSignal timeout and maps aborts to 502', async 
         headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.96' },
         body: JSON.stringify({ numbers: ['+989123456789'] }),
       }),
-      { ORIGIN: 'https://origin.example' },
+      { ORIGIN: 'https://origin.example', EDGE_TRUST_CLIENT_IP_HEADERS: TRUST_LOCAL_IP_HEADERS },
       {},
     )
     assert.equal(ok.status, 200)
@@ -768,7 +790,11 @@ test('origin proxy passes an AbortSignal timeout and maps aborts to 502', async 
         headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.97' },
         body: JSON.stringify({ numbers: ['+989123456789'] }),
       }),
-      { ORIGIN: 'https://origin.example', EDGE_ORIGIN_TIMEOUT_MS: '15' },
+      {
+        ORIGIN: 'https://origin.example',
+        EDGE_TRUST_CLIENT_IP_HEADERS: TRUST_LOCAL_IP_HEADERS,
+        EDGE_ORIGIN_TIMEOUT_MS: '15',
+      },
       {},
     )
     assert.equal(timedOut.status, 502)
@@ -810,4 +836,248 @@ test('edge logs sanitize custom methods and health/snapshot config rejects non-f
   assert.ok(!customJoined.includes('989123456789'))
   const customLog = JSON.parse(custom.lines[custom.lines.length - 1])
   assert.equal(customLog.method, 'OTHER')
+})
+
+function edgeRequest(method, path, options) {
+  const req = request(method, path, options)
+  Object.defineProperty(req, 'cf', {
+    value: { colo: 'TEST' },
+    enumerable: true,
+    configurable: true,
+  })
+  return req
+}
+
+test('client IP parsing normalizes valid addresses and rejects invalid ones', () => {
+  assert.equal(normalizeClientIp('203.0.113.5'), '203.0.113.5')
+  assert.equal(normalizeClientIp(' 203.0.113.5 '), '203.0.113.5')
+  assert.equal(normalizeClientIp('::1'), '::1')
+  assert.equal(normalizeClientIp('2001:0db8::1'), '2001:db8::1')
+  assert.equal(normalizeClientIp('::ffff:192.0.2.1'), '::ffff:c000:201')
+  for (const bad of [
+    '',
+    'not-an-ip',
+    '203.0.113.256',
+    '203.0.113.05',
+    '1.2.3',
+    '1.2.3.4.5',
+    '1:2:3:4:5:6:7:8:9',
+    '2001:db8:::1',
+    'fe80::1%eth0',
+    '1.2.3.4, 5.6.7.8',
+  ]) {
+    assert.equal(normalizeClientIp(bad), null, `expected reject ${bad}`)
+  }
+})
+
+test('client IP headers fail closed outside edge context unless local opt-in is set', async () => {
+  resetLimitersForTests()
+  const env = {
+    EDGE_HEALTH_RATE_CAPACITY: '1',
+    EDGE_HEALTH_RATE_REFILL_PER_SEC: '0',
+  }
+  const callWithHeaders = (headers) =>
+    worker.fetch(request('GET', '/health', { headers }), env, {})
+  // No request.cf and no opt-in: both attacker-chosen headers map to unknown.
+  assert.equal((await callWithHeaders({ 'cf-connecting-ip': '203.0.113.10' })).status, 200)
+  assert.equal((await callWithHeaders({ 'cf-connecting-ip': '203.0.113.11' })).status, 429)
+  assert.equal((await callWithHeaders({ 'x-forwarded-for': '203.0.113.12' })).status, 429)
+
+  // Without trust, the lookup proxy does not forward untrusted XFF.
+  resetLimitersForTests()
+  const mock = withMockOrigin(async () => new Response('{"results":[]}', { status: 200 }))
+  try {
+    const res = await worker.fetch(
+      request('POST', '/v1/lookup', {
+        headers: {
+          'content-type': 'application/json',
+          'cf-connecting-ip': '203.0.113.13',
+          'x-forwarded-for': '203.0.113.14',
+        },
+        body: JSON.stringify({ numbers: ['+989123456789'] }),
+      }),
+      { ORIGIN: 'https://origin.example' },
+      {},
+    )
+    assert.equal(res.status, 200)
+    assert.equal(mock.calls.length, 1)
+    assert.equal(mock.calls[0].init.headers['x-forwarded-for'], undefined)
+  } finally {
+    mock.restore()
+  }
+})
+
+test('client IP uses CF-Connecting-IP in edge context and XFF fallback only for local opt-in', async () => {
+  // Edge context (request.cf present) trusts a validated CF-Connecting-IP and
+  // ignores X-Forwarded-For as a substitute.
+  resetLimitersForTests()
+  const edgeEnv = {
+    ORIGIN: 'https://origin.example',
+    EDGE_HEALTH_RATE_CAPACITY: '1',
+    EDGE_HEALTH_RATE_REFILL_PER_SEC: '0',
+  }
+  const edgeWith = (cf, xff) =>
+    edgeRequest('GET', '/health', {
+      headers: {
+        ...(cf !== undefined ? { 'cf-connecting-ip': cf } : {}),
+        ...(xff !== undefined ? { 'x-forwarded-for': xff } : {}),
+      },
+    })
+  assert.equal((await worker.fetch(edgeWith('203.0.113.20'), edgeEnv, {})).status, 200)
+  assert.equal((await worker.fetch(edgeWith('203.0.113.20'), edgeEnv, {})).status, 429)
+  assert.equal((await worker.fetch(edgeWith('203.0.113.21'), edgeEnv, {})).status, 200)
+
+  const mock = withMockOrigin(async () => new Response('{"results":[]}', { status: 200 }))
+  try {
+    // Invalid CF header + valid XFF in edge context: CF is authoritative and
+    // XFF is not trusted without explicit local opt-in -> unknown, not forwarded.
+    const spoofed = await worker.fetch(
+      edgeRequest('POST', '/v1/lookup', {
+        headers: {
+          'content-type': 'application/json',
+          'cf-connecting-ip': 'bad',
+          'x-forwarded-for': '203.0.113.22',
+        },
+        body: JSON.stringify({ numbers: ['+989123456789'] }),
+      }),
+      { ORIGIN: 'https://origin.example' },
+      {},
+    )
+    assert.equal(spoofed.status, 200)
+    assert.equal(mock.calls[0].init.headers['x-forwarded-for'], undefined)
+
+    // Valid edge CF header is normalized and forwarded.
+    const good = await worker.fetch(
+      edgeRequest('POST', '/v1/lookup', {
+        headers: {
+          'content-type': 'application/json',
+          'cf-connecting-ip': '203.0.113.23',
+        },
+        body: JSON.stringify({ numbers: ['+989123456789'] }),
+      }),
+      { ORIGIN: 'https://origin.example' },
+      {},
+    )
+    assert.equal(good.status, 200)
+    assert.equal(mock.calls[1].init.headers['x-forwarded-for'], '203.0.113.23')
+
+    // Explicit local opt-in allows validated XFF fallback (skipping invalid hops).
+    resetLimitersForTests()
+    const local = await worker.fetch(
+      request('POST', '/v1/lookup', {
+        headers: {
+          'content-type': 'application/json',
+          'cf-connecting-ip': 'not-an-ip',
+          'x-forwarded-for': 'garbage, 203.0.113.24, 10.0.0.1',
+        },
+        body: JSON.stringify({ numbers: ['+989123456789'] }),
+      }),
+      {
+        ORIGIN: 'https://origin.example',
+        EDGE_TRUST_CLIENT_IP_HEADERS: TRUST_LOCAL_IP_HEADERS,
+      },
+      {},
+    )
+    assert.equal(local.status, 200)
+    assert.equal(mock.calls[2].init.headers['x-forwarded-for'], '203.0.113.24')
+  } finally {
+    mock.restore()
+  }
+})
+
+test('ORIGIN validation rejects paths, query, fragments and userinfo', async () => {
+  resetLimitersForTests()
+  const mock = withMockOrigin(async () => new Response('{"results":[]}', { status: 200 }))
+  try {
+    const send = (ORIGIN) =>
+      worker.fetch(
+        request('POST', '/v1/lookup', {
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ numbers: ['+989123456789'] }),
+        }),
+        { ORIGIN },
+        {},
+      )
+    for (const bad of [
+      '',
+      'not a url',
+      'ftp://origin.example',
+      'https://user:pass@origin.example',
+      'https://user@origin.example',
+      'https://origin.example/base',
+      'https://origin.example/base/',
+      'https://origin.example//',
+      'https://origin.example/?x=1',
+      'https://origin.example?',
+      'https://origin.example/#frag',
+    ]) {
+      const res = await send(bad)
+      assert.equal(res.status, 503, `ORIGIN=${JSON.stringify(bad)}`)
+      assert.equal((await res.json()).error, 'origin_not_configured')
+    }
+    assert.equal(mock.calls.length, 0)
+
+    const good = await send('https://origin.example/')
+    assert.equal(good.status, 200)
+    assert.equal(mock.calls[0].url, 'https://origin.example/v1/lookup')
+  } finally {
+    mock.restore()
+  }
+})
+
+test('origin Retry-After is preserved safely only on 429 and 5xx responses', async () => {
+  resetLimitersForTests()
+  const run = async (status, retryAfter) => {
+    resetLimitersForTests()
+    const headers = { 'content-type': 'application/json' }
+    if (retryAfter !== undefined) headers['retry-after'] = retryAfter
+    const mock = withMockOrigin(async () => new Response('{"error":"origin"}', { status, headers }))
+    try {
+      return await worker.fetch(
+        request('POST', '/v1/lookup', {
+          headers: {
+            'content-type': 'application/json',
+            'cf-connecting-ip': '203.0.113.150',
+          },
+          body: JSON.stringify({ numbers: ['+989123456789'] }),
+        }),
+        {
+          ORIGIN: 'https://origin.example',
+          EDGE_TRUST_CLIENT_IP_HEADERS: TRUST_LOCAL_IP_HEADERS,
+        },
+        {},
+      )
+    } finally {
+      mock.restore()
+    }
+  }
+  let res = await run(429, '120')
+  assert.equal(res.status, 429)
+  assert.equal(res.headers.get('retry-after'), '120')
+  assert.equal(res.headers.get('cache-control'), 'no-store')
+
+  res = await run(503, '5')
+  assert.equal(res.status, 503)
+  assert.equal(res.headers.get('retry-after'), '5')
+
+  res = await run(500, '999999')
+  assert.equal(res.status, 500)
+  assert.equal(res.headers.get('retry-after'), '86400')
+
+  res = await run(429, '0')
+  assert.equal(res.headers.get('retry-after'), '0')
+
+  for (const invalid of ['-5', 'soon', '1.5', '120x', 'Wed, 21 Oct 2015 07:28:00 GMT', '']) {
+    res = await run(429, invalid)
+    assert.equal(res.status, 429)
+    assert.equal(res.headers.get('retry-after'), null, `expected drop for ${invalid}`)
+  }
+
+  res = await run(400, '120')
+  assert.equal(res.status, 400)
+  assert.equal(res.headers.get('retry-after'), null)
+
+  res = await run(200, '120')
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.get('retry-after'), null)
 })

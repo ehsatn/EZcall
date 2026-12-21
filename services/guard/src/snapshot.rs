@@ -30,9 +30,13 @@
 //! Trust model: clients must pin the expected Ed25519 public key (or an
 //! explicit key_id allowlist during rotation), verify with `verify_strict`,
 //! verify the manifest signature and the snapshot signature, check the
-//! checksum, and enforce a monotonic `version` plus freshness of `created_at`
-//! (see `verify_snapshot_freshness`). An equal version with identical checksum
-//! is an idempotent retry; an older version or stale snapshot must be rejected.
+//! checksum, and enforce a monotonic `version` plus freshness of `created_at`.
+//! `verify_snapshot_freshness` is strict: it rejects any `version <=` the last
+//! accepted version, including an equal version. Callers that want idempotent
+//! retry handling should use `verify_snapshot_update`, which returns
+//! `SnapshotUpdate::IdempotentRetry` for an equal version with the same
+//! checksum and rejects an equal version with a different checksum. An older
+//! version or stale snapshot must always be rejected.
 
 use crate::normalize::{is_canonical_number, validate_category};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -91,7 +95,36 @@ fn push_u16(out: &mut Vec<u8>, value: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// Encode entries deterministically. Entries are sorted by number before encoding.
+/// Shared label validation used by both the encoder and decoder. Empty bytes
+/// represent no label; a non-empty label must be <= 64 scalar values with no
+/// control characters.
+fn validate_snapshot_label(raw: &str) -> Result<Option<String>, String> {
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    if raw.chars().count() > 64 || raw.chars().any(|c| c.is_control()) {
+        return Err("invalid label in snapshot".into());
+    }
+    Ok(Some(raw.to_string()))
+}
+
+/// Shared category validation used by both the encoder and decoder. The
+/// category must already be in canonical lowercase form.
+fn validate_snapshot_category(raw: &str) -> Result<(), String> {
+    let Some(normalized) = validate_category(Some(raw.to_string()))
+        .map_err(|_| "invalid category in snapshot".to_string())?
+    else {
+        return Err("invalid category in snapshot".into());
+    };
+    if normalized != raw {
+        return Err("non-canonical category in snapshot".into());
+    }
+    Ok(())
+}
+
+/// Encode entries deterministically. Entries are sorted by number before
+/// encoding, then validated with the same bounds as `decode_snapshot` so the
+/// encoder never emits bytes that the decoder would reject.
 pub fn encode_snapshot(
     version: u64,
     created_at: i64,
@@ -106,10 +139,37 @@ pub fn encode_snapshot(
     let mut sorted: Vec<&SnapshotEntry> = entries.iter().collect();
     sorted.sort_by(|a, b| a.number.as_bytes().cmp(b.number.as_bytes()));
     let count = u32::try_from(sorted.len()).map_err(|_| "too many snapshot entries".to_string())?;
+    for (idx, entry) in sorted.iter().enumerate() {
+        if !is_canonical_number(&entry.number) {
+            return Err("invalid phone number in snapshot".into());
+        }
+        if idx > 0 && sorted[idx - 1].number.as_bytes() >= entry.number.as_bytes() {
+            return Err("entries must be sorted and unique".into());
+        }
+        if let Some(label) = entry.label.as_deref() {
+            if label.is_empty() {
+                return Err("invalid label in snapshot".into());
+            }
+            validate_snapshot_label(label)?;
+        }
+        validate_snapshot_category(&entry.category)?;
+        if !entry.score.is_finite() || !(0.0..=1.0).contains(&entry.score) {
+            return Err("score out of range".into());
+        }
+        if !entry.confidence.is_finite() || !(0.0..=1.0).contains(&entry.confidence) {
+            return Err("confidence out of range".into());
+        }
+        if entry.reports < 0 || entry.reports > i64::from(u32::MAX) {
+            return Err("reports out of range".into());
+        }
+        if entry.updated_at < 0 || entry.updated_at as u64 > MAX_TIMESTAMP {
+            return Err("updated_at out of bounds".into());
+        }
+    }
     let mut out = Vec::with_capacity(32 + sorted.len() * 48);
     out.extend_from_slice(SNAPSHOT_MAGIC);
     out.extend_from_slice(&version.to_be_bytes());
-    out.extend_from_slice(&(created_at.max(0) as u64).to_be_bytes());
+    out.extend_from_slice(&(created_at as u64).to_be_bytes());
     out.extend_from_slice(&count.to_be_bytes());
     out.extend_from_slice(&0u32.to_be_bytes());
     for entry in sorted {
@@ -121,13 +181,14 @@ pub fn encode_snapshot(
         out.extend_from_slice(label.as_bytes());
         push_u16(&mut out, category.len())?;
         out.extend_from_slice(category.as_bytes());
-        let score_bp = (entry.score.clamp(0.0, 1.0) * 10_000.0).round() as u16;
-        let confidence_bp = (entry.confidence.clamp(0.0, 1.0) * 10_000.0).round() as u16;
+        let score_bp = (entry.score * 10_000.0).round() as u16;
+        let confidence_bp = (entry.confidence * 10_000.0).round() as u16;
         out.extend_from_slice(&score_bp.to_be_bytes());
         out.extend_from_slice(&confidence_bp.to_be_bytes());
-        let reports = u32::try_from(entry.reports.max(0)).unwrap_or(u32::MAX);
+        let reports =
+            u32::try_from(entry.reports).map_err(|_| "reports out of range".to_string())?;
         out.extend_from_slice(&reports.to_be_bytes());
-        out.extend_from_slice(&(entry.updated_at.max(0) as u64).to_be_bytes());
+        out.extend_from_slice(&(entry.updated_at as u64).to_be_bytes());
     }
     Ok(out)
 }
@@ -259,11 +320,12 @@ pub fn verify_manifest_and_snapshot(
     Ok(())
 }
 
-/// Reject replayed/older versions, future timestamps, and stale snapshots.
+/// Reject replayed/older/equal versions, future timestamps, and stale snapshots.
 ///
-/// Clients may first treat an equal version with an identical checksum as an
-/// idempotent retry; any version <= `last_accepted_version` passed here is
-/// rejected as stale/replayed.
+/// This check is intentionally strict: every `version <= last_accepted_version`
+/// is rejected, including an equal version. Callers that support idempotent
+/// retries must compare checksums explicitly and use `verify_snapshot_update`
+/// instead of pre-checking an equal version and then calling this helper.
 pub fn verify_snapshot_freshness(
     version: u64,
     created_at: u64,
@@ -277,6 +339,15 @@ pub fn verify_snapshot_freshness(
     if last_accepted_version > 0 && version <= last_accepted_version {
         return Err("stale_or_replayed_version");
     }
+    check_snapshot_timestamp(created_at, now, max_age_secs)?;
+    Ok(())
+}
+
+fn check_snapshot_timestamp(
+    created_at: u64,
+    now: u64,
+    max_age_secs: u64,
+) -> Result<(), &'static str> {
     if created_at > now.saturating_add(300) {
         return Err("future_timestamp");
     }
@@ -284,6 +355,55 @@ pub fn verify_snapshot_freshness(
         return Err("stale_snapshot");
     }
     Ok(())
+}
+
+/// Outcome of `verify_snapshot_update`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotUpdate {
+    /// Strictly newer than the last accepted version (or first snapshot).
+    New,
+    /// Equal version and identical checksum as the already accepted snapshot;
+    /// callers may treat this as an idempotent retry and keep their state.
+    IdempotentRetry,
+}
+
+/// Version/checksum/freshness decision with explicit idempotent-retry handling.
+///
+/// An equal version is accepted as `IdempotentRetry` only when the caller
+/// supplies the checksum of the previously accepted snapshot and it matches
+/// exactly. An equal version with a missing or different checksum is rejected
+/// as `conflicting_equal_version`; older versions are rejected even if the
+/// checksum matches.
+pub fn verify_snapshot_update(
+    version: u64,
+    created_at: u64,
+    checksum: &str,
+    now: u64,
+    last_accepted_version: u64,
+    last_accepted_checksum: Option<&str>,
+    max_age_secs: u64,
+) -> Result<SnapshotUpdate, &'static str> {
+    if version == 0 {
+        return Err("invalid_version");
+    }
+    check_snapshot_timestamp(created_at, now, max_age_secs)?;
+    if last_accepted_version == 0 {
+        return Ok(SnapshotUpdate::New);
+    }
+    if version < last_accepted_version {
+        return Err("stale_or_replayed_version");
+    }
+    if version == last_accepted_version {
+        return match last_accepted_checksum {
+            Some(accepted)
+                if !accepted.is_empty() && !checksum.is_empty() && accepted == checksum =>
+            {
+                Ok(SnapshotUpdate::IdempotentRetry)
+            }
+            _ => Err("conflicting_equal_version"),
+        };
+    }
+    Ok(SnapshotUpdate::New)
 }
 
 struct Reader<'a> {
@@ -362,26 +482,12 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<(u64, u64, Vec<SnapshotEntry>), S
         let llen = reader.u16()? as usize;
         let label_raw =
             std::str::from_utf8(reader.take(llen)?).map_err(|_| "bad label utf8".to_string())?;
-        let label = if label_raw.is_empty() {
-            None
-        } else {
-            if label_raw.chars().count() > 64 || label_raw.chars().any(|c| c.is_control()) {
-                return Err("invalid label in snapshot".into());
-            }
-            Some(label_raw.to_string())
-        };
+        let label = validate_snapshot_label(label_raw)?;
         let clen = reader.u16()? as usize;
         let category = std::str::from_utf8(reader.take(clen)?)
             .map_err(|_| "bad category utf8".to_string())?
             .to_string();
-        let Some(normalized_category) = validate_category(Some(category.clone()))
-            .map_err(|_| "invalid category in snapshot".to_string())?
-        else {
-            return Err("invalid category in snapshot".into());
-        };
-        if normalized_category != category {
-            return Err("non-canonical category in snapshot".into());
-        }
+        validate_snapshot_category(&category)?;
         let score_bp = reader.u16()?;
         let confidence_bp = reader.u16()?;
         if score_bp > 10_000 || confidence_bp > 10_000 {
@@ -628,6 +734,8 @@ mod tests {
     fn freshness_and_replay_rules() {
         let now = 1_700_000_100;
         assert!(verify_snapshot_freshness(5, 1_700_000_000, now, 4, 3600).is_ok());
+        // Strict helper also rejects an equal version; callers handle
+        // idempotent equal-version retries explicitly via verify_snapshot_update.
         assert_eq!(
             verify_snapshot_freshness(4, 1_700_000_000, now, 4, 3600),
             Err("stale_or_replayed_version")
@@ -648,6 +756,242 @@ mod tests {
             verify_snapshot_freshness(0, now, now, 0, 3600),
             Err("invalid_version")
         );
+    }
+
+    #[test]
+    fn update_helper_distinguishes_new_and_idempotent_versions() {
+        let now = 1_700_000_100;
+        let checksum = "a".repeat(64);
+        let other = "b".repeat(64);
+        // First snapshot.
+        assert_eq!(
+            verify_snapshot_update(1, 1_700_000_000, &checksum, now, 0, None, 3600),
+            Ok(SnapshotUpdate::New)
+        );
+        // Newer version is New regardless of checksum.
+        assert_eq!(
+            verify_snapshot_update(5, 1_700_000_000, &checksum, now, 4, Some(&other), 3600),
+            Ok(SnapshotUpdate::New)
+        );
+        // Equal version + identical checksum is an idempotent retry.
+        assert_eq!(
+            verify_snapshot_update(4, 1_700_000_000, &checksum, now, 4, Some(&checksum), 3600),
+            Ok(SnapshotUpdate::IdempotentRetry)
+        );
+        // Equal version with a different or missing accepted checksum conflicts.
+        assert_eq!(
+            verify_snapshot_update(4, 1_700_000_000, &other, now, 4, Some(&checksum), 3600),
+            Err("conflicting_equal_version")
+        );
+        assert_eq!(
+            verify_snapshot_update(4, 1_700_000_000, &checksum, now, 4, None, 3600),
+            Err("conflicting_equal_version")
+        );
+        assert_eq!(
+            verify_snapshot_update(4, 1_700_000_000, "", now, 4, Some(""), 3600),
+            Err("conflicting_equal_version")
+        );
+        // Older version is rejected even with an identical checksum.
+        assert_eq!(
+            verify_snapshot_update(3, 1_700_000_000, &checksum, now, 4, Some(&checksum), 3600),
+            Err("stale_or_replayed_version")
+        );
+        // Freshness still applies to both new and idempotent retries.
+        assert_eq!(
+            verify_snapshot_update(4, now + 400, &checksum, now, 4, Some(&checksum), 3600),
+            Err("future_timestamp")
+        );
+        assert_eq!(
+            verify_snapshot_update(4, now - 4000, &checksum, now, 4, Some(&checksum), 3600),
+            Err("stale_snapshot")
+        );
+        assert_eq!(
+            verify_snapshot_update(0, now, &checksum, now, 0, None, 3600),
+            Err("invalid_version")
+        );
+    }
+
+    #[test]
+    fn encode_rejects_inputs_the_decoder_would_reject() {
+        let valid_entry = || SnapshotEntry {
+            number: "+989123456789".into(),
+            label: Some("Bank".into()),
+            category: "verified".into(),
+            score: 0.5,
+            confidence: 0.25,
+            reports: 3,
+            updated_at: 1_700_000_000,
+        };
+        let valid = valid_entry();
+        assert!(encode_snapshot(1, 1_700_000_000, &[valid.clone()]).is_ok());
+
+        assert!(encode_snapshot(0, 1_700_000_000, &[]).is_err());
+        assert!(encode_snapshot(1, -1, &[]).is_err());
+        assert!(encode_snapshot(1, MAX_TIMESTAMP as i64 + 1, &[]).is_err());
+
+        let bad_entries: Vec<(&str, SnapshotEntry)> = vec![
+            (
+                "invalid-number",
+                SnapshotEntry {
+                    number: "989123456789".into(),
+                    ..valid.clone()
+                },
+            ),
+            (
+                "zero-country-code",
+                SnapshotEntry {
+                    number: "+0123456789".into(),
+                    ..valid.clone()
+                },
+            ),
+            (
+                "empty-label",
+                SnapshotEntry {
+                    label: Some(String::new()),
+                    ..valid.clone()
+                },
+            ),
+            (
+                "control-label",
+                SnapshotEntry {
+                    label: Some("Bad\nLabel".into()),
+                    ..valid.clone()
+                },
+            ),
+            (
+                "long-label",
+                SnapshotEntry {
+                    label: Some("x".repeat(65)),
+                    ..valid.clone()
+                },
+            ),
+            (
+                "empty-category",
+                SnapshotEntry {
+                    category: String::new(),
+                    ..valid.clone()
+                },
+            ),
+            (
+                "uppercase-category",
+                SnapshotEntry {
+                    category: "Verified".into(),
+                    ..valid.clone()
+                },
+            ),
+            (
+                "bad-category",
+                SnapshotEntry {
+                    category: "bad category".into(),
+                    ..valid.clone()
+                },
+            ),
+            (
+                "long-category",
+                SnapshotEntry {
+                    category: "x".repeat(33),
+                    ..valid.clone()
+                },
+            ),
+            (
+                "score-nan",
+                SnapshotEntry {
+                    score: f64::NAN,
+                    ..valid.clone()
+                },
+            ),
+            (
+                "score-inf",
+                SnapshotEntry {
+                    score: f64::INFINITY,
+                    ..valid.clone()
+                },
+            ),
+            (
+                "score-low",
+                SnapshotEntry {
+                    score: -0.01,
+                    ..valid.clone()
+                },
+            ),
+            (
+                "score-high",
+                SnapshotEntry {
+                    score: 1.01,
+                    ..valid.clone()
+                },
+            ),
+            (
+                "confidence-nan",
+                SnapshotEntry {
+                    confidence: f64::NAN,
+                    ..valid.clone()
+                },
+            ),
+            (
+                "confidence-low",
+                SnapshotEntry {
+                    confidence: -0.01,
+                    ..valid.clone()
+                },
+            ),
+            (
+                "confidence-high",
+                SnapshotEntry {
+                    confidence: 1.01,
+                    ..valid.clone()
+                },
+            ),
+            (
+                "negative-reports",
+                SnapshotEntry {
+                    reports: -1,
+                    ..valid.clone()
+                },
+            ),
+            (
+                "huge-reports",
+                SnapshotEntry {
+                    reports: i64::from(u32::MAX) + 1,
+                    ..valid.clone()
+                },
+            ),
+            (
+                "negative-updated",
+                SnapshotEntry {
+                    updated_at: -1,
+                    ..valid.clone()
+                },
+            ),
+            (
+                "too-new-updated",
+                SnapshotEntry {
+                    updated_at: MAX_TIMESTAMP as i64 + 1,
+                    ..valid.clone()
+                },
+            ),
+        ];
+        for (name, entry) in bad_entries {
+            let err = encode_snapshot(1, 1_700_000_000, &[entry])
+                .expect_err(&format!("expected encode error for {name}"));
+            assert!(!err.is_empty());
+        }
+        // Duplicate numbers are rejected after deterministic sorting.
+        assert!(encode_snapshot(1, 1_700_000_000, &[valid.clone(), valid.clone()]).is_err());
+
+        // Boundary values accepted and decodable.
+        let boundary = SnapshotEntry {
+            number: "+1234567".into(),
+            label: Some("x".repeat(64)),
+            category: "a".repeat(32),
+            score: 1.0,
+            confidence: 0.0,
+            reports: i64::from(u32::MAX),
+            updated_at: MAX_TIMESTAMP as i64,
+        };
+        let bytes = encode_snapshot(1, MAX_TIMESTAMP as i64, &[boundary]).unwrap();
+        let (_, _, decoded) = decode_snapshot(&bytes).unwrap();
+        assert_eq!(decoded[0].reports, i64::from(u32::MAX));
     }
 
     #[test]

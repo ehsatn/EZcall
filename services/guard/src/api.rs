@@ -12,7 +12,7 @@ use crate::snapshot::{
 };
 use axum::body::Body;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{ConnectInfo, Extension, Request, State};
+use axum::extract::{ConnectInfo, Request, State};
 use axum::http::header::{
     AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH, RETRY_AFTER,
     WWW_AUTHENTICATE,
@@ -64,6 +64,112 @@ fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
 
 pub type LogSink = Arc<dyn Fn(&str) + Send + Sync>;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Cidr {
+    addr: IpAddr,
+    prefix: u8,
+}
+
+fn canonical_ip_addr(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(v6),
+        },
+        other => other,
+    }
+}
+
+impl Cidr {
+    fn parse(raw: &str) -> Result<Self, String> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return Err("empty CIDR entry".into());
+        }
+        let (addr_raw, prefix_raw) = match raw.split_once('/') {
+            Some((addr, prefix)) => (addr.trim(), Some(prefix.trim())),
+            None => (raw, None),
+        };
+        let addr: IpAddr = addr_raw
+            .parse()
+            .map_err(|_| format!("invalid IP address in trusted proxy entry: {addr_raw}"))?;
+        let addr = canonical_ip_addr(addr);
+        let max_bits: u8 = if addr.is_ipv4() { 32 } else { 128 };
+        let prefix = match prefix_raw {
+            Some(raw_prefix) => raw_prefix
+                .parse::<u8>()
+                .map_err(|_| format!("invalid CIDR prefix: {raw_prefix}"))?,
+            None => max_bits,
+        };
+        if prefix > max_bits {
+            return Err(format!("CIDR prefix {prefix} exceeds {max_bits} bits"));
+        }
+        Ok(Self { addr, prefix })
+    }
+
+    fn contains(&self, ip: IpAddr) -> bool {
+        let ip = canonical_ip_addr(ip);
+        match (self.addr, ip) {
+            (IpAddr::V4(net), IpAddr::V4(candidate)) => {
+                let mask = if self.prefix == 0 {
+                    0u32
+                } else {
+                    u32::MAX << (32 - u32::from(self.prefix))
+                };
+                (u32::from(net) & mask) == (u32::from(candidate) & mask)
+            }
+            (IpAddr::V6(net), IpAddr::V6(candidate)) => {
+                let mask = if self.prefix == 0 {
+                    0u128
+                } else {
+                    u128::MAX << (128 - u32::from(self.prefix))
+                };
+                (u128::from(net) & mask) == (u128::from(candidate) & mask)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Source ranges allowed to supply forwarding headers when proxy trust is on.
+#[derive(Clone, Debug, Default)]
+pub struct TrustedProxies {
+    ranges: Vec<Cidr>,
+}
+
+impl TrustedProxies {
+    /// Local host ranges used when no explicit trusted-proxy list is configured.
+    pub fn loopback() -> Self {
+        Self::parse_csv("127.0.0.0/8,::1/128").expect("loopback CIDRs are valid")
+    }
+
+    /// Parse a comma-separated list of IPs or CIDR ranges. Empty entries are
+    /// rejected so misconfiguration fails closed at startup.
+    pub fn parse_csv(raw: &str) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return Err("trusted proxy list must not be empty".into());
+        }
+        let mut ranges = Vec::new();
+        for part in trimmed.split(',') {
+            let part = part.trim();
+            if part.is_empty() {
+                return Err("trusted proxy list contains an empty entry".into());
+            }
+            ranges.push(Cidr::parse(part)?);
+        }
+        Ok(Self { ranges })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ranges.is_empty()
+    }
+
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        self.ranges.iter().any(|range| range.contains(ip))
+    }
+}
+
 #[derive(Clone)]
 pub struct AppConfig {
     pub scoring: ScoringParams,
@@ -74,6 +180,7 @@ pub struct AppConfig {
     pub snapshot_limiter: Arc<TokenBucketLimiter>,
     pub admin_fail_limiter: Arc<TokenBucketLimiter>,
     pub trust_proxy: bool,
+    pub trusted_proxies: Arc<TrustedProxies>,
     pub request_timeout: Duration,
     log_sink: Option<LogSink>,
 }
@@ -110,9 +217,16 @@ impl AppConfig {
             snapshot_limiter: Arc::new(snapshot_limiter),
             admin_fail_limiter: Arc::new(admin_fail_limiter),
             trust_proxy,
+            trusted_proxies: Arc::new(TrustedProxies::loopback()),
             request_timeout,
             log_sink: None,
         })
+    }
+
+    /// Configure the source CIDR ranges whose forwarding headers are trusted.
+    pub fn with_trusted_proxies(mut self, trusted_proxies: TrustedProxies) -> Self {
+        self.trusted_proxies = Arc::new(trusted_proxies);
+        self
     }
 
     /// Test/diagnostic hook: route structured log lines to a custom sink.
@@ -156,6 +270,7 @@ pub struct RuntimeConfig {
     pub port: u16,
     pub db_path: PathBuf,
     pub pool_size: usize,
+    pub max_connections: usize,
     pub header_timeout: Duration,
     pub request_timeout: Duration,
     pub shutdown_timeout: Duration,
@@ -229,6 +344,13 @@ impl RuntimeConfig {
             env_or(get, "EZCALL_GUARD_TRUST_PROXY", "0").trim(),
             "1" | "true" | "TRUE" | "yes"
         );
+        let trusted_proxies = match get("EZCALL_GUARD_TRUSTED_PROXIES") {
+            Some(raw) => TrustedProxies::parse_csv(&raw)?,
+            None => TrustedProxies::loopback(),
+        };
+        let max_connections = parse_env_u64_min(get, "EZCALL_GUARD_MAX_CONNECTIONS", 1024, 1)?;
+        let max_connections = usize::try_from(max_connections)
+            .map_err(|_| "EZCALL_GUARD_MAX_CONNECTIONS is too large".to_string())?;
         let scoring = ScoringParams {
             prior_spam: parse_env_f64(get, "EZCALL_GUARD_SCORE_PRIOR_SPAM", 2.0)?,
             prior_not_spam: parse_env_f64(get, "EZCALL_GUARD_SCORE_PRIOR_NOT_SPAM", 8.0)?,
@@ -285,12 +407,14 @@ impl RuntimeConfig {
             TokenBucketLimiter::new(admin_fail_cap, admin_fail_refill, max_keys),
             trust_proxy,
             request_timeout,
-        )?;
+        )?
+        .with_trusted_proxies(trusted_proxies);
         Ok(Self {
             host,
             port,
             db_path,
             pool_size,
+            max_connections,
             header_timeout: Duration::from_secs(header_timeout_secs),
             request_timeout,
             shutdown_timeout: Duration::from_secs(shutdown_timeout_secs),
@@ -524,16 +648,28 @@ fn header_first(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-fn derive_client_hash(req: &Request, trust_proxy: bool) -> [u8; 32] {
-    let remote = req
+fn derive_client_hash(
+    req: &Request,
+    trust_proxy: bool,
+    trusted_proxies: &TrustedProxies,
+) -> [u8; 32] {
+    let remote_ip = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
-        .map(|ci| ci.0.ip().to_string());
-    let selected: Option<String> = if trust_proxy {
-        // Prefer Cloudflare's validated client IP over X-Forwarded-For.
+        .map(|ci| ci.0.ip());
+    let remote = remote_ip.map(|ip| ip.to_string());
+    // Forwarding headers are trusted only when proxy trust is enabled *and* the
+    // immediate peer is in a configured trusted-proxy source range. A missing
+    // ConnectInfo (e.g. direct service calls) fails closed.
+    let trusted_peer = trust_proxy
+        && remote_ip
+            .map(|ip| trusted_proxies.contains(ip))
+            .unwrap_or(false);
+    let selected: Option<String> = if trusted_peer {
+        // Prefer the proxy-validated client IP over X-Forwarded-For.
         let cf = header_first(req.headers(), "cf-connecting-ip").and_then(|v| canonical_ip(&v));
         let xff = header_first(req.headers(), "x-forwarded-for")
-            .and_then(|v| v.split(',').next().map(str::trim).and_then(canonical_ip));
+            .and_then(|v| v.split(',').map(str::trim).find_map(canonical_ip));
         cf.or(xff).or_else(|| remote.clone())
     } else {
         // Never trust forwarding headers when not behind a trusted proxy.
@@ -575,7 +711,11 @@ async fn request_context(State(state): State<AppState>, mut req: Request, next: 
     let method = req.method().clone();
     let path = safe_log_path(req.uri().path());
     let start = Instant::now();
-    let client = ClientHash(derive_client_hash(&req, state.config.trust_proxy));
+    let client = ClientHash(derive_client_hash(
+        &req,
+        state.config.trust_proxy,
+        &state.config.trusted_proxies,
+    ));
     req.extensions_mut().insert(client);
     let mut response = match tokio::time::timeout(state.config.request_timeout, next.run(req)).await
     {
@@ -599,6 +739,35 @@ async fn request_context(State(state): State<AppState>, mut req: Request, next: 
         start.elapsed(),
     );
     response
+}
+
+async fn rate_limit(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let target = match req.uri().path() {
+        "/v1/lookup" => Some(("lookup", state.config.lookup_limiter.clone())),
+        "/v1/report" => Some(("report", state.config.report_limiter.clone())),
+        "/v1/snapshot/latest" | "/v1/snapshot/latest.bin" => {
+            Some(("snapshot", state.config.snapshot_limiter.clone()))
+        }
+        _ => None,
+    };
+    if let Some((bucket, limiter)) = target {
+        let client = req
+            .extensions()
+            .get::<ClientHash>()
+            .map(|c| c.0)
+            .unwrap_or_else(|| {
+                derive_client_hash(
+                    &req,
+                    state.config.trust_proxy,
+                    &state.config.trusted_proxies,
+                )
+            });
+        let key = hash_client_key(bucket, &hex::encode(client));
+        if let Err(wait) = limiter.check(key) {
+            return ApiError::rate_limited(wait).into_response();
+        }
+    }
+    next.run(req).await
 }
 
 fn bearer_token(headers: &HeaderMap) -> Option<&str> {
@@ -692,16 +861,8 @@ struct LookupRequest {
 
 async fn lookup(
     State(state): State<AppState>,
-    Extension(client): Extension<ClientHash>,
     payload: Result<Json<LookupRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
-    let bucket_key = hash_client_key("lookup", &hex::encode(client.0));
-    state
-        .config
-        .lookup_limiter
-        .check(bucket_key)
-        .map_err(ApiError::rate_limited)?;
-
     let Json(req) = payload.map_err(map_json_rejection)?;
     if req.numbers.is_empty() || req.numbers.len() > MAX_NUMBERS_PER_LOOKUP {
         return Err(ApiError::bad_request(
@@ -748,17 +909,9 @@ struct ReportResponse {
 
 async fn report(
     State(state): State<AppState>,
-    Extension(client): Extension<ClientHash>,
     headers: HeaderMap,
     payload: Result<Json<ReportRequest>, JsonRejection>,
 ) -> Result<Response, ApiError> {
-    let bucket_key = hash_client_key("report", &hex::encode(client.0));
-    state
-        .config
-        .report_limiter
-        .check(bucket_key)
-        .map_err(ApiError::rate_limited)?;
-
     let raw_key = headers
         .get("idempotency-key")
         .or_else(|| headers.get("x-ezcall-report-id"))
@@ -1044,15 +1197,6 @@ async fn load_snapshot(state: &AppState) -> Result<Arc<CachedSnapshot>, ApiError
     Ok(built)
 }
 
-fn check_snapshot_rate(state: &AppState, client: ClientHash) -> Result<(), ApiError> {
-    let key = hash_client_key("snapshot", &hex::encode(client.0));
-    state
-        .config
-        .snapshot_limiter
-        .check(key)
-        .map_err(ApiError::rate_limited)
-}
-
 fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
     headers
         .get(IF_NONE_MATCH)
@@ -1068,10 +1212,8 @@ fn if_none_match(headers: &HeaderMap, etag: &str) -> bool {
 
 async fn snapshot_manifest(
     State(state): State<AppState>,
-    Extension(client): Extension<ClientHash>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    check_snapshot_rate(&state, client)?;
     let snap = load_snapshot(&state).await?;
     if if_none_match(&headers, &snap.manifest_etag) {
         return Response::builder()
@@ -1096,10 +1238,8 @@ async fn snapshot_manifest(
 
 async fn snapshot_bin(
     State(state): State<AppState>,
-    Extension(client): Extension<ClientHash>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    check_snapshot_rate(&state, client)?;
     let snap = load_snapshot(&state).await?;
     if if_none_match(&headers, &snap.bin_etag) {
         return Response::builder()
@@ -1142,7 +1282,13 @@ pub fn router(state: AppState) -> Router {
     let lookup_and_report = Router::new()
         .route("/v1/lookup", post(lookup))
         .route("/v1/report", post(report))
-        .layer(axum::extract::DefaultBodyLimit::max(SMALL_BODY_LIMIT));
+        .layer(axum::extract::DefaultBodyLimit::max(SMALL_BODY_LIMIT))
+        .route_layer(middleware::from_fn_with_state(state.clone(), rate_limit));
+
+    let snapshots = Router::new()
+        .route("/v1/snapshot/latest", get(snapshot_manifest))
+        .route("/v1/snapshot/latest.bin", get(snapshot_bin))
+        .route_layer(middleware::from_fn_with_state(state.clone(), rate_limit));
 
     let admin = Router::new()
         .route("/v1/admin/import", post(admin_import))
@@ -1151,8 +1297,7 @@ pub fn router(state: AppState) -> Router {
 
     Router::new()
         .route("/health", get(health))
-        .route("/v1/snapshot/latest", get(snapshot_manifest))
-        .route("/v1/snapshot/latest.bin", get(snapshot_bin))
+        .merge(snapshots)
         .merge(lookup_and_report)
         .merge(admin)
         .fallback(not_found)
@@ -1206,8 +1351,62 @@ mod tests {
         let cfg = env_config(&[]).unwrap();
         assert_eq!(cfg.port, 8080);
         assert_eq!(cfg.pool_size, 4);
+        assert_eq!(cfg.max_connections, 1024);
         assert!(cfg.request_timeout >= Duration::from_secs(1));
         assert!(cfg.header_timeout >= Duration::from_secs(1));
+        assert!(!cfg.app.trusted_proxies.is_empty());
+        assert!(cfg
+            .app
+            .trusted_proxies
+            .contains("127.0.0.1".parse().unwrap()));
+        assert!(cfg.app.trusted_proxies.contains("::1".parse().unwrap()));
+        assert!(!cfg
+            .app
+            .trusted_proxies
+            .contains("203.0.113.5".parse().unwrap()));
+    }
+
+    #[test]
+    fn trusted_proxy_ranges_parse_and_match() {
+        let proxies = TrustedProxies::parse_csv("203.0.113.0/24, 2001:db8::/32, 10.0.0.1").unwrap();
+        assert!(proxies.contains("203.0.113.200".parse().unwrap()));
+        assert!(!proxies.contains("203.0.114.1".parse().unwrap()));
+        assert!(proxies.contains("2001:db8::1".parse().unwrap()));
+        assert!(!proxies.contains("2001:db9::1".parse().unwrap()));
+        assert!(proxies.contains("10.0.0.1".parse().unwrap()));
+        assert!(!proxies.contains("10.0.0.2".parse().unwrap()));
+        // IPv4-mapped IPv6 peers match IPv4 ranges.
+        assert!(proxies.contains("::ffff:203.0.113.7".parse().unwrap()));
+
+        for bad in [
+            "",
+            " ",
+            "not-an-ip",
+            "203.0.113.0/33",
+            "2001:db8::/129",
+            "10.0.0.1,",
+            "10.0.0.1/abc",
+        ] {
+            assert!(
+                TrustedProxies::parse_csv(bad).is_err(),
+                "expected reject {bad:?}"
+            );
+        }
+        let cfg = env_config(&[("EZCALL_GUARD_TRUSTED_PROXIES", "203.0.113.0/24")]).unwrap();
+        assert!(cfg
+            .app
+            .trusted_proxies
+            .contains("203.0.113.9".parse().unwrap()));
+        assert!(!cfg
+            .app
+            .trusted_proxies
+            .contains("127.0.0.1".parse().unwrap()));
+        assert!(env_config(&[("EZCALL_GUARD_TRUSTED_PROXIES", "bad-cidr")]).is_err());
+        assert!(env_config(&[("EZCALL_GUARD_TRUSTED_PROXIES", "")]).is_err());
+        assert!(env_config(&[("EZCALL_GUARD_MAX_CONNECTIONS", "0")]).is_err());
+        assert!(env_config(&[("EZCALL_GUARD_MAX_CONNECTIONS", "abc")]).is_err());
+        let limited = env_config(&[("EZCALL_GUARD_MAX_CONNECTIONS", "64")]).unwrap();
+        assert_eq!(limited.max_connections, 64);
     }
 
     #[test]
@@ -1247,6 +1446,7 @@ mod tests {
             "EZCALL_GUARD_REQUEST_TIMEOUT_SECS",
             "EZCALL_GUARD_SHUTDOWN_TIMEOUT_SECS",
             "EZCALL_GUARD_DB_CHECKOUT_TIMEOUT_MS",
+            "EZCALL_GUARD_MAX_CONNECTIONS",
         ] {
             for bad in ["NaN", "inf", "0", "-1", "1.5", "abc"] {
                 assert!(

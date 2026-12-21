@@ -27,6 +27,7 @@ const DEFAULTS = {
 // Even with zero configured refill, allow one token per hour per key so a
 // client cannot be permanently locked out until isolate restart.
 const MIN_REFILL_PER_SEC = 1 / 3600;
+const MAX_RETRY_AFTER_SECONDS = 86400;
 const enc = new TextEncoder();
 const limiterRegistry = new Map();
 let snapshotMetaCache = new WeakMap();
@@ -292,19 +293,158 @@ function errorResponse(status, code, message, requestId, extraHeaders = {}) {
   return jsonResponse({ error: code, message }, status, requestId, extraHeaders);
 }
 
-function clientIp(request) {
-  const cf = (request.headers.get('cf-connecting-ip') || '').trim();
+function normalizeIpv4(raw) {
+  if (typeof raw !== 'string' || !raw) return null;
+  const parts = raw.split('.');
+  if (parts.length !== 4) return null;
+  const nums = [];
+  for (const part of parts) {
+    if (!/^(0|[1-9][0-9]{0,2})$/.test(part)) return null;
+    const n = Number(part);
+    if (n > 255) return null;
+    nums.push(n);
+  }
+  return nums.join('.');
+}
+
+function normalizeIpv6(raw) {
+  if (typeof raw !== 'string' || !raw || !raw.includes(':')) return null;
+  if (raw.includes('%')) return null;
+  let text = raw.toLowerCase();
+  const lastColon = text.lastIndexOf(':');
+  if (lastColon === -1) return null;
+  const tail = text.slice(lastColon + 1);
+  if (tail.includes('.')) {
+    const v4 = normalizeIpv4(tail);
+    if (!v4) return null;
+    const octets = v4.split('.').map(Number);
+    const hi = (octets[0] << 8) | octets[1];
+    const lo = (octets[2] << 8) | octets[3];
+    text = `${text.slice(0, lastColon + 1)}${hi.toString(16)}:${lo.toString(16)}`;
+  }
+  const parseGroups = (segment) => {
+    if (segment === '') return [];
+    const groups = segment.split(':');
+    if (groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+    return groups;
+  };
+  const halves = text.split('::');
+  if (halves.length > 2) return null;
+  let groups;
+  if (halves.length === 2) {
+    const left = parseGroups(halves[0]);
+    const right = parseGroups(halves[1]);
+    if (!left || !right) return null;
+    const total = left.length + right.length;
+    if (total > 7) return null;
+    groups = [...left, ...Array(8 - total).fill('0'), ...right];
+  } else {
+    const parsed = parseGroups(text);
+    if (!parsed || parsed.length !== 8) return null;
+    groups = parsed;
+  }
+  const nums = groups.map((g) => parseInt(g, 16));
+  let bestStart = -1;
+  let bestLen = 0;
+  for (let i = 0; i < nums.length; ) {
+    if (nums[i] !== 0) {
+      i += 1;
+      continue;
+    }
+    let j = i;
+    while (j < nums.length && nums[j] === 0) j += 1;
+    if (j - i > bestLen) {
+      bestStart = i;
+      bestLen = j - i;
+    }
+    i = j;
+  }
+  const hex = nums.map((n) => n.toString(16));
+  if (bestLen >= 2) {
+    const left = hex.slice(0, bestStart).join(':');
+    const right = hex.slice(bestStart + bestLen).join(':');
+    if (left && right) return `${left}::${right}`;
+    if (left) return `${left}::`;
+    if (right) return `::${right}`;
+    return '::';
+  }
+  return hex.join(':');
+}
+
+export function normalizeClientIp(value) {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim();
+  if (!raw) return null;
+  return normalizeIpv4(raw) || normalizeIpv6(raw);
+}
+
+function isCloudflareEdgeContext(request) {
+  return Boolean(
+    request && typeof request === 'object' && request.cf && typeof request.cf === 'object',
+  );
+}
+
+function trustClientIpHeadersLocally(env) {
+  const raw = env?.EDGE_TRUST_CLIENT_IP_HEADERS;
+  if (raw === true || raw === 1) return true;
+  return ['1', 'true', 'TRUE', 'yes'].includes(String(raw ?? '').trim());
+}
+
+function clientIp(request, env) {
+  // CF-Connecting-IP is trusted only when the request has Cloudflare edge
+  // context (request.cf) or an explicit local/dev opt-in is enabled. Outside
+  // that context all forwarding headers are ignored (fail closed to 'unknown').
+  const edgeContext = isCloudflareEdgeContext(request);
+  const localOptIn = trustClientIpHeadersLocally(env);
+  if (!edgeContext && !localOptIn) return 'unknown';
+  const cf = normalizeClientIp(request.headers.get('cf-connecting-ip'));
   if (cf) return cf;
-  const xff = (request.headers.get('x-forwarded-for') || '').trim();
-  if (xff) {
-    const first = xff.split(',')[0].trim();
-    if (first) return first;
+  // X-Forwarded-For is only a fallback for explicit local/dev opt-in; in
+  // production edge context Cloudflare provides CF-Connecting-IP and XFF is
+  // not trusted as a substitute.
+  if (localOptIn) {
+    const xff = request.headers.get('x-forwarded-for');
+    if (xff) {
+      for (const part of xff.split(',')) {
+        const ip = normalizeClientIp(part);
+        if (ip) return ip;
+      }
+    }
   }
   return 'unknown';
 }
 
-async function checkRateLimit(request, limiter, bucketName, requestId) {
-  const key = await sha256Hex(`edge:${bucketName}:${clientIp(request)}`);
+function parseOriginUrl(raw) {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes('?') || trimmed.includes('#')) return null;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+  if (parsed.username || parsed.password) return null;
+  if (parsed.search || parsed.hash) return null;
+  // Only scheme + host[:port] with an optional trailing slash is accepted.
+  if (parsed.pathname !== '/' && parsed.pathname !== '') return null;
+  if (!parsed.hostname) return null;
+  return `${parsed.protocol}//${parsed.host}`;
+}
+
+function safeRetryAfter(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!/^[0-9]{1,9}$/.test(trimmed)) return null;
+  const seconds = Number(trimmed);
+  if (!Number.isSafeInteger(seconds) || seconds < 0) return null;
+  return String(Math.min(seconds, MAX_RETRY_AFTER_SECONDS));
+}
+
+async function checkRateLimit(request, env, limiter, bucketName, requestId) {
+  const key = await sha256Hex(`edge:${bucketName}:${clientIp(request, env)}`);
   const limit = limiter.take(key);
   if (limit.allowed) return null;
   const retryAfter = Math.max(1, Math.ceil(limit.retryAfter));
@@ -462,6 +602,7 @@ async function handleHealth(request, env, requestId) {
   if (request.method !== 'GET') return methodNotAllowed(requestId, 'GET');
   const limited = await checkRateLimit(
     request,
+    env,
     getHealthLimiter(env),
     'health',
     requestId,
@@ -482,6 +623,7 @@ async function handleSnapshot(request, env, ctx, requestId, name, { immutable = 
   }
   const limited = await checkRateLimit(
     request,
+    env,
     getSnapshotLimiter(env),
     'snapshot',
     requestId,
@@ -543,21 +685,14 @@ async function handleSnapshot(request, env, ctx, requestId, name, { immutable = 
 
 async function handleLookup(request, env, requestId) {
   if (request.method !== 'POST') return methodNotAllowed(requestId, 'POST');
-  const originRaw = typeof env?.ORIGIN === 'string' ? env.ORIGIN.trim() : '';
-  if (!originRaw) {
-    return errorResponse(503, 'origin_not_configured', 'lookup proxy is not configured', requestId);
-  }
-  let originUrl;
-  try {
-    const parsed = new URL(originRaw);
-    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('bad scheme');
-    originUrl = parsed;
-  } catch {
+  const originBase = parseOriginUrl(env?.ORIGIN);
+  if (!originBase) {
     return errorResponse(503, 'origin_not_configured', 'lookup proxy is not configured', requestId);
   }
 
   const limited = await checkRateLimit(
     request,
+    env,
     getLookupLimiter(env),
     'lookup',
     requestId,
@@ -606,8 +741,8 @@ async function handleLookup(request, env, requestId) {
     );
   }
 
-  const ip = clientIp(request);
-  const target = `${originUrl.toString().replace(/\/+$/, '')}/v1/lookup`;
+  const ip = clientIp(request, env);
+  const target = `${originBase}/v1/lookup`;
   const headers = {
     'content-type': 'application/json',
     accept: 'application/json',
@@ -649,6 +784,10 @@ async function handleLookup(request, env, requestId) {
   const responseHeaders = baseHeaders(requestId, {
     'cache-control': 'no-store',
   });
+  if (status === 429 || status >= 500) {
+    const retryAfter = safeRetryAfter(originResponse.headers.get('retry-after'));
+    if (retryAfter !== null) responseHeaders['retry-after'] = retryAfter;
+  }
   if (status !== 204 && status !== 304) {
     responseHeaders['content-type'] =
       originResponse.headers.get('content-type') || 'application/json; charset=utf-8';

@@ -12,5 +12,7 @@ pub mod scoring;
 pub mod server;
 pub mod snapshot;
 
-pub use api::{build_app, router, unix_now, AppConfig, AppState, LogSink, RuntimeConfig};
+pub use api::{
+    build_app, router, unix_now, AppConfig, AppState, LogSink, RuntimeConfig, TrustedProxies,
+};
 pub use db::{Db, ImportEntry, LookupResult, ReportInput, ReportKind, ReportSubmit};

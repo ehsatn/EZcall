@@ -10,10 +10,12 @@ Edge worker for EZcall Guard:
 - serves signed snapshot manifest/binary from an R2 or KV binding (or a local
   env fallback) with ETag/304, cache headers, metadata caching and Cache API for
   immutable versioned snapshots, plus snapshot rate limiting;
-- optionally proxies `POST /v1/lookup` to `ORIGIN` with strict validation, body
-  size limit, per-isolate hashed token-bucket rate limiting, no POST caching,
-  redirect/opaque/zero-status rejection, fetch timeout, and no logging of raw
-  numbers/notes/IPs.
+- optionally proxies `POST /v1/lookup` to a strictly validated `ORIGIN`
+  (scheme + host/port only, optional trailing slash) with strict request
+  validation, body size limit, per-isolate hashed token-bucket rate limiting,
+  validated client-IP trust, no POST caching, redirect/opaque/zero-status
+  rejection, safe `Retry-After` preservation on origin 429/5xx, fetch timeout,
+  and no logging of raw numbers/notes/IPs.
 
 ## Layout
 
@@ -65,13 +67,22 @@ Rate limited per hashed client (health bucket). Other methods return 405.
 
 ### `POST /v1/lookup` (optional origin proxy)
 
-Only active when `ORIGIN` is set to an `http(s)` URL; otherwise returns
-503 `origin_not_configured`.
+Only active when `ORIGIN` is set to a valid `http(s)` origin: scheme, host and
+optional port with at most a single trailing slash. Paths, query strings,
+fragments, and userinfo (`user:pass@`) are rejected with 503
+`origin_not_configured`; there is no base-path support.
 
 Processing order:
 
-1. Rate limit by SHA-256 of client address (`CF-Connecting-IP`, else first
-   `X-Forwarded-For` hop, else `unknown`); no raw IP is stored or logged.
+1. Rate limit by SHA-256 of the normalized client address; no raw IP is stored
+   or logged. Client IP trust is fail-closed:
+   - With Cloudflare edge context (`request.cf` present), a syntactically valid
+     `CF-Connecting-IP` (IPv4/IPv6 parser, normalized) is authoritative.
+   - In local/dev without edge context, all forwarding headers are ignored and
+     the key is `unknown` unless `EDGE_TRUST_CLIENT_IP_HEADERS=1` is explicitly
+     set. That opt-in (dev/test only) trusts a valid `CF-Connecting-IP`, then
+     the first valid `X-Forwarded-For` hop.
+   - Invalid IP header values are ignored and never used as keys.
    Token bucket is per isolate/process, in-memory, bounded. 429 includes
    `Retry-After` and `retry_after`.
 2. Require `Content-Type: application/json` (415 otherwise).
@@ -86,15 +97,18 @@ Processing order:
    echoing values.
 5. Forward canonical `{"numbers":[...]}` to `${ORIGIN}/v1/lookup` with
    `POST`, `Content-Type: application/json`, `Accept: application/json`,
-   `X-Request-ID`, and `X-Forwarded-For` (client address when known). Client
-   `Authorization`, `Cookie`, and other headers are not forwarded. Redirects are
-   not followed (`redirect: 'manual'`), and a fetch timeout is enforced via
-   `AbortSignal.timeout(EDGE_ORIGIN_TIMEOUT_MS)`.
+   `X-Request-ID`, and `X-Forwarded-For` (validated client address when known).
+   Client `Authorization`, `Cookie`, and other headers are not forwarded.
+   Redirects are not followed (`redirect: 'manual'`), and a fetch timeout is
+   enforced via `AbortSignal.timeout(EDGE_ORIGIN_TIMEOUT_MS)`.
 6. Response status is preserved for 2xx/4xx/5xx, including empty-body 204/304.
    Redirects (3xx except 304), opaque responses, status 0/invalid status, and
    fetch/abort failures return 502 `origin_unavailable` (no `Location` is
-   forwarded). `Cache-Control: no-store` is forced on the response and
-   `caches.default` is never used for POST (POST is never cached).
+   forwarded). On origin 429 or 5xx responses, a valid delta-seconds
+   `Retry-After` header is forwarded (digits only, clamped to 86400 seconds;
+   HTTP-date or malformed values are dropped). `Cache-Control: no-store` is
+   forced on the response and `caches.default` is never used for POST (POST is
+   never cached).
 
 This worker never proxies `/v1/report` or `/v1/admin/import`. Those stay on the
 origin.
@@ -109,7 +123,8 @@ Ed25519 signing seed stay only on the Rust origin.
 | `SNAPSHOT_R2` (optional R2 binding) | unset | R2 bucket containing snapshot keys |
 | `SNAPSHOT_KV` (optional KV binding) | unset | KV namespace containing snapshot keys |
 | `SNAPSHOT_PREFIX` | `guard/snapshot/` | Key prefix inside R2/KV |
-| `ORIGIN` | empty | Origin base URL for lookup proxy; empty disables proxy |
+| `ORIGIN` | empty | Origin base URL for lookup proxy (`scheme://host[:port]` with optional trailing slash only; no path/query/fragment/userinfo); empty disables proxy |
+| `EDGE_TRUST_CLIENT_IP_HEADERS` | `0` | Dev/test only: `1`/`true` allows validated forwarding headers outside Cloudflare edge context. Keep `0` in production |
 | `EDGE_LOOKUP_RATE_CAPACITY` | `60` | Lookup token capacity per client hash |
 | `EDGE_LOOKUP_RATE_REFILL_PER_SEC` | `1` | Lookup refill rate per second (min effective 1/hour) |
 | `EDGE_SNAPSHOT_RATE_CAPACITY` | `120` | Snapshot endpoint capacity per client hash |
@@ -176,8 +191,13 @@ timers/signals, and cover:
   on invalid input, no raw input echoed;
 - origin header hygiene (no Authorization/Cookie forwarding), canonical body,
   origin response caching forced to `no-store`, origin unavailable 502,
-  unconfigured 503, redirect/opaque/status-0 rejection, 204/304 handling,
-  `AbortSignal` timeout and abort-to-502 mapping;
+  unconfigured 503, origin URL validation (rejects paths/query/fragment/
+  userinfo), redirect/opaque/status-0 rejection, 204/304 handling,
+  `AbortSignal` timeout and abort-to-502 mapping, safe `Retry-After`
+  preservation on 429/5xx (clamping and invalid/date/other-status dropping);
+- client IP validation/normalization, edge-context CF header trust, fail-closed
+  non-edge behavior, explicit local opt-in XFF fallback and no forwarding of
+  untrusted headers;
 - per-hashed-client rate limiting for lookup/health/snapshot and retry headers;
 - logs never contain raw numbers, IPs, tokens, request bodies, or custom-method
   tokens (allowlisted methods, else `OTHER`);
@@ -195,11 +215,17 @@ timers/signals, and cover:
   is bounded per isolate with FIFO eviction; rotating keys can evict active
   buckets, and `refill=0` still allows one token per hour per key. Invalid or
   non-finite numeric env values fall back to defaults defensively.
-- **IP header trust**: `CF-Connecting-IP` is set by Cloudflare in production;
-  local/XFF fallback is for dev. Origin must be configured with
-  `EZCALL_GUARD_TRUST_PROXY=1` to rate limit per `X-Forwarded-For` supplied by
-  the worker, and origin should only accept traffic from the edge/private
-  network.
+- **IP header trust**: In production Cloudflare provides `request.cf` and
+  `CF-Connecting-IP`; the worker validates and trusts that header only in edge
+  context. Outside edge context forwarding headers are ignored unless
+  `EDGE_TRUST_CLIENT_IP_HEADERS=1` is set for local development/tests, so a
+  direct/non-Cloudflare request cannot spoof its rate-limit bucket. `X-Forwarded-For`
+  is never a production fallback for a missing/invalid `CF-Connecting-IP`. The
+  origin should be configured with `EZCALL_GUARD_TRUST_PROXY=1` and
+  `EZCALL_GUARD_TRUSTED_PROXIES` matching only the worker/edge egress network
+  (or a private tunnel) so it trusts the worker-supplied `X-Forwarded-For`, and
+  origin should only accept traffic from that network. If the origin is reached
+  directly, it must disable proxy trust.
 - **No signature verification at the edge**: snapshots are served raw; cached
   bytes are only as trustworthy as the R2/KV bucket write access. Clients must
   pin keys, verify strict Ed25519 signatures, enforce monotonic versions and
@@ -212,6 +238,8 @@ timers/signals, and cover:
   `AbortSignal.timeout` bound, redirects are not followed, and 3xx (except 304)/
   opaque/status-0 responses map to 502, but there is no retry/circuit breaker.
   `AbortSignal.timeout` availability depends on the Workers runtime (guarded).
+  `Retry-After` is accepted only as delta-seconds and clamped to 86400; HTTP-date
+  values and non-429/5xx responses are not forwarded.
 - **Snapshot caching**: R2 metadata caching relies on the binding's object ETag;
   KV and env fallback have no object version here, so they hash the body on each
   request. Manifest responses are not cached in the Cache API (only immutable

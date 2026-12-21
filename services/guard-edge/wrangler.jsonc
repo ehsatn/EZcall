@@ -15,7 +15,8 @@
     "EDGE_LOOKUP_RATE_CAPACITY": "60",
     "EDGE_LOOKUP_RATE_REFILL_PER_SEC": "1",
     "EDGE_RATE_MAX_KEYS": "10000",
-    "EDGE_MAX_BODY_BYTES": "65536"
+    "EDGE_MAX_BODY_BYTES": "65536",
+    "EDGE_TRUST_CLIENT_IP_HEADERS": "0"
   }
   // Optional bindings (configure manually when this draft is discussed and approved):
   // "r2_buckets": [{ "binding": "SNAPSHOT_R2", "bucket_name": "ezcall-guard-snapshots" }],
