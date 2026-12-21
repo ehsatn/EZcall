@@ -103,6 +103,11 @@ internal class AdaptiveSpeechPlayback(paired: Boolean) {
         return null
     }
 
+    /** The next queued frame when its in-band FEC can recover the frame just returned as Missing. */
+    @Synchronized
+    fun fecPacket(): ByteArray? =
+        frames.peekFirst()?.takeIf { !it.raw && it.number == nextNumber }?.bytes
+
     @Synchronized
     fun clear() {
         frames.clear()

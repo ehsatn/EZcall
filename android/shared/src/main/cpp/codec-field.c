@@ -64,6 +64,22 @@ JNIEXPORT jboolean JNICALL Java_app_ezcall_android_NativeCallOpus_00024Decoder_d
     return JNI_TRUE;
 }
 
+JNIEXPORT jboolean JNICALL Java_app_ezcall_android_NativeCallOpus_00024Decoder_decodeFecFrame(
+        JNIEnv *env, jobject self, jlong state, jbyteArray packet, jbyteArray pcm) {
+    unsigned char input[1275];
+    opus_int16 samples[960];
+    const int size = (*env)->GetArrayLength(env, packet);
+    if (!state || size < 1 || size > sizeof(input) ||
+        (*env)->GetArrayLength(env, pcm) != sizeof(samples)) return JNI_FALSE;
+    (*env)->GetByteArrayRegion(env, packet, 0, size, (jbyte *)input);
+    if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
+    // decode_fec=1 recovers the previous lost frame, or falls back to PLC when no FEC is present.
+    const int decoded = opus_decode((OpusDecoder *)(intptr_t)state, input, size, samples, 960, 1);
+    if (decoded != 960) return JNI_FALSE;
+    (*env)->SetByteArrayRegion(env, pcm, 0, sizeof(samples), (const jbyte *)samples);
+    return JNI_TRUE;
+}
+
 JNIEXPORT jboolean JNICALL Java_app_ezcall_android_NativeCallOpus_00024Decoder_concealFrame(
         JNIEnv *env, jobject self, jlong state, jbyteArray pcm) {
     opus_int16 samples[960];

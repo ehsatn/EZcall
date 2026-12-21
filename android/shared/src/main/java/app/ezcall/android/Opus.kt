@@ -75,8 +75,24 @@ internal object Opus {
 
     interface CallDecoder {
         fun decode(packet: ByteArray, outputWaitUs: Long = OUTPUT_WAIT_US): ByteArray?
+        /** Writes one 20 ms frame into [output]; [fec] recovers the previous lost frame using this packet. */
+        fun decodeInto(packet: ByteArray, output: ByteArray, fec: Boolean = false,
+                       outputWaitUs: Long = OUTPUT_WAIT_US): Boolean {
+            val pcm = if (fec) recover(packet) else decode(packet, outputWaitUs)
+            if (pcm == null || pcm.size != output.size) return false
+            pcm.copyInto(output)
+            return true
+        }
         /** Opus packet-loss concealment from the decoder's own history when the codec supports it. */
         fun conceal(): ByteArray? = null
+        fun concealInto(output: ByteArray): Boolean {
+            val pcm = conceal() ?: return false
+            if (pcm.size != output.size) return false
+            pcm.copyInto(output)
+            return true
+        }
+        /** Decodes in-band FEC (or PLC) for one lost frame from the next received [packet]. */
+        fun recover(packet: ByteArray): ByteArray? = null
         fun release()
     }
 

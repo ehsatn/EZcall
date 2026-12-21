@@ -56,7 +56,8 @@ internal class RecordingStore private constructor(context: Context) {
         // Any abandoned partial recording cannot be trusted after a process crash. Finalized files
         // missing from the encrypted index are stray copies and are swept as well.
         runCatching {
-            val indexed = readIndex().mapTo(mutableSetOf()) { it.id }
+            // Preserve files when the index or vault key cannot be read; only sweep after a valid read.
+            val indexed = readIndexOrNull()?.mapTo(mutableSetOf()) { it.id } ?: return@runCatching
             directory.listFiles()?.forEach { file ->
                 if (!file.isFile) return@forEach
                 if (file.name.endsWith(".part")) file.delete()
@@ -106,11 +107,16 @@ internal class RecordingStore private constructor(context: Context) {
         }
         val meta = active.meta.copy(endedAt = System.currentTimeMillis(), durationMs = durationMs.coerceAtLeast(0L),
             bytes = active.finalFile.length())
-        synchronized(lock) {
-            val entries = readIndex().toMutableList()
-            entries.removeAll { it.id == meta.id }
-            entries.add(meta)
-            writeIndex(entries)
+        try {
+            synchronized(lock) {
+                val entries = readIndex().toMutableList()
+                entries.removeAll { it.id == meta.id }
+                entries.add(meta)
+                writeIndex(entries)
+            }
+        } catch (error: Throwable) {
+            abort(active)
+            throw error
         }
         return meta
     }
@@ -222,7 +228,9 @@ internal class RecordingStore private constructor(context: Context) {
         return File(directory, "$id.ezrec")
     }
 
-    private fun readIndex(): List<RecordingMeta> {
+    private fun readIndex(): List<RecordingMeta> = readIndexOrNull() ?: emptyList()
+
+    private fun readIndexOrNull(): List<RecordingMeta>? {
         if (!indexFile.baseFile.exists()) return emptyList()
         return runCatching {
             val stored = indexFile.readFully()
@@ -248,7 +256,7 @@ internal class RecordingStore private constructor(context: Context) {
                     )
                 }
             }
-        }.getOrElse { emptyList() }
+        }.getOrNull()
     }
 
     private fun writeIndex(entries: List<RecordingMeta>) {

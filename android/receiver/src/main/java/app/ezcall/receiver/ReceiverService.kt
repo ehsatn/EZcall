@@ -1006,7 +1006,9 @@ internal class ReceiverService : Service() {
         val deleted = updated.deleted - data.smsLocal.deleted
         if (!updateData(data.copy(smsLocal = updated, messages = data.messages.filterNot { it.id in deleted }))) return false
         val suppressed = (updated.muted - data.smsLocal.muted) + (updated.blocked - data.smsLocal.blocked)
-        data.messages.filter { conversationKey(it.address, data.country) in suppressed }.forEach { clearSmsAlert(it.id) }
+        data.messages.filter { sms ->
+            conversationKey(sms.address, data.country) in suppressed || updated.isGuardSpam(sms)
+        }.forEach { clearSmsAlert(it.id) }
         return true
     }
 
@@ -1578,7 +1580,10 @@ internal class ReceiverService : Service() {
             return
         }
         val known = stored != null || sms.row != null && state.data.messages.any { it.row == sms.row }
-        val live = if (stored != null && sms.row == null) stored.copy(read = stored.read ?: sms.read) else sms
+        val live = ReceiverSmsGuard.classifyIncoming(
+            if (stored != null && sms.row == null) stored.copy(read = stored.read ?: sms.read) else sms,
+            state.data.smsLocal
+        )
         snapshot?.let { it.live = mergeSms(listOf(live), it.live, keepHistory = true) }
         var data = state.data.mergeSmsPage(listOf(live), state.data.smsCursor)
         if (!known && sms.direction == "in" && sms.read != true && sms.id !in data.smsLocal.read) {
@@ -1586,7 +1591,7 @@ internal class ReceiverService : Service() {
         }
         val saved = updateData(data)
         Log.i("EzcallSms", "receiver live known=$known saved=$saved named=${sms.address.any(Char::isLetter)}")
-        if (saved && !known && data.smsLocal.unread(sms)) alertSms(sms)
+        if (saved && !known && state.data.smsLocal.unread(live)) alertSms(live)
     }
 
     fun refreshRecordings() {
@@ -1928,19 +1933,22 @@ internal class ReceiverService : Service() {
                         if (country != before.country) {
                             data = data.copy(country = country, smsLocal = data.smsLocal.normalizedThreads(country))
                         }
+                        var alertRows: Collection<ReceivedSms> = emptyList()
                         if (smsAllowed) {
+                            val incomingPage = page.map { ReceiverSmsGuard.classifyIncoming(it, data.smsLocal) }
+                            alertRows = incomingPage
                             if (cursor != null) {
                                 val previous = data
-                                data = data.mergeSmsPage(page, cursor).copy(smsWorkflow = workflow || data.smsWorkflow,
+                                data = data.mergeSmsPage(incomingPage, cursor).copy(smsWorkflow = workflow || data.smsWorkflow,
                                     smsImportComplete = data.smsImportComplete || !more)
                                 if (previous.smsImportComplete && stage.cursor != SmsCursor.START && (!workflow || previous.smsWorkflow)) {
                                     val known = previous.messages.mapTo(mutableSetOf()) { it.id }
-                                    val unread = page.filter { it.direction == "in" && it.id !in known &&
+                                    val unread = incomingPage.filter { it.direction == "in" && it.id !in known &&
                                         !data.smsLocal.isDeleted(it) && it.id !in data.smsLocal.read }.associate { it.id to false }
                                     if (unread.isNotEmpty()) data = data.copy(smsLocal = data.smsLocal.copy(read = data.smsLocal.read + unread))
                                 }
-                            } else if (stage.cursor == null && data.smsCursor == null) data = data.mergeSmsPage(page, null)
-                            else if (stage.cursor == null) data = data.mergeSmsPage(page, data.smsCursor)
+                            } else if (stage.cursor == null && data.smsCursor == null) data = data.mergeSmsPage(incomingPage, null)
+                            else if (stage.cursor == null) data = data.mergeSmsPage(incomingPage, data.smsCursor)
                             if (floor != null && ceiling != null) {
                                 data = data.copy(messages = data.messages.map { sms ->
                                     if (sms.direction != "in" || sms.row == null || SmsCursor(sms.date, sms.row) !in floor..ceiling) sms
@@ -1963,7 +1971,7 @@ internal class ReceiverService : Service() {
                         } else emptyList()
                         val alerts = if (smsAllowed && stage.cursor != null &&
                             (importStarted != null || stage.cursor != SmsCursor.START)) {
-                            data.newSyncedSmsAlerts(before, stage.messages.values, System.currentTimeMillis(), importStarted)
+                            data.newSyncedSmsAlerts(before, alertRows, System.currentTimeMillis(), importStarted)
                         } else emptyList()
                         if (changed) vault.prepareSyncSave(data, prepared)
                         Triple(data.takeIf { changed }, cleared, alerts)
@@ -2979,8 +2987,9 @@ internal class ReceiverService : Service() {
         val channelBlocked = alerts.getNotificationChannel("messages")?.importance == NotificationManager.IMPORTANCE_NONE
         val muted = thread in state.data.smsLocal.muted
         val blocked = thread in state.data.smsLocal.blocked
-        if (!allowed || channelBlocked || muted || blocked || !state.data.smsLocal.unread(sms)) {
-            Log.i("EzcallSms", "receiver alert_skipped allowed=$allowed channelBlocked=$channelBlocked muted=$muted blocked=$blocked")
+        val guarded = state.data.smsLocal.isGuardSpam(sms)
+        if (!allowed || channelBlocked || muted || blocked || guarded || !state.data.smsLocal.unread(sms)) {
+            Log.i("EzcallSms", "receiver alert_skipped allowed=$allowed channelBlocked=$channelBlocked muted=$muted blocked=$blocked guarded=$guarded")
             return
         }
         val locale = ezcallContext()

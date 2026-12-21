@@ -43,15 +43,29 @@ internal class NativeCallOpus(packetLimit: Int) : Opus.CallEncoder {
             return pcm.takeIf { decodeFrame(state, packet, it) }
         }
 
+        override fun decodeInto(packet: ByteArray, output: ByteArray, fec: Boolean, outputWaitUs: Long): Boolean {
+            if (output.size != Opus.FRAME_BYTES) return false
+            return if (fec) decodeFecFrame(state, packet, output) else decodeFrame(state, packet, output)
+        }
+
         override fun conceal(): ByteArray? {
             val pcm = ByteArray(Opus.FRAME_BYTES)
             return pcm.takeIf { concealFrame(state, it) }
+        }
+
+        override fun concealInto(output: ByteArray): Boolean =
+            output.size == Opus.FRAME_BYTES && concealFrame(state, output)
+
+        override fun recover(packet: ByteArray): ByteArray? {
+            val pcm = ByteArray(Opus.FRAME_BYTES)
+            return pcm.takeIf { decodeFecFrame(state, packet, it) }
         }
 
         override fun release() = close(state)
 
         private external fun open(): Long
         private external fun decodeFrame(state: Long, packet: ByteArray, pcm: ByteArray): Boolean
+        private external fun decodeFecFrame(state: Long, packet: ByteArray, pcm: ByteArray): Boolean
         private external fun concealFrame(state: Long, pcm: ByteArray): Boolean
         private external fun close(state: Long)
 

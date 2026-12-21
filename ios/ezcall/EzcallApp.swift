@@ -981,6 +981,7 @@ private final class EzcallDelegate: NSObject, UIApplicationDelegate, UNUserNotif
                                    hiddenPreviewsBodyPlaceholder: ezText("New message on Android"), options: [])
         ])
         RelayController.shared.start()
+        DispatchQueue.global(qos: .utility).async { _ = RecordingStore.shared }
         EzcallSiriShortcuts.updateAppShortcutParameters()
         NotificationCenter.default.addObserver(self, selector: #selector(refreshSiriContacts(_:)),
                                                name: .CNContactStoreDidChange, object: nil)
@@ -1349,6 +1350,15 @@ private struct RecentsView: View {
         .navigationTitle(LocalizedStringKey(showsMissedCalls ? "Missed Calls" : "Calls"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                NavigationLink {
+                    RecordingsView(relay: relay)
+                } label: {
+                    Image(systemName: "waveform")
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("Call Recordings")
+            }
             if showsMissedCalls {
                 ToolbarItem(placement: .principal) {
                     Menu {
@@ -2763,6 +2773,15 @@ private struct RelaySettings: View {
                 Toggle("Always Ask for SIM", isOn: $alwaysAskSIM)
             } footer: {
                 Text("Choose a SIM for each call when more than one line can place calls.")
+            }
+            Section {
+                NavigationLink {
+                    RecordingsView(relay: relay)
+                } label: {
+                    Label("Call Recordings", systemImage: "waveform")
+                }
+            } footer: {
+                Text("Recordings stay on the Sending phone until downloaded over the same Wi-Fi.")
             }
         }
         .navigationTitle("Calls")

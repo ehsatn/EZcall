@@ -40,6 +40,34 @@ class AdaptiveSpeechPlaybackTest {
         assertEquals(5L, number(buffer.next()))
     }
 
+    @Test fun missingFrameExposesTheFollowingPacketForInBandFec() {
+        val single = AdaptiveSpeechPlayback(paired = false)
+        val first = byteArrayOf(1)
+        val third = byteArrayOf(3)
+        single.offer(first, 0)
+        single.offer(first, 1)
+        single.offer(third, 3)
+        assertEquals(0L, number(single.next()))
+        assertEquals(1L, number(single.next()))
+        assertSame(SpeechTick.Missing, single.next())
+        assertSame(third, single.fecPacket())
+        assertEquals(3L, number(single.next()))
+        assertNull(single.fecPacket())
+
+        val gap = AdaptiveSpeechPlayback(paired = false)
+        val fourth = byteArrayOf(4)
+        gap.offer(first, 0)
+        gap.offer(first, 1)
+        gap.offer(fourth, 4)
+        assertEquals(0L, number(gap.next()))
+        assertEquals(1L, number(gap.next()))
+        assertSame(SpeechTick.Missing, gap.next())
+        assertNull(gap.fecPacket())
+        assertSame(SpeechTick.Missing, gap.next())
+        assertSame(fourth, gap.fecPacket())
+        assertEquals(4L, number(gap.next()))
+    }
+
     @Test fun emptyBluetoothQueueCanWaitUntilThePlaybackDeadline() {
         val buffer = AdaptiveSpeechPlayback(paired = false)
         buffer.offer(payload, 0)

@@ -144,7 +144,7 @@ internal fun ReceiverData.recentOtpSuggestions(now: Long): Sequence<OtpSuggestio
             // available through the conversation/copy UI but are never exposed through AutoFill.
             val otp = relayOtp(message, now)?.takeIf { it.domain != null } ?: return@mapNotNull null
             val sender = conversationKey(message.address, country)
-            if (smsLocal.isDeleted(message) || sender in smsLocal.blocked) return@mapNotNull null
+            if (smsLocal.isDeleted(message) || smsLocal.isGuardSpam(message) || sender in smsLocal.blocked) return@mapNotNull null
             OtpSuggestion(message, otp, "domain:${otp.domain}")
         }.distinctBy { it.source }
 

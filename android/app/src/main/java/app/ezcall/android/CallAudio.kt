@@ -132,6 +132,7 @@ internal class CallAudio(private val context: Context, private val events: Event
         var encodedDownlinkFrames = 0
         var encoder: Opus.CallEncoder? = null
         var decoder: Opus.CallDecoder? = null
+        val decoderFrame = ByteArray(Opus.FRAME_BYTES)
         @Volatile var readiness = 0
         @Volatile var activeReadiness = 0
         @Volatile var lastDecodedAt = 0L
@@ -469,15 +470,16 @@ internal class CallAudio(private val context: Context, private val events: Event
                 listOfNotNull(current.receivedHalves.collect(payload, number))
             } else {
                 current.receivedHalves.clear()
-                val pcm = runCatching { current.decoder?.decode(payload) }.getOrNull() ?: return
+                if (runCatching { current.decoder?.decodeInto(payload, current.decoderFrame) }.getOrNull() != true) return
                 // MediaCodec can drain several buffers at once, but the helper queues 20 ms frames.
-                current.decodedUplink.append(pcm, receivedAt, SystemClock.elapsedRealtime())
+                current.decodedUplink.append(current.decoderFrame, receivedAt, SystemClock.elapsedRealtime())
             }
         }
         if (frames.isEmpty()) return
         if (current.recordable) {
             recordingTap?.takeIf { it.callId == current.callId }?.sink?.let { sink ->
-                for (frame in frames) sink.uplink(frame)
+                // Recording queues may outlive this decode call, so do not retain the reused frame.
+                for (frame in frames) sink.uplink(if (frame === current.decoderFrame) frame.copyOf() else frame)
             }
         }
         val output = link?.output ?: return

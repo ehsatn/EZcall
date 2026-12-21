@@ -818,6 +818,7 @@ open class ReceiverActivity : AppCompatActivity() {
         messageScope.text = when (smsFilter) {
             "blocked" -> getString(R.string.sms_blocked)
             "archived" -> getString(R.string.sms_archived)
+            "spam" -> getString(R.string.sms_quarantine)
             else -> smsFilter.removePrefix("folder:")
         }
     }
@@ -1640,7 +1641,7 @@ open class ReceiverActivity : AppCompatActivity() {
         }
         val choices = mutableListOf("" to getString(R.string.sms_inbox), "unread" to getString(R.string.sms_unread),
             "starred" to getString(R.string.sms_starred), "archived" to getString(R.string.sms_archived),
-            "blocked" to getString(R.string.sms_blocked))
+            "blocked" to getString(R.string.sms_blocked), "spam" to getString(R.string.sms_quarantine))
         choices += local.folders.values.distinct().sorted().map { ("folder:" + it) to it }
         choices += "#select" to getString(R.string.sms_select_conversations)
         if (state.canScheduleSms || state.schedules != null) choices += "#scheduled" to getString(R.string.sms_scheduled)
@@ -1778,11 +1779,19 @@ open class ReceiverActivity : AppCompatActivity() {
         val data = state.data
         val local = data.smsLocal
         val threads = inboxThreads.group(data.messages, state.attempts, data.country)
+        val spamFilter = smsFilter == "spam"
         return threads.entries.sortedByDescending { it.key in local.pinned }.mapNotNull { (key, messages) ->
-            val unread = messages.any(local::unread)
+            val visible = when {
+                spamFilter -> messages.filter(local::isGuardSpam)
+                smsFilter == "blocked" -> messages
+                else -> messages.filterNot(local::isGuardSpam)
+            }
+            if (visible.isEmpty()) return@mapNotNull null
+            val unread = visible.any(local::unread)
             val allowed = when {
                 smsFilter == "blocked" -> key in local.blocked
-                key in local.blocked -> false
+                key in local.blocked && !spamFilter -> false
+                spamFilter -> true
                 smsFilter == "archived" -> key in local.archived
                 smsFilter == "starred" -> true
                 key in local.archived -> smsQuery.isNotEmpty() && smsFilter.isEmpty()
@@ -1791,7 +1800,7 @@ open class ReceiverActivity : AppCompatActivity() {
                 else -> local.folders[key] == smsFilter.removePrefix("folder:")
             }
             if (!allowed) return@mapNotNull null
-            val candidates = if (smsFilter == "starred") messages.filter { it.id in local.starred } else messages
+            val candidates = if (smsFilter == "starred") visible.filter { it.id in local.starred } else visible
             val newest = candidates.firstOrNull() ?: return@mapNotNull null
             val title = data.name(newest.address, getString(R.string.r_unknown))
             val sms = if (smsQuery.isEmpty()) newest else matchingSms(candidates, title, smsQuery) ?: return@mapNotNull null
@@ -1801,6 +1810,7 @@ open class ReceiverActivity : AppCompatActivity() {
                 if (sms.direction == "out") getString(R.string.r_you_message, preview) else preview,
                 date(sms.date), R.drawable.ic_sms, avatar = title.takeUnless { it == sms.address }.orEmpty(),
                 unread = unread, pinned = key in local.pinned, selected = selected,
+                badge = sms.guardBadgeText(local) { getString(it) },
                 longPress = {
                     if (!selectingSms) { selectingSms = true; render() }
                     toggleSmsSelection(key)
@@ -3119,7 +3129,7 @@ open class ReceiverActivity : AppCompatActivity() {
 
     private data class Row(val title: String, val subtitle: String, val time: String, val image: Int,
         val day: String? = null, val avatar: String? = null, val photo: String? = null, val unread: Boolean = false,
-        val pinned: Boolean = false, val selected: Boolean = false,
+        val pinned: Boolean = false, val selected: Boolean = false, val badge: String? = null,
         val longPress: (() -> Unit)? = null, val open: () -> Unit)
 
     private inner class Rows : BaseAdapter() {
@@ -3168,7 +3178,15 @@ open class ReceiverActivity : AppCompatActivity() {
             contentDescription = getString(R.string.sms_unread)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
+        private val badge = label("", R.style.TextAppearance_ezcall_LabelSmall,
+            MaterialR.attr.colorOnPrimaryContainer).apply {
+            background = rounded(color(MaterialR.attr.colorPrimaryContainer), 8)
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
         private val indicators = row().apply {
+            addView(badge, LayoutParams(-2, -2).apply { marginEnd = dp(4) })
             addView(pin, LayoutParams(dp(16), dp(16)))
             addView(unreadDot, LayoutParams(dp(8), dp(8)).apply { marginStart = dp(4) })
         }
@@ -3232,7 +3250,9 @@ open class ReceiverActivity : AppCompatActivity() {
             detail.visibility = visible(entry.subtitle.isNotEmpty())
             time.text = entry.time
             time.visibility = visible(entry.time.isNotEmpty())
-            indicators.isVisible = entry.pinned || entry.unread
+            indicators.isVisible = entry.pinned || entry.unread || !entry.badge.isNullOrEmpty()
+            badge.isVisible = !entry.badge.isNullOrEmpty()
+            badge.text = entry.badge.orEmpty()
             pin.isVisible = entry.pinned
             unreadDot.isVisible = entry.unread
             ViewCompat.setStateDescription(this, if (entry.selected) getString(R.string.sms_selected) else null)

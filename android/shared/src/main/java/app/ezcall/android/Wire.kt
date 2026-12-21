@@ -225,6 +225,8 @@ internal object Wire {
         private val sendNonce = directionNonce(outgoing)
         private val receiveNonce = directionNonce(incoming)
         private val plaintext = ByteArray(MAX_AUDIO)
+        private val sendLock = Any()
+        private val receiveLock = Any()
         private var nextSend = 0L
         private var lastReceived = -1L
 
@@ -232,8 +234,7 @@ internal object Wire {
             require(key.size == 32 && outgoing != incoming)
         }
 
-        @Synchronized
-        fun seal(payload: ByteArray): ByteArray {
+        fun seal(payload: ByteArray): ByteArray = synchronized(sendLock) {
             require(payload.size in 1..MAX_AUDIO && nextSend <= 0xFFFF_FFFFL)
             val sequence = nextSend
             val packet = ByteArray(HEADER_BYTES + payload.size + TAG_BYTES)
@@ -244,16 +245,15 @@ internal object Wire {
             encrypt.updateAAD(packet, 0, HEADER_BYTES)
             encrypt.doFinal(payload, 0, payload.size, packet, HEADER_BYTES)
             nextSend++
-            return packet
+            packet
         }
 
-        @Synchronized
-        fun open(packet: ByteArray): ByteArray? {
+        fun open(packet: ByteArray): ByteArray? = synchronized(receiveLock) {
             if (packet.size !in OVERHEAD + 1..MAX_AUDIO + OVERHEAD || packet[0] != AUDIO_PACKET) return null
             val sequence = sequence(packet)
             if (sequence <= lastReceived) return null
             putInt(receiveNonce, 8, sequence.toInt())
-            return try {
+            try {
                 decrypt.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, receiveNonce))
                 decrypt.updateAAD(packet, 0, HEADER_BYTES)
                 val length = decrypt.doFinal(packet, HEADER_BYTES, packet.size - HEADER_BYTES, plaintext, 0)

@@ -183,6 +183,7 @@ internal class ReceiverAudio(
 
     private fun playLive(sink: AudioTrack, decoder: Opus.CallDecoder, buffer: AdaptiveSpeechPlayback, startThreshold: Int) {
         val concealment = SpeechConcealment()
+        val decodedPcm = ByteArray(Opus.FRAME_BYTES)
         var writtenSamples = 0L
         var headAdvancedAt = SystemClock.elapsedRealtime()
         var previousHead = 0L
@@ -233,7 +234,11 @@ internal class ReceiverAudio(
                     is SpeechTick.Frame -> {
                         if (tick.raw != previousRaw) concealment.reset()
                         previousRaw = tick.raw
-                        val real = if (tick.raw) tick.bytes else decoder.decode(tick.bytes, outputWaitUs = 6_000)
+                        val real = when {
+                            tick.raw -> tick.bytes
+                            decoder.decodeInto(tick.bytes, decodedPcm, outputWaitUs = 6_000) -> decodedPcm
+                            else -> null
+                        }
                         if (real == null || real.isEmpty()) {
                             empty++
                             concealment.gap()?.also { patched++ }
@@ -244,11 +249,14 @@ internal class ReceiverAudio(
                         }
                     }
                     SpeechTick.Missing -> {
-                        val concealed = if (!previousRaw) decoder.conceal() else null
-                        if (concealed != null) {
+                        val recovered = !previousRaw && (
+                            buffer.fecPacket()?.let { decoder.decodeInto(it, decodedPcm, fec = true) } == true ||
+                                decoder.concealInto(decodedPcm)
+                            )
+                        if (recovered) {
                             decoded++
                             decodedAudio = true
-                            concealment.audio(concealed)
+                            concealment.audio(decodedPcm)
                         } else concealment.gap()?.also { patched++ }
                     }
                     SpeechTick.Waiting -> {

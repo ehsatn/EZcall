@@ -78,6 +78,7 @@ internal class ConversationActivity : AppCompatActivity() {
     private var lastRecipientQuery: String? = null
     private var lastClock24Hour: Boolean? = null
     private var lastStars = emptySet<String>()
+    private var lastGuardState: Any? = null
     private val selectedMessages = mutableSetOf<String>()
     private var selectingMessages = false
     private var renderedReactions = emptyMap<String, List<SmsReaction>>()
@@ -543,6 +544,16 @@ internal class ConversationActivity : AppCompatActivity() {
             val local = state.data.smsLocal
             val ids = state.data.messages.filter { conversationKey(it.address, state.data.country) == key }
                 .mapTo(mutableSetOf()) { it.id }
+            if (local.senderKey(destination).isNotEmpty() && !local.isGuardWhitelisted(destination)) {
+                actions += R.string.sms_guard_allow_sender to {
+                    changeSmsLocal { it.policyWithSender(destination, whitelist = true) }
+                }
+            }
+            if (local.senderKey(destination).isNotEmpty() && !local.isGuardBlacklisted(destination)) {
+                actions += R.string.sms_guard_block_sender to {
+                    changeSmsLocal { it.policyWithSender(destination, whitelist = false) }
+                }
+            }
             actions += R.string.sms_mark_read to { markSmsLocal(ids, true) }
             actions += R.string.sms_mark_unread to { markSmsLocal(ids, false) }
             actions += (if (key in local.muted) R.string.sms_unmute else R.string.sms_mute) to {
@@ -570,6 +581,11 @@ internal class ConversationActivity : AppCompatActivity() {
         }
         if (sms.direction == "in") actions += (if (local.unread(sms)) R.string.sms_mark_read else R.string.sms_mark_unread) to {
             markSmsLocal(setOf(sms.id), local.unread(sms))
+        }
+        if (sms.direction == "in" && local.isGuardSpam(sms) && !local.isGuardBlacklisted(sms.address)) {
+            actions += R.string.sms_guard_move_inbox to {
+                changeSmsLocal { it.copy(guardAllowed = it.guardAllowed + sms.id) }
+            }
         }
         if (state.data.messages.any { it.id == sms.id }) {
             if (state.canSendSms && !state.pendingSms && smsRecipient(sms.address) != null) {
@@ -824,10 +840,14 @@ internal class ConversationActivity : AppCompatActivity() {
         empty.isVisible = target != null && rows.isEmpty()
         val clockContext = phoneClockContext()
         val use24HourClock = DateFormat.is24HourFormat(clockContext)
+        val guardState = Triple(state.data.smsLocal.guardAllowed, state.data.smsLocal.guardWhitelist,
+            state.data.smsLocal.guardBlacklist)
         if (linkedRow < 0 && !changedHighlight && lastRows == rows && lastClock24Hour == use24HourClock &&
-            lastRange == range && lastStars == state.data.smsLocal.starred && renderedReactions == reactionBadges) return
+            lastRange == range && lastStars == state.data.smsLocal.starred && renderedReactions == reactionBadges &&
+            lastGuardState == guardState) return
         renderedReactions = reactionBadges
         lastStars = state.data.smsLocal.starred
+        lastGuardState = guardState
         lastClock24Hour = use24HourClock
         lastRange = range
         val atBottom = lastRows == null || !scroll.canScrollVertically(1)
@@ -897,6 +917,17 @@ internal class ConversationActivity : AppCompatActivity() {
                 }
             }
             box.addView(textBubble, LinearLayout.LayoutParams(-2, -2))
+            sms.guardBadgeText(state.data.smsLocal) { getString(it) }?.let { label ->
+                val spammed = sms.direction == "in" && state.data.smsLocal.isGuardSpam(sms)
+                box.addView(TextView(this).apply {
+                    setTextAppearance(R.style.TextAppearance_ezcall_LabelMedium)
+                    setTextColor(tone(if (spammed) androidx.appcompat.R.attr.colorError
+                        else M.attr.colorOnSurfaceVariant))
+                    background = bubble(M.attr.colorSurfaceContainerHigh)
+                    text = label
+                    setPadding(dp(8), dp(3), dp(8), dp(3))
+                }, LinearLayout.LayoutParams(-2, -2))
+            }
             reactionBadges[sms.id]?.let { badges ->
                 box.addView(TextView(this).apply {
                     setTextAppearance(R.style.TextAppearance_ezcall_LabelMedium)

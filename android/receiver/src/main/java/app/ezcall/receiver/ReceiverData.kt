@@ -22,7 +22,9 @@ internal data class ReceivedCall(val id: String, val address: String, val date: 
                                  val controlOffered: Boolean? = null, val duration: Int? = null)
 internal enum class CallKind { INCOMING, OUTGOING, MISSED, REJECTED, BLOCKED }
 internal data class ReceivedSms(val id: String, val address: String, val body: String, val date: Long, val direction: String,
-                                 val row: Long? = null, val read: Boolean? = null, val confirmedRequest: String? = null) {
+                                 val row: Long? = null, val read: Boolean? = null, val confirmedRequest: String? = null,
+                                 val guardDecision: String? = null, val guardCategory: String? = null,
+                                 val guardScore: Int? = null, val guardReasons: String? = null) {
     fun matchesSentCopy(copy: ReceivedSms, country: String): Boolean =
         direction == "out" && copy.direction == "out" && body == copy.body &&
             conversationKey(address, country) == conversationKey(copy.address, country) &&
@@ -121,7 +123,11 @@ internal fun mergeSms(latest: Collection<ReceivedSms>, earlier: Collection<Recei
         } else {
             val chosen = if (first.row == null && sms.row != null) sms else first
             byID[sms.id] = chosen.copy(read = chosen.read ?: first.read ?: sms.read,
-                confirmedRequest = first.confirmedRequest ?: sms.confirmedRequest)
+                confirmedRequest = first.confirmedRequest ?: sms.confirmedRequest,
+                guardDecision = chosen.guardDecision ?: first.guardDecision ?: sms.guardDecision,
+                guardCategory = chosen.guardCategory ?: first.guardCategory ?: sms.guardCategory,
+                guardScore = chosen.guardScore ?: first.guardScore ?: sms.guardScore,
+                guardReasons = chosen.guardReasons ?: first.guardReasons ?: sms.guardReasons)
         }
     }
     val messages = byID.values.sortedByDescending { it.date }
@@ -253,7 +259,8 @@ internal data class ReceiverData(
         val removed = messages.filter(local::isDeleted).mapTo(mutableSetOf()) { it.id }
         if (removed.isEmpty() && local == smsLocal) return this
         return copy(messages = messages.filterNot(local::isDeleted), smsLocal = local.copy(
-            read = local.read - removed, pending = local.pending - removed, starred = local.starred - removed))
+            read = local.read - removed, pending = local.pending - removed, starred = local.starred - removed,
+            guardAllowed = local.guardAllowed - removed))
     }
 
     fun mergeSmsPage(messages: Collection<ReceivedSms>, cursor: SmsCursor?): ReceiverData {
@@ -266,7 +273,11 @@ internal data class ReceiverData(
                 old.body != sms.body || old.direction != sms.direction) sms
             else {
                 replaced[old.id] = sms
-                sms.copy(confirmedRequest = sms.confirmedRequest ?: old.confirmedRequest, read = sms.read ?: old.read)
+                sms.copy(confirmedRequest = sms.confirmedRequest ?: old.confirmedRequest, read = sms.read ?: old.read,
+                    guardDecision = sms.guardDecision ?: old.guardDecision,
+                    guardCategory = sms.guardCategory ?: old.guardCategory,
+                    guardScore = sms.guardScore ?: old.guardScore,
+                    guardReasons = sms.guardReasons ?: old.guardReasons)
             }
         }
         val merged = mergeSms(updated, this.messages.filterNot { it.id in replaced || smsLocal.isDeleted(it) }, keepHistory = true)
@@ -347,7 +358,11 @@ internal fun JSONObject.sms(): ReceivedSms? {
     val id = optString("id").takeIf { it.length in 1..128 } ?: return null
     val direction = optString("direction").takeIf { it == "in" || it == "out" } ?: return null
     return ReceivedSms(id, optString("address").take(128), optString("body").take(16_384), optLong("date"), direction,
-        optLong("row", -1).takeIf { it > 0 }, opt("read") as? Boolean)
+        optLong("row", -1).takeIf { it > 0 }, opt("read") as? Boolean,
+        guardDecision = (opt("guardDecision") as? String)?.takeIf { it in setOf("HAM", "SPAM", "REVIEW") },
+        guardCategory = (opt("guardCategory") as? String)?.takeIf { it.length in 1..32 },
+        guardScore = (opt("guardScore") as? Number)?.toInt()?.takeIf { it in 0..100 },
+        guardReasons = (opt("guardReasons") as? String)?.take(256))
 }
 
 internal fun JSONObject.contact(): ReceivedContact? {
@@ -574,6 +589,12 @@ internal class ReceiverVault(private val context: Context) {
                 JSONObject().put("id", it.id).put("address", it.address)
                     .put("date", it.date).put("direction", it.direction).put("body", it.body)
                     .put("row", it.row).put("read", it.read).put("confirmedRequest", it.confirmedRequest)
+                    .apply {
+                        if (it.guardDecision != null) put("guardDecision", it.guardDecision)
+                        if (it.guardCategory != null) put("guardCategory", it.guardCategory)
+                        if (it.guardScore != null) put("guardScore", it.guardScore)
+                        if (it.guardReasons != null) put("guardReasons", it.guardReasons)
+                    }
             }))
             .put("contacts", JSONArray(data.contacts.map {
                 JSONObject().put("id", it.id).put("name", it.name).put("numbers", JSONArray(it.numbers))

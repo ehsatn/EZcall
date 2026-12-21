@@ -5006,7 +5006,28 @@
           }
         }
       }
-    }
+    },
+    "Call Recordings": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "ضبط تماس‌ها"}}}},
+    "Recordings from the linked Sender. Download them over the same Wi-Fi to keep an encrypted copy on this phone.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "ضبط‌های گوشی فرستندهٔ متصل. برای نگه‌داشتن نسخهٔ رمزنگاری‌شده روی این گوشی، آن‌ها را روی همان Wi-Fi دانلود کنید."}}}},
+    "No call recordings yet. Record a relayed call from the Sending phone, then refresh here.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "هنوز تماسی ضبط نشده است. از گوشی فرستنده یک تماس منتقل‌شده را ضبط کنید و سپس اینجا تازه‌سازی کنید."}}}},
+    "Connect to the Sending phone to load its recordings.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "برای دیدن ضبط‌های گوشی فرستنده، به آن وصل شوید."}}}},
+    "Update ezcall on the Sending phone to see its call recordings.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "برای دیدن ضبط تماس‌ها، ایزی‌کال را روی گوشی فرستنده به‌روز کنید."}}}},
+    "Loading recordings…": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "در حال بارگذاری ضبط‌ها…"}}}},
+    "Could not load recordings. Try again.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "بارگذاری ضبط‌ها انجام نشد. دوباره تلاش کنید."}}}},
+    "Download": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "دانلود"}}}},
+    "Downloading over Wi-Fi…": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "در حال دانلود روی Wi-Fi…"}}}},
+    "Downloaded": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "دانلود شده"}}}},
+    "On Sending phone — download over the same Wi-Fi": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "روی گوشی فرستنده — روی همان Wi-Fi دانلود کنید"}}}},
+    "Transfer failed. Keep both phones on the same Wi-Fi and try again.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "انتقال انجام نشد. هر دو گوشی را روی یک Wi-Fi نگه دارید و دوباره تلاش کنید."}}}},
+    "Could not play this recording.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "پخش این ضبط ممکن نشد."}}}},
+    "Play": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "پخش"}}}},
+    "Delete copy": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "حذف نسخه"}}}},
+    "Delete downloaded copy?": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "نسخهٔ دانلودشده حذف شود؟"}}}},
+    "This removes the encrypted copy from this phone. The recording stays on the Sending phone.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "نسخهٔ رمزنگاری‌شده از این گوشی حذف می‌شود. ضبط روی گوشی فرستنده باقی می‌ماند."}}}},
+    "Unknown caller": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "تماس‌گیرندهٔ ناشناس"}}}},
+    "Incoming": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "ورودی"}}}},
+    "SIM %d": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "سیم‌کارت %d"}}}},
+    "Recordings stay on the Sending phone until downloaded over the same Wi-Fi.": {"localizations": {"fa": {"stringUnit": {"state": "translated", "value": "ضبط‌ها تا زمانی که روی همان Wi-Fi دانلود نشوند، روی گوشی فرستنده باقی می‌مانند."}}}}
   },
   "version": "1.0"
 }

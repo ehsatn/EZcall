@@ -48,6 +48,11 @@ jobs:
           xcrun --sdk macosx swiftc ios/ezcall/RelayWire.swift ios/ezcall/CallAudio.swift ios/Checks/AudioJitterCheck.swift -o "$RUNNER_TEMP/ezcall-audio-check"
           "$RUNNER_TEMP/ezcall-audio-check"
 
+      - name: Verify recording format and LAN transfer
+        run: |
+          xcrun --sdk macosx swiftc ios/ezcall/RelayWire.swift ios/ezcall/RecordingCore.swift ios/Checks/RecordingsCheck.swift -o "$RUNNER_TEMP/ezcall-recordings-check"
+          "$RUNNER_TEMP/ezcall-recordings-check"
+
       - name: Verify contact-copy rules
         run: |
           xcrun --sdk macosx swiftc ios/ezcall/ContactRules.swift tests/contact-rules.swift -o "$RUNNER_TEMP/ezcall-contact-check"
