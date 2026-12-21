@@ -43,12 +43,13 @@ internal class CallEchoFilter {
     // Only the capture worker calls this. Neither search nor subtraction holds the uplink worker's lock.
     fun suppress(callGeneration: Int, pcm: ByteArray): Boolean {
         if (captured.size != pcm.size / 2) captured = ShortArray(pcm.size / 2)
-        val latest = snapshot(callGeneration) - captured.size
-        if (latest < 0) return false
         val pcmSamples = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         pcmSamples.get(captured)
         val capturePower = captured.sumOf { it.toDouble() * it }
+        // Gate quiet frames before copying the half-second reference history.
         if (capturePower < MIN_POWER * captured.size) return false
+        val latest = snapshot(callGeneration) - captured.size
+        if (latest < 0) return false
 
         var delayMatch = 0
         var best = 0.0

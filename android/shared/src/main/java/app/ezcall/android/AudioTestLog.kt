@@ -35,8 +35,10 @@ internal class AudioTestLog(private val role: String, val testID: String? = null
         Log.i("EzcallTestCall", "$role $testID $device")
     }
 
+    @Synchronized
     fun count(metric: AudioTestMetric): Int = ++counts[metric.ordinal]
 
+    @Synchronized
     fun count(metric: AudioTestMetric, amount: Int) {
         counts[metric.ordinal] += amount
     }
@@ -61,6 +63,7 @@ internal class AudioTestLog(private val role: String, val testID: String? = null
 
     val bleUplinkQueue = BleAudioQueueDelay()
 
+    @Synchronized
     fun text(title: String = "EasyCall audio test · $role") = buildString {
         appendLine(title)
         testID?.let { appendLine("Test ID: $it") }

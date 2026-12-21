@@ -2,6 +2,7 @@ package app.ezcall.receiver
 
 import app.ezcall.android.Opus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -106,6 +107,54 @@ class AdaptiveSpeechPlaybackTest {
         repeat(3) { buffer.offer(payload, callFrames + 3 + it, receivedAt = recoveredAt) }
         assertEquals(callFrames + 3, number(buffer.next(now = recoveredAt)))
         assertTrue(buffer.report().contains("expired=2"))
+    }
+
+    @Test fun rawPowerSaveBurstsFitInABoundedRawQueue() {
+        val buffer = AdaptiveSpeechPlayback(paired = false)
+        repeat(16) { number ->
+            assertFalse(buffer.offer(payload, number.toLong(), receivedAt = 0, raw = true))
+        }
+        assertTrue(buffer.offer(payload, 16, receivedAt = 0, raw = true))
+        assertTrue(buffer.report().contains("trimmed=1"))
+        assertEquals(1L, number(buffer.next(now = 0)))
+        repeat(15) { index -> assertEquals(2L + index, number(buffer.next(now = 0))) }
+    }
+
+    @Test fun rawBurstsRetainMoreThanOneHundredMillisecondsWithoutTrimming() {
+        val buffer = AdaptiveSpeechPlayback(paired = false)
+        repeat(12) { number ->
+            assertFalse(buffer.offer(payload, number.toLong(), receivedAt = 0, raw = true))
+        }
+        assertTrue(buffer.report().contains("trimmed=0"))
+        repeat(12) { index -> assertEquals(index.toLong(), number(buffer.next(now = 0))) }
+        assertTrue(buffer.report().contains("target=20ms"))
+    }
+
+    @Test fun rawJitterBufferUsesRawAgeAndGrowsToABoundedTarget() {
+        val stale = AdaptiveSpeechPlayback(paired = false)
+        stale.offer(payload, 0, receivedAt = 0, raw = true)
+        stale.offer(payload, 1, receivedAt = 0, raw = true)
+        assertNull(stale.next(now = 180))
+        assertTrue(stale.report().contains("expired=2"))
+
+        val buffer = AdaptiveSpeechPlayback(paired = false)
+        var expectedTarget = 2
+        var frame = 0L
+        repeat(12) {
+            repeat(expectedTarget) {
+                assertFalse(buffer.offer(payload, frame++, receivedAt = 0, raw = true))
+            }
+            val first = frame - expectedTarget
+            repeat(expectedTarget) { index ->
+                assertEquals(first + index, number(buffer.next(now = 0)))
+            }
+            assertSame(SpeechTick.Missing, buffer.next(now = 0))
+            assertSame(SpeechTick.Missing, buffer.next(now = 0))
+            assertNull(buffer.next(now = 0))
+            expectedTarget = minOf(12, expectedTarget + 1)
+            assertTrue(buffer.report().contains("target=${expectedTarget * 10}ms"))
+        }
+        assertTrue(buffer.report().contains("target=120ms"))
     }
 
     @Test fun concealmentCrossfadesAndEndsAfterTwoFrames() {

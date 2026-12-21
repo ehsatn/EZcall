@@ -51,6 +51,37 @@ internal class MicrophoneInterruption {
 
 internal class AudioDeviceLost(message: String) : IllegalStateException(message)
 
+/** Counts real decoded frames separately from bounded synthetic concealment frames. */
+internal class PlaybackCounters(private val maxConsecutiveConceal: Int = AdaptiveSpeechPlayback.MAX_GAP) {
+    var decoded = 0
+        private set
+    var concealed = 0
+        private set
+    var empty = 0
+        private set
+    var patched = 0
+        private set
+    private var consecutiveConceal = 0
+
+    fun decodedFrame() {
+        decoded++
+        consecutiveConceal = 0
+    }
+
+    fun failedDecode() {
+        empty++
+    }
+
+    fun concealedFrame(fallbackGap: Boolean) {
+        if (consecutiveConceal < maxConsecutiveConceal) concealed++
+        consecutiveConceal++
+        if (fallbackGap) patched++
+    }
+
+    fun summary(samples: Long) =
+        "Live AudioTrack: decoded=$decoded concealed=$concealed empty=$empty repaired=$patched samples=$samples"
+}
+
 // A healthy interval gives a later, unrelated route change its own repair budget.
 internal class DeviceRepairs(private val limit: Int = 2) {
     private var failures = 0
@@ -188,9 +219,7 @@ internal class ReceiverAudio(
         var previousHead = 0L
         val reprime = DeviceRepairs(limit = 1)
         val nativeReserve = maxOf(Opus.FRAME_SAMPLES, startThreshold - 1)
-        var decoded = 0
-        var empty = 0
-        var patched = 0
+        val counters = PlaybackCounters()
         var previousRaw = false
         var nextCalibrationReport = 0L
         var speechEnd: Long? = null
@@ -235,15 +264,15 @@ internal class ReceiverAudio(
                         previousRaw = tick.raw
                         val real = if (tick.raw) tick.bytes else decoder.decode(tick.bytes, outputWaitUs = 6_000)
                         if (real == null || real.isEmpty()) {
-                            empty++
-                            concealment.gap()?.also { patched++ }
+                            counters.failedDecode()
+                            concealment.gap()?.also { counters.concealedFrame(fallbackGap = true) }
                         } else {
-                            decoded++
+                            counters.decodedFrame()
                             decodedAudio = true
                             concealment.audio(real)
                         }
                     }
-                    SpeechTick.Missing -> concealment.gap()?.also { patched++ }
+                    SpeechTick.Missing -> concealment.gap()?.also { counters.concealedFrame(fallbackGap = true) }
                     SpeechTick.Waiting -> {
                         Thread.sleep(3)
                         continue
@@ -275,7 +304,7 @@ internal class ReceiverAudio(
                 }
             }
         } finally {
-            onTestDetail?.invoke("Live AudioTrack: decoded=$decoded empty=$empty repaired=$patched samples=$writtenSamples")
+            onTestDetail?.invoke(counters.summary(writtenSamples))
         }
     }
 

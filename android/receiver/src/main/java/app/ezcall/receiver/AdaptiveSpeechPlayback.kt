@@ -16,7 +16,7 @@ internal sealed interface SpeechTick {
 
 /** Offers run on the BLE handler. The AudioTrack worker takes one tick when its native queue needs audio. */
 internal class AdaptiveSpeechPlayback(paired: Boolean) {
-    private val frames = ArrayDeque<SpeechTick.Frame>(CAPACITY)
+    private val frames = ArrayDeque<SpeechTick.Frame>(RAW_CAPACITY)
     private val opusMinimum = if (paired) 4 else 3
     private var rawMode = false
     private var minimum = opusMinimum
@@ -31,6 +31,10 @@ internal class AdaptiveSpeechPlayback(paired: Boolean) {
     private var late = 0
     private var trimmed = 0
     private var expired = 0
+
+    private val capacity get() = if (rawMode) RAW_CAPACITY else OPUS_CAPACITY
+    private val maxTarget get() = if (rawMode) RAW_MAX_TARGET else OPUS_CAPACITY
+    private val maxAge get() = if (rawMode) RAW_MAX_AGE_MS else PcmCaptureClock.MAX_DELAY_MS
 
     @Synchronized
     fun offer(bytes: ByteArray, number: Long?, receivedAt: Long = 0, raw: Boolean = false): Boolean {
@@ -47,7 +51,7 @@ internal class AdaptiveSpeechPlayback(paired: Boolean) {
             return true
         }
         lastOffered = frame
-        val overflow = frames.size >= CAPACITY
+        val overflow = frames.size >= capacity
         if (overflow) {
             frames.removeFirst()
             trimmed++
@@ -60,7 +64,6 @@ internal class AdaptiveSpeechPlayback(paired: Boolean) {
 
     @Synchronized
     fun next(atDeadline: Boolean = true, now: Long = 0): SpeechTick? {
-        val maxAge = if (rawMode) 60L else PcmCaptureClock.MAX_DELAY_MS
         while (frames.peekFirst()?.let { now - it.receivedAt >= maxAge } == true) {
             frames.removeFirst()
             expired++
@@ -99,7 +102,7 @@ internal class AdaptiveSpeechPlayback(paired: Boolean) {
         }
         primed = false
         rebuffered++
-        target = minOf(CAPACITY, target + 1)
+        target = minOf(maxTarget, target + 1)
         return null
     }
 
@@ -112,11 +115,19 @@ internal class AdaptiveSpeechPlayback(paired: Boolean) {
     }
 
     @Synchronized
-    fun report() = "Call playout: target=${target * if (rawMode) 10 else 20}ms shortGaps=$concealed refills=$rebuffered late=$late trimmed=$trimmed expired=$expired"
+    fun report() = "Call playout: target=${target * if (rawMode) RAW_FRAME_MS else OPUS_FRAME_MS}ms shortGaps=$concealed refills=$rebuffered late=$late trimmed=$trimmed expired=$expired"
 
     companion object {
         const val MAX_GAP = 2
-        private const val CAPACITY = 5
+        private const val OPUS_CAPACITY = 5
+        // Wi-Fi power-save can hold 10 ms PCM frames in ~100 ms bursts. Keep enough
+        // bounded raw audio for those bursts, with a higher age cap, while Opus/BLE
+        // retains its original five-frame latency budget.
+        private const val RAW_CAPACITY = 16
+        private const val RAW_MAX_TARGET = 12
+        private const val RAW_MAX_AGE_MS = 180L
+        private const val RAW_FRAME_MS = 10
+        private const val OPUS_FRAME_MS = 20
         private const val STEADY_FRAMES = 150
     }
 }

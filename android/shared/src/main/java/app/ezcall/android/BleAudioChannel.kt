@@ -3,6 +3,7 @@ package app.ezcall.android
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothSocket
 import android.os.Handler
+import android.os.Process
 import android.os.SystemClock
 import java.io.DataInputStream
 import java.io.EOFException
@@ -70,6 +71,7 @@ internal class BleAudioChannel(
     fun start(token: ByteArray, initiator: Boolean) {
         handler.postDelayed(setupTimeout, 8_000)
         thread(name = "ezcall-coc-read", isDaemon = true) {
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
             try {
                 val localProof = bindingProof(token, initiator)
                 val peerProof = bindingProof(token, !initiator)
@@ -87,6 +89,7 @@ internal class BleAudioChannel(
                     handler.removeCallbacks(setupTimeout)
                     opened = true
                     writer = thread(start = false, name = "ezcall-coc-write", isDaemon = true) {
+                        runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
                         try {
                             while (ready) {
                                 val packet = queue.takeFirst()
@@ -115,6 +118,8 @@ internal class BleAudioChannel(
                     val packet = ByteArray(size)
                     input.readFully(packet)
                     val receivedAt = SystemClock.elapsedRealtime()
+                    // Inbound audio callbacks in both apps update owner-thread audio/session state
+                    // (AudioTrack/transport bookkeeping), so keep dispatch on the owning Handler.
                     if (receiveSlots.tryAcquire()) handler.post {
                         try {
                             if (ready) onPacket(this, packet, receivedAt)

@@ -46,6 +46,13 @@ class CallEchoFilterTest {
         assertArrayEquals(oldEchoOriginal, oldEcho)
     }
 
+    @Test fun silentCaptureIsRejectedWithoutAnyReferenceHistory() {
+        val filter = CallEchoFilter()
+        val silence = ByteArray(Opus.FRAME_BYTES)
+        assertFalse(filter.suppress(0, silence))
+        assertArrayEquals(ByteArray(Opus.FRAME_BYTES), silence)
+    }
+
     private fun reference(): ShortArray {
         val random = Random(19)
         val frame = AudioBridge.FRAME_SAMPLES

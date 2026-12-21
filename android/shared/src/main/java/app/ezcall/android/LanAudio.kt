@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import org.json.JSONArray
@@ -84,6 +85,9 @@ internal class LanAudio private constructor(
         runCatching { selector.wakeup() }
         return true
     }
+
+    // send() is safe from capture/encode threads: bounded ArrayBlockingQueue, volatile route/closed
+    // state, and Selector.wakeup(). The worker owns all socket reads and writes.
 
     fun discardPending() = pending.clear()
 
@@ -303,7 +307,10 @@ internal class LanAudio private constructor(
                 if (channels.isEmpty() && onOfferChanged == null) throw IOException("No Wi-Fi socket could be opened")
                 offer = LanAudioOffer(if (onOfferChanged == null) 0 else 1, listenTargets())
             }
-            thread(name = "ezcall-wifi-audio", isDaemon = true) { run() }
+            thread(name = "ezcall-wifi-audio", isDaemon = true) {
+                runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
+                run()
+            }
             return this
         } catch (error: Exception) {
             channels.values.forEach { runCatching { it.close() } }

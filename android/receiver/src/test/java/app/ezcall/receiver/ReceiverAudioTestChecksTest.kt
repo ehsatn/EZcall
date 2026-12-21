@@ -81,6 +81,26 @@ class ReceiverAudioTestChecksTest {
     }
 
     @Test
+    fun playbackCountersSeparateConcealmentFromDecodedFrames() {
+        val counters = PlaybackCounters()
+        counters.decodedFrame()
+        counters.failedDecode()
+        counters.concealedFrame(fallbackGap = true)
+        counters.concealedFrame(fallbackGap = false)
+        assertEquals(
+            "Live AudioTrack: decoded=1 concealed=2 empty=1 repaired=1 samples=960",
+            counters.summary(960),
+        )
+        // Consecutive PLC stays bounded until a real decoded frame resets it.
+        counters.concealedFrame(fallbackGap = false)
+        assertEquals(2, counters.concealed)
+        counters.decodedFrame()
+        counters.concealedFrame(fallbackGap = false)
+        assertEquals(3, counters.concealed)
+        assertEquals(2, counters.decoded)
+    }
+
+    @Test
     fun livePlaybackBuffersTheStartupBurstWhileRoutingIsPending() {
         val routing = CompletableFuture<Unit>()
         val live = ReceiverAudio(routing, {}, {})
