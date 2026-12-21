@@ -11,6 +11,7 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -69,7 +70,12 @@ private object DesktopWriteWatchdog {
     }
 }
 
-internal class FrameChannel(private val socket: Socket) : Closeable {
+internal class FrameChannel(
+    private val socket: Socket,
+    private val scheduleWatchdog: (Runnable, Long) -> Future<*> = { task, delayMs ->
+        DesktopWriteWatchdog.scheduler.schedule(task, delayMs, TimeUnit.MILLISECONDS)
+    }
+) : Closeable {
     private val input = socket.getInputStream()
     private val output = socket.getOutputStream()
 
@@ -118,24 +124,44 @@ internal class FrameChannel(private val socket: Socket) : Closeable {
             throw DesktopPairingException(DesktopPairingError.MALFORMED)
         }
         val timeoutMs = remainingMillis(deadlineNanos)
-        val closedByWatchdog = AtomicBoolean(false)
-        val watchdog = DesktopWriteWatchdog.scheduler.schedule({
-            closedByWatchdog.set(true)
-            runCatching { socket.close() }
-        }, timeoutMs.toLong(), TimeUnit.MILLISECONDS)
+        val stateLock = Any()
+        var completed = false
+        var watchdogWon = false
+        val watchdog = scheduleWatchdog({
+            val shouldClose = synchronized(stateLock) {
+                if (completed) false else {
+                    watchdogWon = true
+                    true
+                }
+            }
+            if (shouldClose) runCatching { socket.close() }
+        }, timeoutMs.toLong())
+        var writeFailure: IOException? = null
+        var finishedByWatchdog = false
         try {
             output.write(framed)
             output.flush()
         } catch (error: IOException) {
-            if (closedByWatchdog.get() || System.nanoTime() >= deadlineNanos) {
-                throw DesktopPairingException(DesktopPairingError.TIMEOUT, cause = error)
-            }
-            throw DesktopPairingException(DesktopPairingError.IO_ERROR, cause = error)
+            writeFailure = error
         } finally {
+            finishedByWatchdog = synchronized(stateLock) {
+                completed = true
+                watchdogWon
+            }
             watchdog.cancel(false)
         }
-        if (System.nanoTime() > deadlineNanos) {
+        val failure = writeFailure
+        if (failure != null) {
+            if (finishedByWatchdog || System.nanoTime() >= deadlineNanos) {
+                throw DesktopPairingException(DesktopPairingError.TIMEOUT, cause = failure)
+            }
+            throw DesktopPairingException(DesktopPairingError.IO_ERROR, cause = failure)
+        }
+        if (finishedByWatchdog || System.nanoTime() >= deadlineNanos) {
             throw DesktopPairingException(DesktopPairingError.TIMEOUT)
+        }
+        if (socket.isClosed) {
+            throw DesktopPairingException(DesktopPairingError.IO_ERROR, "connection closed")
         }
     }
 
@@ -526,7 +552,8 @@ internal class DesktopDiscovery(
     private val allowLoopback: Boolean = false,
     private val onBeacon: (DesktopBeacon) -> Unit,
     private val onUnavailable: (Throwable?) -> Unit = {},
-    private val beaconGate: DesktopBeaconGate = DesktopBeaconGate()
+    private val beaconGate: DesktopBeaconGate = DesktopBeaconGate(),
+    private val socketOpener: () -> DatagramSocket = { DatagramSocket(null) }
 ) : Closeable {
     private val lock = Any()
     @Volatile
@@ -547,41 +574,33 @@ internal class DesktopDiscovery(
     }
 
     private fun runLoop() {
-        val opened = try {
-            DatagramSocket(null).apply {
-                reuseAddress = true
-                bind(InetSocketAddress(this@DesktopDiscovery.port))
-                broadcast = true
-                soTimeout = 300
-            }
-        } catch (error: Exception) {
-            synchronized(lock) {
-                if (thread === Thread.currentThread()) thread = null
-                socket = null
-            }
-            if (!closed) onUnavailable(error)
-            return
-        }
-        val installed = synchronized(lock) {
-            if (closed) false else {
-                socket = opened
-                true
-            }
-        }
-        if (!installed) {
-            runCatching { opened.close() }
-            synchronized(lock) {
-                if (socket === opened) socket = null
-                if (thread === Thread.currentThread()) thread = null
-            }
-            return
-        }
+        val worker = Thread.currentThread()
+        var opened: DatagramSocket? = null
+        var failure: Throwable? = null
         try {
+            val candidate = socketOpener()
+            opened = candidate
+            try {
+                candidate.reuseAddress = true
+                candidate.bind(InetSocketAddress(this@DesktopDiscovery.port))
+                candidate.broadcast = true
+                candidate.soTimeout = 300
+            } catch (error: Exception) {
+                failure = error
+                return
+            }
+            val installed = synchronized(lock) {
+                if (closed) false else {
+                    socket = candidate
+                    true
+                }
+            }
+            if (!installed) return
             val buffer = ByteArray(DESKTOP_MAX_BEACON_BYTES)
-            while (!closed && !opened.isClosed) {
+            while (!closed && !candidate.isClosed) {
                 try {
                     val packet = DatagramPacket(buffer, buffer.size)
-                    opened.receive(packet)
+                    candidate.receive(packet)
                     if (closed) break
                     val raw = packet.data.copyOfRange(packet.offset, packet.offset + packet.length)
                     val beacon = DesktopLan.parseBeacon(raw, packet.address, allowLoopback) ?: continue
@@ -589,18 +608,23 @@ internal class DesktopDiscovery(
                     if (!closed) onBeacon(beacon)
                 } catch (_: SocketTimeoutException) {
                     continue
-                } catch (_: IOException) {
+                } catch (error: IOException) {
+                    if (!closed) failure = error
                     break
                 } catch (_: RuntimeException) {
                     continue
                 }
             }
+        } catch (error: Throwable) {
+            if (!closed) failure = error
         } finally {
-            runCatching { opened.close() }
+            runCatching { opened?.close() }
             synchronized(lock) {
                 if (socket === opened) socket = null
-                if (thread === Thread.currentThread()) thread = null
+                if (thread === worker) thread = null
             }
+            val report = failure
+            if (report != null && !closed) runCatching { onUnavailable(report) }
         }
     }
 
@@ -609,6 +633,7 @@ internal class DesktopDiscovery(
             closed = true
             val s = socket
             socket = null
+            thread = null
             s
         }
         runCatching { current?.close() }
@@ -616,14 +641,16 @@ internal class DesktopDiscovery(
 
     /** Test/background helper: close and wait for the discovery thread to exit. */
     fun closeAndJoin(timeoutMs: Long = 600) {
-        val current = synchronized(lock) {
+        val current: DatagramSocket?
+        val worker: Thread?
+        synchronized(lock) {
             closed = true
-            val s = socket
+            current = socket
             socket = null
-            s
+            worker = thread
+            thread = null
         }
         runCatching { current?.close() }
-        val worker = synchronized(lock) { thread }
         if (worker != null && worker !== Thread.currentThread()) {
             runCatching { worker.join(timeoutMs) }
         }

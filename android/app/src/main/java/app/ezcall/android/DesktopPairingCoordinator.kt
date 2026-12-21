@@ -11,7 +11,13 @@ internal data class DiscoveredDesktop(val beacon: DesktopBeacon, val lastSeenMs:
 
 internal enum class DesktopPairingTestResult { NONE, OK, FAILED, OFFLINE }
 
-internal enum class DesktopPairingNotice { NONE, FORGOTTEN, FORGET_FAILED, CANCELLED }
+internal enum class DesktopPairingNotice {
+    NONE,
+    FORGOTTEN,
+    FORGET_FAILED,
+    FORGET_KEY_CLEANUP_FAILED,
+    CANCELLED
+}
 
 /**
  * Process-retained pairing state: attempt limiter, selection, discovery cache,
@@ -88,16 +94,23 @@ internal class DesktopPairingCoordinator(
     private var operationGeneration = 0L
     private var activeConnection: DesktopSessionConnection? = null
     private var testAttempt = 0L
+    private var activeTestAttempt: Long? = null
     private var discovery: DesktopDiscovery? = null
     private var discoveryGeneration = 0L
 
     init {
-        executor.execute {
+        val loadTask = Runnable {
             val loaded = runCatching { store.load() }.getOrNull()
             synchronized(lock) {
                 pairedRecord = loaded
                 loadComplete = true
             }
+            notifyListeners(coalesce = false)
+        }
+        try {
+            executor.execute(loadTask)
+        } catch (_: Throwable) {
+            synchronized(lock) { loadComplete = true }
             notifyListeners(coalesce = false)
         }
     }
@@ -227,7 +240,7 @@ internal class DesktopPairingCoordinator(
         block: (DesktopPairingCancellation, (DesktopPairingStage) -> Unit) -> DesktopPairingResult
     ): Boolean {
         val operation = synchronized(lock) {
-            if (activeOperation != null || pairingBusy || forgetBusy) return false
+            if (activeOperation != null || pairingBusy || testBusy || forgetBusy) return false
             val generation = ++operationGeneration
             val cancellation = DesktopPairingCancellation()
             ActiveOperation(generation, endpointKey, peerName, cancellation).also {
@@ -240,27 +253,50 @@ internal class DesktopPairingCoordinator(
             }
         }
         notifyListeners(coalesce = false)
-        executor.execute {
-            try {
-                val result = block(operation.cancellation) { newStage ->
-                    post {
-                        val active = synchronized(lock) {
-                            if (activeOperation?.generation == operation.generation) {
-                                stage = newStage
-                                true
-                            } else false
+        var submissionError: Throwable? = null
+        val submitted = try {
+            executor.execute {
+                try {
+                    val result = block(operation.cancellation) { newStage ->
+                        post {
+                            val active = synchronized(lock) {
+                                if (activeOperation?.generation == operation.generation) {
+                                    stage = newStage
+                                    true
+                                } else false
+                            }
+                            if (active) notifyListeners(coalesce = false)
                         }
-                        if (active) notifyListeners(coalesce = false)
                     }
+                    completeOperation(operation, result)
+                } catch (error: Throwable) {
+                    val mapped = if (error is DesktopPairingException) error else
+                        DesktopPairingException(DesktopPairingError.IO_ERROR, cause = error)
+                    failOperation(operation, mapped)
+                } finally {
+                    onFinally()
                 }
-                completeOperation(operation, result)
-            } catch (error: Throwable) {
-                val mapped = if (error is DesktopPairingException) error else
-                    DesktopPairingException(DesktopPairingError.IO_ERROR, cause = error)
-                failOperation(operation, mapped)
-            } finally {
-                onFinally()
             }
+            true
+        } catch (error: Throwable) {
+            submissionError = error
+            false
+        }
+        if (!submitted) {
+            val rolledBack = synchronized(lock) {
+                if (activeOperation?.generation == operation.generation) {
+                    activeOperation = null
+                    pairingBusy = false
+                    stage = null
+                    lastError = DesktopPairingException(DesktopPairingError.IO_ERROR, cause = submissionError)
+                    lastErrorEndpointKey = endpointKey
+                    true
+                } else false
+            }
+            operation.cancellation.cancel()
+            onFinally()
+            if (rolledBack) notifyListeners(coalesce = false)
+            return false
         }
         return true
     }
@@ -281,6 +317,8 @@ internal class DesktopPairingCoordinator(
             val old = activeConnection
             activeConnection = result.connection
             testAttempt++
+            activeTestAttempt = null
+            testBusy = false
             old
         }
         runCatching { previous?.close() }
@@ -350,10 +388,12 @@ internal class DesktopPairingCoordinator(
             if (current == null) {
                 testResult = DesktopPairingTestResult.OFFLINE
                 testBusy = false
+                activeTestAttempt = null
                 null
             } else {
                 val attempt = ++testAttempt
                 testBusy = true
+                activeTestAttempt = attempt
                 testResult = DesktopPairingTestResult.NONE
                 current to attempt
             }
@@ -364,24 +404,49 @@ internal class DesktopPairingCoordinator(
         }
         val (connection, attempt) = started
         notifyListeners(coalesce = false)
-        executor.execute {
-            val ok = runCatching { connection.ping() }.isSuccess
-            var clearConnection = false
-            val current = synchronized(lock) {
-                if (testAttempt != attempt || activeConnection !== connection) null else {
-                    testBusy = false
-                    if (ok) {
-                        testResult = DesktopPairingTestResult.OK
-                    } else {
-                        testResult = DesktopPairingTestResult.FAILED
-                        activeConnection = null
-                        clearConnection = true
+        val submitted = try {
+            executor.execute {
+                val ok = runCatching { connection.ping() }.isSuccess
+                var clearConnection = false
+                val changed = synchronized(lock) {
+                    var updated = false
+                    if (activeTestAttempt == attempt) {
+                        activeTestAttempt = null
+                        testBusy = false
+                        updated = true
+                        if (testAttempt == attempt && activeConnection === connection) {
+                            if (ok) {
+                                testResult = DesktopPairingTestResult.OK
+                            } else {
+                                testResult = DesktopPairingTestResult.FAILED
+                                activeConnection = null
+                                clearConnection = true
+                            }
+                        }
+                    } else if (testBusy && activeTestAttempt == null) {
+                        // Stale callback when no newer test owns the busy flag.
+                        testBusy = false
+                        updated = true
                     }
-                    true
+                    updated
                 }
+                if (clearConnection) runCatching { connection.close() }
+                if (changed) notifyListeners(coalesce = false)
             }
-            if (clearConnection) runCatching { connection.close() }
-            if (current != null) notifyListeners(coalesce = false)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+        if (!submitted) {
+            val rolledBack = synchronized(lock) {
+                if (activeTestAttempt == attempt) {
+                    activeTestAttempt = null
+                    testBusy = false
+                    testResult = DesktopPairingTestResult.FAILED
+                    true
+                } else false
+            }
+            if (rolledBack) notifyListeners(coalesce = false)
         }
     }
 
@@ -390,27 +455,56 @@ internal class DesktopPairingCoordinator(
             if (pairingBusy || testBusy || forgetBusy) return false
             forgetBusy = true
             testAttempt++
+            activeTestAttempt = null
             val current = activeConnection
             activeConnection = null
             current
         }
         notifyListeners(coalesce = false)
-        executor.execute {
-            runCatching { connection?.close() }
-            val cleared = runCatching { store.clear() }.getOrDefault(false)
-            synchronized(lock) {
-                forgetBusy = false
-                testBusy = false
-                testResult = DesktopPairingTestResult.NONE
-                if (cleared) {
-                    pairedRecord = null
-                    limiter.clear()
-                    notice = DesktopPairingNotice.FORGOTTEN
-                } else {
-                    notice = DesktopPairingNotice.FORGET_FAILED
+        val submitted = try {
+            executor.execute {
+                runCatching { connection?.close() }
+                val outcome = runCatching { store.clear() }.getOrDefault(
+                    DesktopPairingClearResult.RECORD_REMOVAL_FAILED
+                )
+                synchronized(lock) {
+                    forgetBusy = false
+                    testBusy = false
+                    activeTestAttempt = null
+                    testResult = DesktopPairingTestResult.NONE
+                    when (outcome) {
+                        DesktopPairingClearResult.CLEARED -> {
+                            pairedRecord = null
+                            limiter.clear()
+                            notice = DesktopPairingNotice.FORGOTTEN
+                        }
+                        DesktopPairingClearResult.KEY_CLEANUP_FAILED -> {
+                            pairedRecord = null
+                            limiter.clear()
+                            notice = DesktopPairingNotice.FORGET_KEY_CLEANUP_FAILED
+                        }
+                        DesktopPairingClearResult.RECORD_REMOVAL_FAILED -> {
+                            notice = DesktopPairingNotice.FORGET_FAILED
+                        }
+                    }
                 }
+                notifyListeners(coalesce = false)
             }
-            notifyListeners(coalesce = false)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+        if (!submitted) {
+            val rolledBack = synchronized(lock) {
+                if (forgetBusy) {
+                    forgetBusy = false
+                    if (activeConnection == null && connection != null) activeConnection = connection
+                    notice = DesktopPairingNotice.FORGET_FAILED
+                    true
+                } else false
+            }
+            if (rolledBack) notifyListeners(coalesce = false)
+            return false
         }
         return true
     }
@@ -429,26 +523,47 @@ internal class DesktopPairingCoordinator(
                     if (current) addBeacon(beacon)
                 },
                 {
-                    post {
-                        val current = synchronized(lock) {
-                            if (discoveryGeneration != generation) false else {
-                                discovery = null
-                                discoveryActive = false
-                                discoveryUnavailable = true
-                                manualExpanded = true
-                                discoveryGeneration++
-                                true
-                            }
+                    val failed = synchronized(lock) {
+                        if (discoveryGeneration != generation) null else {
+                            val current = discovery
+                            discovery = null
+                            discoveryActive = false
+                            discoveryUnavailable = true
+                            manualExpanded = true
+                            discoveryGeneration++
+                            current
                         }
-                        if (current) notifyListeners(coalesce = false)
+                    }
+                    if (failed != null) {
+                        runCatching { failed.close() }
+                        post { notifyListeners(coalesce = false) }
                     }
                 }
             )
             discovery = created
             discoveryActive = true
         }
-        discoveryExecutor.execute { runCatching { created.start() } }
-        notifyListeners(coalesce = false)
+        val submitted = try {
+            discoveryExecutor.execute { runCatching { created.start() } }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+        if (!submitted) {
+            val rolledBack = synchronized(lock) {
+                if (discovery === created) {
+                    discovery = null
+                    discoveryActive = false
+                    discoveryUnavailable = true
+                    discoveryGeneration++
+                    true
+                } else false
+            }
+            runCatching { created.close() }
+            if (rolledBack) notifyListeners(coalesce = false)
+        } else {
+            notifyListeners(coalesce = false)
+        }
     }
 
     fun stopDiscovery() {
@@ -460,7 +575,13 @@ internal class DesktopPairingCoordinator(
             current
         }
         if (old != null) {
-            discoveryExecutor.execute { runCatching { old.closeAndJoin(500) } }
+            val submitted = try {
+                discoveryExecutor.execute { runCatching { old.closeAndJoin(500) } }
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            if (!submitted) runCatching { old.close() }
         }
     }
 
@@ -506,10 +627,16 @@ internal class DesktopPairingCoordinator(
         synchronized(lock) {
             operation = activeOperation
             activeOperation = null
+            pairingBusy = false
+            stage = null
+            testBusy = false
+            activeTestAttempt = null
+            forgetBusy = false
             connection = activeConnection
             activeConnection = null
             oldDiscovery = discovery
             discovery = null
+            discoveryActive = false
             discoveryGeneration++
             listeners.clear()
         }

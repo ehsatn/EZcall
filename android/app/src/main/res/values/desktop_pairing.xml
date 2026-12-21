@@ -20,6 +20,7 @@
     <string name="desktop_keep">Cancel</string>
     <string name="desktop_forgotten">Desktop pairing removed.</string>
     <string name="desktop_forget_failed">Couldn’t remove the saved desktop pairing. Try again.</string>
+    <string name="desktop_key_cleanup_failed">Desktop pairing was removed, but its encryption key could not be cleaned up.</string>
     <string name="desktop_cancelled">Pairing cancelled.</string>
     <string name="desktop_cancel">Cancel</string>
 

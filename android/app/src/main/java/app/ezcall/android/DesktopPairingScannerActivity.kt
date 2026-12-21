@@ -24,9 +24,22 @@ import com.google.android.material.button.MaterialButton
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal class DesktopScanResultGate {
+    private val claimed = AtomicBoolean(false)
+
+    fun isClaimed(): Boolean = claimed.get()
+    fun tryClaim(): Boolean = claimed.compareAndSet(false, true)
+    fun release() {
+        claimed.set(false)
+    }
+    fun close() {
+        claimed.set(true)
+    }
+}
+
 internal class DesktopPairingScannerActivity : AppCompatActivity() {
     private val frames = Executors.newSingleThreadExecutor()
-    private val resultClaimed = AtomicBoolean(false)
+    private val resultGate = DesktopScanResultGate()
     private val analysis = ImageAnalysis.Builder()
         .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
         .build()
@@ -78,7 +91,7 @@ internal class DesktopPairingScannerActivity : AppCompatActivity() {
         analysis.setAnalyzer(frames) { image ->
             var secret: ByteArray? = null
             try {
-                if (!resultClaimed.get()) {
+                if (!resultGate.isClaimed()) {
                     val luma = image.planes[0]
                     secret = decodeDesktopQrLuma(luma.buffer, image.width, image.height, luma.rowStride)
                 }
@@ -89,20 +102,28 @@ internal class DesktopPairingScannerActivity : AppCompatActivity() {
                 runCatching { image.close() }
             }
             val candidate = secret ?: return@setAnalyzer
-            if (!resultClaimed.compareAndSet(false, true)) {
+            if (!resultGate.tryClaim()) {
                 candidate.fill(0)
                 return@setAnalyzer
             }
             runOnUiThread {
-                if (!resultClaimed.get() || isFinishing || isDestroyed ||
-                    !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                if (isDestroyed || !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                     candidate.fill(0)
+                    if (isDestroyed) resultGate.close() else resultGate.release()
+                } else if (isFinishing) {
+                    candidate.fill(0)
+                    resultGate.release()
                 } else {
-                    runCatching {
+                    val delivered = runCatching {
                         analysis.clearAnalyzer()
                         setResult(RESULT_OK, Intent().putExtra(EXTRA_SECRET, candidate))
                         finish()
-                    }.onFailure { candidate.fill(0) }
+                        true
+                    }.getOrDefault(false)
+                    if (!delivered) {
+                        candidate.fill(0)
+                        if (isDestroyed) resultGate.close() else resultGate.release()
+                    }
                 }
             }
         }
@@ -132,7 +153,7 @@ internal class DesktopPairingScannerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        resultClaimed.set(true)
+        resultGate.close()
         analysis.clearAnalyzer()
         super.onDestroy()
         frames.shutdownNow()

@@ -36,22 +36,37 @@ class DesktopPairingVaultTest {
         }
     }
 
+    private class KeyInvalidatedException : IllegalStateException("key invalidated")
+
     private class FakeCipher : DesktopPairingCipher {
         private var key: SecretKey = newKey()
         var invalidated = false
         var failReset = false
         var failEncryptOnce = false
+        var failEncryptInvalidatedOnce = false
+        var failEncryptAfterInvalidatedReset = false
+        private var failPendingRetry = false
         var resets = 0
         var encrypts = 0
 
         private fun newKey(): SecretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
 
+        override fun isKeyInvalidated(error: Throwable): Boolean = error is KeyInvalidatedException
+
         override fun encrypt(plaintext: ByteArray, aad: ByteArray): String {
             encrypts++
             if (failEncryptOnce) {
                 failEncryptOnce = false
-                invalidated = true
-                throw IllegalStateException("key invalidated")
+                throw IllegalStateException("transient encrypt failure")
+            }
+            if (failEncryptInvalidatedOnce) {
+                failEncryptInvalidatedOnce = false
+                failPendingRetry = failEncryptAfterInvalidatedReset
+                throw KeyInvalidatedException()
+            }
+            if (failPendingRetry) {
+                failPendingRetry = false
+                throw IllegalStateException("retry failed")
             }
             if (invalidated) throw IllegalStateException("key invalidated")
             val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
@@ -92,7 +107,7 @@ class DesktopPairingVaultTest {
         assertFalse(kv.values.values.first().contains(String(secret)))
 
         // Tamper each AAD-bound field in the JSON document.
-        for (field in listOf("version", "name", "endpoint", "peer")) {
+        for (field in listOf("version", "name", "endpoint", "peer", "pairedAt")) {
             val copy = MemoryKeyValue()
             val cipher = FakeCipher()
             val v = DesktopPairingVault(copy, cipher)
@@ -103,6 +118,7 @@ class DesktopPairingVaultTest {
                 "name" -> obj.put("name", "Evil Desktop")
                 "endpoint" -> obj.put("endpoint", "192.168.1.21:45678")
                 "peer" -> obj.put("peer", "Evil Phone")
+                "pairedAt" -> obj.put("pairedAt", 9999L)
             }
             copy.values["record"] = obj.toString()
             assertNull(field, v.load())
@@ -140,15 +156,91 @@ class DesktopPairingVaultTest {
     }
 
     @Test
-    fun encryptFailureResetsAliasAndRetriesOnce() {
+    fun keyInvalidationResetsAliasAndRetriesOnce() {
         val kv = MemoryKeyValue()
         val cipher = FakeCipher()
         val vault = DesktopPairingVault(kv, cipher)
-        cipher.failEncryptOnce = true
+        cipher.failEncryptInvalidatedOnce = true
         val record = DesktopPairedRecord("EZcall Desktop", endpoint, 1234L, "Pixel 9")
         vault.save(record, secret)
         assertEquals(1, cipher.resets)
         assertEquals(record, vault.load())
+    }
+
+    @Test
+    fun transientEncryptFailurePreservesPreviousRecordAndAlias() {
+        val kv = MemoryKeyValue()
+        val cipher = FakeCipher()
+        val vault = DesktopPairingVault(kv, cipher)
+        val old = DesktopPairedRecord("EZcall Desktop", endpoint, 1234L, "Pixel 9")
+        vault.save(old, secret)
+        val previousDoc = kv.values["record"]
+        val previousResets = cipher.resets
+        cipher.failEncryptOnce = true
+        assertThrows(IllegalStateException::class.java) {
+            vault.save(DesktopPairedRecord("New Desktop", endpoint, 9999L, "Pixel 9"), ByteArray(32) { 7 })
+        }
+        assertEquals(previousResets, cipher.resets)
+        assertEquals(previousDoc, kv.values["record"])
+        assertEquals(old, vault.load())
+    }
+
+    @Test
+    fun failedRetryOrPutAfterKeyInvalidationPreservesPreviousPreferenceDocument() {
+        val record = DesktopPairedRecord("EZcall Desktop", endpoint, 1234L, "Pixel 9")
+
+        // Known invalidation rotates the alias, then the retry fails. The stored
+        // preference document is left untouched rather than removed.
+        run {
+            val kv = MemoryKeyValue()
+            val cipher = FakeCipher()
+            val vault = DesktopPairingVault(kv, cipher)
+            vault.save(record, secret)
+            val previousDoc = kv.values["record"]
+            cipher.failEncryptInvalidatedOnce = true
+            cipher.failEncryptAfterInvalidatedReset = true
+            val resetsBeforeRetryFailure = cipher.resets
+            assertThrows(IllegalStateException::class.java) {
+                vault.save(DesktopPairedRecord("New Desktop", endpoint, 9999L, "Pixel 9"), ByteArray(32) { 7 })
+            }
+            assertEquals(resetsBeforeRetryFailure + 1, cipher.resets)
+            assertEquals(previousDoc, kv.values["record"])
+        }
+
+        // Invalidated retry succeeds but the preference put fails; old document stays.
+        run {
+            val kv = MemoryKeyValue()
+            val cipher = FakeCipher()
+            val vault = DesktopPairingVault(kv, cipher)
+            vault.save(record, secret)
+            val previousDoc = kv.values["record"]
+            cipher.failEncryptInvalidatedOnce = true
+            kv.failPut = true
+            assertThrows(IllegalStateException::class.java) {
+                vault.save(DesktopPairedRecord("New Desktop", endpoint, 9999L, "Pixel 9"), ByteArray(32) { 7 })
+            }
+            assertEquals(previousDoc, kv.values["record"])
+        }
+    }
+
+    @Test
+    fun failedKeyResetLeavesOldAliasAndRecordUsable() {
+        val kv = MemoryKeyValue()
+        val cipher = FakeCipher()
+        val vault = DesktopPairingVault(kv, cipher)
+        val old = DesktopPairedRecord("EZcall Desktop", endpoint, 1234L, "Pixel 9")
+        vault.save(old, secret)
+        val previousDoc = kv.values["record"]
+        cipher.failEncryptInvalidatedOnce = true
+        cipher.failReset = true
+        val resetsBefore = cipher.resets
+        assertThrows(KeyInvalidatedException::class.java) {
+            vault.save(DesktopPairedRecord("New Desktop", endpoint, 9999L, "Pixel 9"), ByteArray(32) { 7 })
+        }
+        assertEquals(resetsBefore + 1, cipher.resets)
+        assertEquals(previousDoc, kv.values["record"])
+        cipher.failReset = false
+        assertEquals(old, vault.load())
     }
 
     @Test
@@ -175,28 +267,37 @@ class DesktopPairingVaultTest {
         val vault = DesktopPairingVault(kv, cipher)
         val record = DesktopPairedRecord("EZcall Desktop", endpoint, 1234L, "Pixel 9")
         vault.save(record, secret)
+        val resetsBefore = cipher.resets
         kv.failRemove = true
-        assertFalse(vault.clear())
+        assertEquals(DesktopPairingClearResult.RECORD_REMOVAL_FAILED, vault.clear())
         assertNotNull(kv.values["record"])
+        assertEquals(resetsBefore, cipher.resets)
         kv.failRemove = false
+        assertEquals(record, vault.load())
+
         cipher.failReset = true
-        assertFalse(vault.clear())
+        assertEquals(DesktopPairingClearResult.KEY_CLEANUP_FAILED, vault.clear())
         assertNull(kv.values["record"])
+        assertNull(vault.load())
         cipher.failReset = false
         vault.save(record, secret)
-        assertTrue(vault.clear())
+        assertEquals(DesktopPairingClearResult.CLEARED, vault.clear())
         assertNull(kv.values["record"])
         assertNull(vault.load())
     }
 
     @Test
     fun aadIsCanonicalAndLengthDelimited() {
-        val a = DesktopPairingVault.associatedData(1, "ab", "c", "d")
-        val b = DesktopPairingVault.associatedData(1, "a", "bc", "d")
+        val a = DesktopPairingVault.associatedData(1, "ab", "c", "d", 5L)
+        val b = DesktopPairingVault.associatedData(1, "a", "bc", "d", 5L)
         assertFalse(a.contentEquals(b))
+        assertFalse(
+            DesktopPairingVault.associatedData(1, "ab", "c", "d", 5L)
+                .contentEquals(DesktopPairingVault.associatedData(1, "ab", "c", "d", 6L))
+        )
         assertArrayEquals(
-            DesktopPairingVault.associatedData(1, "ab", "c", "d"),
-            DesktopPairingVault.associatedData(1, "ab", "c", "d")
+            DesktopPairingVault.associatedData(1, "ab", "c", "d", 5L),
+            DesktopPairingVault.associatedData(1, "ab", "c", "d", 5L)
         )
     }
 }

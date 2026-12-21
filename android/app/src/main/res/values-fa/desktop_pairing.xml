@@ -20,6 +20,7 @@
     <string name="desktop_keep">انصراف</string>
     <string name="desktop_forgotten">جفت‌سازی دسکتاپ حذف شد.</string>
     <string name="desktop_forget_failed">حذف جفت‌سازی ذخیره‌شدهٔ دسکتاپ ممکن نشد. دوباره تلاش کنید.</string>
+    <string name="desktop_key_cleanup_failed">جفت‌سازی دسکتاپ حذف شد، اما کلید رمزگذاری آن پاک نشد.</string>
     <string name="desktop_cancelled">جفت‌سازی لغو شد.</string>
     <string name="desktop_cancel">لغو</string>
 

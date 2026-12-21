@@ -12,11 +12,17 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal enum class DesktopPairingClearResult {
+    CLEARED,
+    RECORD_REMOVAL_FAILED,
+    KEY_CLEANUP_FAILED
+}
+
 internal interface DesktopPairingRecordStore {
     fun load(): DesktopPairedRecord?
     fun save(record: DesktopPairedRecord, psk: ByteArray)
-    /** Returns true only when both the record removal and key cleanup succeeded. */
-    fun clear(): Boolean
+    /** Distinguishes failed record removal from failed encryption-key cleanup. */
+    fun clear(): DesktopPairingClearResult
 }
 
 internal interface DesktopPairingKeyValueStore {
@@ -32,6 +38,8 @@ internal interface DesktopPairingCipher {
     fun decrypt(encoded: String, aad: ByteArray): ByteArray
     /** Deletes the encryption alias. The next encrypt/decrypt creates a fresh key. */
     fun resetKey()
+    /** True only when the failure proves the existing alias is permanently unusable. */
+    fun isKeyInvalidated(error: Throwable): Boolean = false
 }
 
 /**
@@ -66,7 +74,7 @@ internal class DesktopPairingVault(
         val name = DesktopLan.sanitizePeerName(record.name, "EZcall Desktop")
         val endpoint = record.endpoint.key
         val peer = normalizePeer(record.peer)
-        val aad = associatedData(VERSION, name, endpoint, peer)
+        val aad = associatedData(VERSION, name, endpoint, peer, record.pairedAt)
         val encrypted = encryptOnce(psk, aad)
         val document = JSONObject()
             .put("version", VERSION)
@@ -79,17 +87,24 @@ internal class DesktopPairingVault(
         check(keyValue.put(KEY_RECORD, document)) { "Could not save desktop pairing" }
     }
 
-    fun clear(): Boolean {
-        val recordRemoved = keyValue.remove(KEY_RECORD)
+    fun clear(): DesktopPairingClearResult {
+        val recordRemoved = runCatching { keyValue.remove(KEY_RECORD) }.getOrDefault(false)
+        if (!recordRemoved) return DesktopPairingClearResult.RECORD_REMOVAL_FAILED
         val keyRemoved = runCatching { cipher.resetKey() }.isSuccess
-        return recordRemoved && keyRemoved
+        return if (keyRemoved) DesktopPairingClearResult.CLEARED
+        else DesktopPairingClearResult.KEY_CLEANUP_FAILED
     }
 
     private fun encryptOnce(plaintext: ByteArray, aad: ByteArray): String {
         return try {
             cipher.encrypt(plaintext, aad)
         } catch (first: Throwable) {
-            cipher.resetKey()
+            if (!cipher.isKeyInvalidated(first)) throw first
+            val reset = runCatching { cipher.resetKey() }
+            if (reset.isFailure) {
+                reset.exceptionOrNull()?.let { first.addSuppressed(it) }
+                throw first
+            }
             try {
                 cipher.encrypt(plaintext, aad)
             } catch (second: Throwable) {
@@ -127,7 +142,7 @@ internal class DesktopPairingVault(
         val peer = normalizePeer(obj.optString("peer"))
         val pairedAt = obj.optLong("pairedAt", 0L).takeIf { it > 0 } ?: return null
         val ciphertext = obj.optString("key").takeIf { it.isNotEmpty() } ?: return null
-        val aad = associatedData(VERSION, name, endpoint.key, peer)
+        val aad = associatedData(VERSION, name, endpoint.key, peer, pairedAt)
         return Parsed(DesktopPairedRecord(name, endpoint, pairedAt, peer), ciphertext, aad)
     }
 
@@ -139,13 +154,14 @@ internal class DesktopPairingVault(
         const val KEY_RECORD = "record"
         private const val AAD_PREFIX = "xcall-desktop-pair"
 
-        fun associatedData(version: Int, name: String, endpoint: String, peer: String): ByteArray {
+        fun associatedData(version: Int, name: String, endpoint: String, peer: String, pairedAt: Long): ByteArray {
             val text = buildString {
                 append(AAD_PREFIX).append('\n')
                 append("version=").append(version).append('\n')
                 append("name=").append(name.length).append(':').append(name).append('\n')
                 append("endpoint=").append(endpoint.length).append(':').append(endpoint).append('\n')
-                append("peer=").append(peer.length).append(':').append(peer)
+                append("peer=").append(peer.length).append(':').append(peer).append('\n')
+                append("pairedAt=").append(pairedAt)
             }
             return text.toByteArray(Charsets.UTF_8)
         }
@@ -159,7 +175,10 @@ internal class DesktopPairingVault(
  * or logged. Callers must invoke this off the main thread.
  */
 internal class DesktopPairingStore(context: Context) : DesktopPairingRecordStore {
-    private val preferences = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
+    private val preferences: SharedPreferences by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    }
     private val cipher = AndroidDesktopPairingCipher()
     private val vault by lazy {
         DesktopPairingVault(
@@ -176,11 +195,20 @@ internal class DesktopPairingStore(context: Context) : DesktopPairingRecordStore
 
     override fun load(): DesktopPairedRecord? = vault.load()
     override fun save(record: DesktopPairedRecord, psk: ByteArray) = vault.save(record, psk)
-    override fun clear(): Boolean = vault.clear()
+    override fun clear(): DesktopPairingClearResult = vault.clear()
 
     private class AndroidDesktopPairingCipher : DesktopPairingCipher {
         private val lock = Any()
         private var keyStore: KeyStore? = null
+
+        override fun isKeyInvalidated(error: Throwable): Boolean {
+            var cause: Throwable? = error
+            while (cause != null) {
+                if (cause is android.security.keystore.KeyPermanentlyInvalidatedException) return true
+                cause = cause.cause
+            }
+            return false
+        }
 
         private fun store(): KeyStore = keyStore ?: KeyStore.getInstance("AndroidKeyStore").apply {
             load(null)

@@ -428,11 +428,14 @@ internal class DesktopPairingActivity : AppCompatActivity() {
             error != null -> errorMessage(error)
             notice == DesktopPairingNotice.FORGOTTEN -> getString(R.string.desktop_forgotten)
             notice == DesktopPairingNotice.FORGET_FAILED -> getString(R.string.desktop_forget_failed)
+            notice == DesktopPairingNotice.FORGET_KEY_CLEANUP_FAILED ->
+                getString(R.string.desktop_key_cleanup_failed)
             notice == DesktopPairingNotice.CANCELLED -> getString(R.string.desktop_cancelled)
             else -> null
         }
         val isError = localStatusError != null || error != null ||
-            notice == DesktopPairingNotice.FORGET_FAILED
+            notice == DesktopPairingNotice.FORGET_FAILED ||
+            notice == DesktopPairingNotice.FORGET_KEY_CLEANUP_FAILED
         statusCard.visibility = if (message == null && !busy) View.GONE else View.VISIBLE
         statusSpinner.visibility = if (busy) View.VISIBLE else View.GONE
         cancelButton.visibility = if (coordinator.pairingBusy) View.VISIBLE else View.GONE

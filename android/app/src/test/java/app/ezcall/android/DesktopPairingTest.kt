@@ -12,12 +12,18 @@ import org.junit.Test
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.EOFException
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketAddress
+import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -102,6 +108,46 @@ class DesktopPairingTest {
         limiter.clear()
         assertEquals(5, limiter.remaining(second))
         assertFalse(limiter.locked(second))
+    }
+
+    @Test
+    fun attemptLimiterIsBoundedAndPreservesTrackedBudgets() {
+        val limiter = DesktopAttemptLimiter(maxAttempts = 5, maxTrackedEndpoints = 3)
+        limiter.begin("a")
+        limiter.recordFailure("a")
+        limiter.recordFailure("a")
+        limiter.begin("b")
+        limiter.recordFailure("b")
+        limiter.begin("c") // zero-budget entry
+        // Adding a fourth endpoint evicts the tracked zero-budget entry, not used budgets.
+        limiter.begin("d")
+        assertEquals(3, limiter.remaining("a"))
+        assertEquals(4, limiter.remaining("b"))
+        assertEquals(5, limiter.remaining("c"))
+        assertEquals(5, limiter.remaining("d"))
+
+        limiter.markLocked("b")
+        repeat(20) { index ->
+            limiter.begin("extra-$index")
+            assertTrue(limiter.locked("b"))
+            assertEquals(3, limiter.remaining("a"))
+        }
+        // A locked endpoint's state is keyed and preserved while zero entries cycle.
+        assertEquals(0, limiter.remaining("b"))
+    }
+
+    @Test
+    fun scannerResultGateReopensAfterDiscardAndStaysClosedAfterDelivery() {
+        val gate = DesktopScanResultGate()
+        assertFalse(gate.isClaimed())
+        assertTrue(gate.tryClaim())
+        assertFalse(gate.tryClaim())
+        gate.release()
+        assertFalse(gate.isClaimed())
+        assertTrue(gate.tryClaim())
+        gate.close()
+        assertTrue(gate.isClaimed())
+        assertFalse(gate.tryClaim())
     }
 
     @Test
@@ -613,6 +659,210 @@ class DesktopPairingTest {
         assertTrue(DesktopLan.validatePeerId(beacon.name))
     }
 
+    private class ScriptedWriteSocket(
+        private val flushStarted: CountDownLatch? = null,
+        private val releaseFlush: CountDownLatch? = null,
+        private val blockFlush: Boolean = false
+    ) : Socket() {
+        private val output = object : OutputStream() {
+            override fun write(b: Int) {}
+            override fun write(b: ByteArray, off: Int, len: Int) {}
+            override fun flush() {
+                if (blockFlush) {
+                    flushStarted?.countDown()
+                    releaseFlush?.await(5, TimeUnit.SECONDS)
+                }
+            }
+        }
+
+        override fun getInputStream(): InputStream = InputStream.nullInputStream()
+        override fun getOutputStream(): OutputStream = output
+        override fun setSoTimeout(timeout: Int) {}
+        override fun getSoTimeout(): Int = 0
+    }
+
+    @Test(timeout = 10_000)
+    fun writeWatchdogDoesNotCloseSocketAfterSuccessfulWrite() {
+        val flushStarted = CountDownLatch(1)
+        val releaseFlush = CountDownLatch(1)
+        val socket = ScriptedWriteSocket(flushStarted, releaseFlush, blockFlush = true)
+        val scheduled = AtomicReference<Runnable?>()
+        val channel = FrameChannel(socket) { task, _ ->
+            scheduled.set(task)
+            CompletableFuture<Void>()
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        val result = AtomicReference<Result<Unit>?>()
+        val writer = Thread {
+            result.set(runCatching { channel.writeFrame(byteArrayOf(1, 2, 3), deadline) })
+        }.apply { isDaemon = true; start() }
+        assertTrue(flushStarted.await(2, TimeUnit.SECONDS))
+        releaseFlush.countDown()
+        writer.join(3_000)
+        assertFalse(writer.isAlive)
+        assertTrue(result.get()?.isSuccess == true)
+        val watchdog = scheduled.get()
+        assertNotNull(watchdog)
+        val closeThread = Thread { watchdog!!.run() }.apply { isDaemon = true; start() }
+        closeThread.join(2_000)
+        assertFalse(socket.isClosed)
+        channel.close()
+        assertTrue(socket.isClosed)
+    }
+
+    @Test(timeout = 10_000)
+    fun writeWatchdogWinningBeforeCompletionClosesSocketAndTimesOut() {
+        val flushStarted = CountDownLatch(1)
+        val releaseFlush = CountDownLatch(1)
+        val socket = ScriptedWriteSocket(flushStarted, releaseFlush, blockFlush = true)
+        val scheduled = AtomicReference<Runnable?>()
+        val channel = FrameChannel(socket) { task, _ ->
+            scheduled.set(task)
+            CompletableFuture<Void>()
+        }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        val result = AtomicReference<Result<Unit>?>()
+        val writer = Thread {
+            result.set(runCatching { channel.writeFrame(byteArrayOf(1, 2, 3), deadline) })
+        }.apply { isDaemon = true; start() }
+        assertTrue(flushStarted.await(2, TimeUnit.SECONDS))
+        val watchdog = scheduled.get()
+        assertNotNull(watchdog)
+        val watchdogThread = Thread { watchdog!!.run() }.apply { isDaemon = true; start() }
+        watchdogThread.join(2_000)
+        assertTrue(socket.isClosed)
+        releaseFlush.countDown()
+        writer.join(3_000)
+        assertFalse(writer.isAlive)
+        val failure = result.get()?.exceptionOrNull()
+        assertTrue(failure is DesktopPairingException)
+        assertEquals(DesktopPairingError.TIMEOUT, (failure as DesktopPairingException).error)
+    }
+
+    @Test(timeout = 15_000)
+    fun writeWatchdogRaceNeverReturnsSuccessWithClosedSocket() {
+        repeat(80) {
+            val flushStarted = CountDownLatch(1)
+            val releaseFlush = CountDownLatch(1)
+            val socket = ScriptedWriteSocket(flushStarted, releaseFlush, blockFlush = true)
+            val scheduled = AtomicReference<Runnable?>()
+            val channel = FrameChannel(socket) { task, _ ->
+                scheduled.set(task)
+                CompletableFuture<Void>()
+            }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            val result = AtomicReference<Result<Unit>?>()
+            val writer = Thread {
+                result.set(runCatching { channel.writeFrame(byteArrayOf(1, 2, 3), deadline) })
+            }.apply { isDaemon = true; start() }
+            assertTrue(flushStarted.await(2, TimeUnit.SECONDS))
+            val watchdog = Thread { scheduled.get()?.run() }.apply { isDaemon = true; start() }
+            releaseFlush.countDown()
+            watchdog.join(2_000)
+            writer.join(3_000)
+            assertFalse(writer.isAlive)
+            if (result.get()?.isSuccess == true) {
+                assertFalse("successful write must leave socket open", socket.isClosed)
+            }
+            channel.close()
+        }
+    }
+
+    private class ScriptedDatagramSocket(
+        private val bindError: SocketException? = null,
+        private val receiveError: IOException? = null,
+        private val sleepOnReceiveMs: Long = 0L
+    ) : DatagramSocket(null as SocketAddress?) {
+        @Volatile var closedByOwner = false
+
+        override fun bind(bindaddr: SocketAddress?) {
+            if (bindError != null) throw bindError
+        }
+
+        override fun getLocalPort(): Int = 45678
+
+        override fun receive(p: DatagramPacket) {
+            if (receiveError != null) throw receiveError
+            if (sleepOnReceiveMs > 0L) Thread.sleep(sleepOnReceiveMs)
+        }
+
+        override fun setBroadcast(on: Boolean) {}
+        override fun setSoTimeout(timeout: Int) {}
+        override fun setReuseAddress(on: Boolean) {}
+
+        override fun close() {
+            closedByOwner = true
+            super.close()
+        }
+    }
+
+    @Test(timeout = 8_000)
+    fun discoverySocketSetupAndReceiveErrorsCloseSocketAndReportUnavailable() {
+        val bindFailure = SocketException("bind failed")
+        val bindSocket = ScriptedDatagramSocket(bindError = bindFailure)
+        val bindReported = AtomicReference<Throwable?>()
+        val bindLatch = CountDownLatch(1)
+        val bindDiscovery = DesktopDiscovery(
+            port = 0,
+            allowLoopback = true,
+            onBeacon = {},
+            onUnavailable = {
+                bindReported.set(it)
+                bindLatch.countDown()
+            },
+            socketOpener = { bindSocket }
+        )
+        bindDiscovery.start()
+        assertTrue(bindLatch.await(2, TimeUnit.SECONDS))
+        assertEquals(bindFailure, bindReported.get())
+        assertTrue(bindSocket.closedByOwner)
+        assertEquals(-1, bindDiscovery.boundPort)
+        bindDiscovery.closeAndJoin(500)
+
+        val receiveFailure = IOException("receive failed")
+        val receiveSocket = ScriptedDatagramSocket(receiveError = receiveFailure)
+        val receiveReported = AtomicReference<Throwable?>()
+        val receiveLatch = CountDownLatch(1)
+        val receiveDiscovery = DesktopDiscovery(
+            port = 0,
+            allowLoopback = true,
+            onBeacon = {},
+            onUnavailable = {
+                receiveReported.set(it)
+                receiveLatch.countDown()
+            },
+            socketOpener = { receiveSocket }
+        )
+        receiveDiscovery.start()
+        assertTrue(receiveLatch.await(2, TimeUnit.SECONDS))
+        assertEquals(receiveFailure, receiveReported.get())
+        assertTrue(receiveSocket.closedByOwner)
+        assertEquals(-1, receiveDiscovery.boundPort)
+        receiveDiscovery.closeAndJoin(500)
+    }
+
+    @Test(timeout = 8_000)
+    fun discoveryCloseAndJoinClearsThreadFieldEvenWhenJoinTimesOut() {
+        val socket = ScriptedDatagramSocket(sleepOnReceiveMs = 1_000L)
+        val discovery = DesktopDiscovery(
+            port = 0,
+            allowLoopback = true,
+            onBeacon = {},
+            socketOpener = { socket }
+        )
+        discovery.start()
+        val boundDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (discovery.boundPort !in 1..65535 && System.nanoTime() < boundDeadline) Thread.sleep(10)
+        assertTrue(discovery.boundPort in 1..65535)
+        val started = System.nanoTime()
+        discovery.closeAndJoin(50)
+        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 800)
+        assertEquals(-1, discovery.boundPort)
+        val field = DesktopDiscovery::class.java.getDeclaredField("thread").apply { isAccessible = true }
+        assertNull(field.get(discovery))
+        assertTrue(socket.closedByOwner)
+    }
+
     @Test(timeout = 10_000)
     fun stalledReceiverWriteTimesOutAndClosesBounds() {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
@@ -824,7 +1074,8 @@ class DesktopPairingTest {
         val scanner = source("src/main/java/app/ezcall/android/DesktopPairingScannerActivity.kt")
         assertNotNull(scanner)
         assertTrue(scanner!!.contains("FLAG_SECURE"))
-        assertTrue(scanner.contains("resultClaimed"))
+        assertTrue(scanner.contains("DesktopScanResultGate"))
+        assertTrue(scanner.contains("resultGate.release()"))
         assertTrue(scanner.contains("R.string.s_ui_back"))
         val activity = source("src/main/java/app/ezcall/android/DesktopPairingActivity.kt")
         assertNotNull(activity)

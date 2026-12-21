@@ -295,19 +295,43 @@ internal object DesktopLan {
  * Client-side UX throttle, keyed by desktop endpoint (host:port). Rotating the
  * discovery/PAKE nonce does not reset a budget. This is not the security
  * boundary: the desktop pairing window enforces the real five-attempt lockout.
- * Callers reset an endpoint only after an explicit fresh pairing window/new
- * code or a successful pairing.
+ * The coordinator resets one endpoint after a successful pairing and clears all
+ * budgets when forgetting the desktop; a new desktop code/window does not
+ * automatically reset the local budget.
  */
-internal class DesktopAttemptLimiter(private val maxAttempts: Int = DESKTOP_MAX_CODE_ATTEMPTS) {
-    private val failuresByEndpoint = mutableMapOf<String, Int>()
+internal class DesktopAttemptLimiter(
+    private val maxAttempts: Int = DESKTOP_MAX_CODE_ATTEMPTS,
+    private val maxTrackedEndpoints: Int = 128
+) {
+    init {
+        require(maxTrackedEndpoints >= 1)
+    }
+
+    private val failuresByEndpoint = object : LinkedHashMap<String, Int>(16, 0.75f, true) {}
+
     private var lastEndpoint: String? = null
 
     val max: Int get() = maxAttempts
 
+    private fun track(endpointKey: String) {
+        if (failuresByEndpoint.containsKey(endpointKey)) {
+            // Access-order touch keeps recently used endpoints in the bounded map.
+            failuresByEndpoint[endpointKey]
+            return
+        }
+        if (failuresByEndpoint.size >= maxTrackedEndpoints) {
+            // Prefer evicting an untouched/new endpoint over one with consumed budget.
+            val zeroKey = failuresByEndpoint.entries.firstOrNull { it.value == 0 }?.key
+            val evict = zeroKey ?: failuresByEndpoint.entries.firstOrNull()?.key
+            if (evict != null) failuresByEndpoint.remove(evict)
+        }
+        failuresByEndpoint[endpointKey] = 0
+    }
+
     @Synchronized
     fun begin(endpointKey: String) {
         lastEndpoint = endpointKey
-        if (!failuresByEndpoint.containsKey(endpointKey)) failuresByEndpoint[endpointKey] = 0
+        track(endpointKey)
     }
 
     @Synchronized
@@ -325,6 +349,7 @@ internal class DesktopAttemptLimiter(private val maxAttempts: Int = DESKTOP_MAX_
     @Synchronized
     fun recordFailure(endpointKey: String? = null): Int {
         val key = endpointKey ?: lastEndpoint ?: return maxAttempts
+        track(key)
         val next = ((failuresByEndpoint[key] ?: 0) + 1).coerceAtMost(maxAttempts)
         failuresByEndpoint[key] = next
         return (maxAttempts - next).coerceAtLeast(0)
@@ -333,10 +358,11 @@ internal class DesktopAttemptLimiter(private val maxAttempts: Int = DESKTOP_MAX_
     @Synchronized
     fun markLocked(endpointKey: String? = null) {
         val key = endpointKey ?: lastEndpoint ?: return
+        track(key)
         failuresByEndpoint[key] = maxAttempts
     }
 
-    /** Explicit user reset for one desktop (for example a freshly issued desktop code). */
+    /** Explicit local reset for one desktop after a successful pairing or clear. */
     @Synchronized
     fun reset(endpointKey: String) {
         failuresByEndpoint.remove(endpointKey)
