@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 
 /** Runtime permissions and Location services needed by Android's local-only hotspot API. */
 internal object SenderHotspotPermissions {
@@ -41,7 +42,14 @@ internal object SenderHotspotPermissions {
     fun locationEnabled(context: Context): Boolean {
         if (!locationServicesRequired()) return true
         val manager = context.getSystemService(LocationManager::class.java) ?: return false
-        return runCatching { manager.isLocationEnabled }.getOrDefault(false)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { manager.isLocationEnabled }.getOrDefault(false)
+        } else {
+            runCatching {
+                Settings.Secure.getInt(context.contentResolver, Settings.Secure.LOCATION_MODE) !=
+                    Settings.Secure.LOCATION_MODE_OFF
+            }.getOrDefault(false)
+        }
     }
 
     fun availability(runtimeGranted: Boolean, locationEnabled: Boolean): Availability = when {
