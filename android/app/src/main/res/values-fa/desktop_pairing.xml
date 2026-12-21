@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_pairing_title">اتصال به دسکتاپ</string>
+    <string name="desktop_pairing_settings_detail">اتصال به نسخهٔ دسکتاپ EZcall روی وای‌فای</string>
+    <string name="desktop_pairing_intro">با EZcall Desktop روی همان وای‌فای یا هات‌اسپات جفت شوید؛ کد ۶ رقمی روی رایانه را وارد کنید یا کد QR آن را اسکن کنید.</string>
+    <string name="desktop_paired_heading">دسکتاپ متصل شد</string>
+    <string name="desktop_paired_endpoint">نشانی: %1$s</string>
+    <string name="desktop_paired_saved">روی این گوشی ذخیره شد.</string>
+    <string name="desktop_paired_session_only">برای این نشست جفت شد، اما ذخیرهٔ رکورد دسکتاپ ممکن نشد.</string>
+    <string name="desktop_paired_offline">اتصال زنده بسته است. برای اتصال دوباره، کارت جفت‌سازی تازه‌ای روی دسکتاپ باز کنید.</string>
+    <string name="desktop_paired_no_reconnect">این نمونهٔ دسکتاپ هنوز اتصال دوباره با کلید ذخیره‌شده را نمی‌پذیرد. جفت‌سازی برای نسخه‌های بعدی به‌صورت ایمن ذخیره شده است.</string>
+    <string name="desktop_test_link">آزمایش اتصال</string>
+    <string name="desktop_testing_link">در حال آزمایش اتصال امن…</string>
+    <string name="desktop_test_ok">اتصال تأیید شد. دسکتاپ به پینگ رمزگذاری‌شده پاسخ داد.</string>
+    <string name="desktop_test_failed">آزمایش اتصال رمزگذاری‌شده ناموفق بود. برای اتصال دوباره، کارت جفت‌سازی تازه‌ای روی دسکتاپ باز کنید.</string>
+    <string name="desktop_forget">فراموش کردن دسکتاپ</string>
+    <string name="desktop_forget_title">دسکتاپ فراموش شود؟</string>
+    <string name="desktop_forget_detail">این کار جفت‌سازی ذخیره‌شدهٔ دسکتاپ را حذف می‌کند و اتصال امن را روی این گوشی می‌بندد.</string>
+    <string name="desktop_forget_confirm">فراموش کردن</string>
+    <string name="desktop_keep">انصراف</string>
+    <string name="desktop_forgotten">جفت‌سازی دسکتاپ حذف شد.</string>
+    <string name="desktop_forget_failed">حذف جفت‌سازی ذخیره‌شدهٔ دسکتاپ ممکن نشد. دوباره تلاش کنید.</string>
+    <string name="desktop_cancelled">جفت‌سازی لغو شد.</string>
+    <string name="desktop_cancel">لغو</string>
+
+    <string name="desktop_link_section">اتصال به یک دسکتاپ</string>
+    <string name="desktop_discovery_title">دسکتاپ‌های این شبکه</string>
+    <string name="desktop_discovery_empty">در حال جست‌وجوی EZcall Desktop… کارت جفت‌سازی را روی رایانه باز نگه دارید یا نشانی آن را دستی وارد کنید.</string>
+    <string name="desktop_discovery_unavailable">جست‌وجو در این شبکه در دسترس نیست. نشانی دسکتاپ را دستی وارد کنید.</string>
+    <string name="desktop_manual_toggle_show">ورود دستی نشانی دسکتاپ</string>
+    <string name="desktop_manual_toggle_hide">بستن ورود دستی نشانی</string>
+    <string name="desktop_manual_hint">نشانی دسکتاپ</string>
+    <string name="desktop_manual_helper">نشانی IPv4 خصوصی وای‌فای یا هات‌اسپات همراه با پورت؛ برای نمونه 192.168.1.20:45678</string>
+    <string name="desktop_manual_invalid">یک نشانی IPv4 خصوصی با پورت وارد کنید؛ برای نمونه 192.168.1.20:45678.</string>
+    <string name="desktop_selected_none">یکی از دسکتاپ‌های بالا را انتخاب کنید.</string>
+    <string name="desktop_selected_target">دسکتاپ انتخاب‌شده: %1$s</string>
+    <string name="desktop_selected_indicator">انتخاب‌شده</string>
+
+    <string name="desktop_code_title">اتصال با کد ۶ رقمی</string>
+    <string name="desktop_code_body">کد ۶ رقمی را که در کارت جفت‌سازی EZcall Desktop می‌بینید وارد کنید. این کد بدون ارسال روی شبکه بررسی می‌شود.</string>
+    <string name="desktop_code_hint">کد ۶ رقمی</string>
+    <string name="desktop_code_invalid">هر ۶ رقم را وارد کنید.</string>
+    <string name="desktop_pair_code">اتصال با کد</string>
+
+    <string name="desktop_qr_title">اتصال با کد QR</string>
+    <string name="desktop_qr_body">کد QR روی رایانه را اسکن کنید، تصویر ذخیره‌شده‌اش را انتخاب کنید یا کد را پایین بچسبانید.</string>
+    <string name="desktop_scan_qr">اسکن کد QR</string>
+    <string name="desktop_choose_qr_image">انتخاب تصویر</string>
+    <string name="desktop_qr_hint">کد QR دسکتاپ</string>
+    <string name="desktop_qr_helper">با xcall:v1: شروع می‌شود.</string>
+    <string name="desktop_qr_invalid">این کد QR جفت‌سازی دسکتاپ معتبر نیست.</string>
+    <string name="desktop_pair_qr">اتصال با کد QR</string>
+    <string name="desktop_reading_qr">در حال خواندن تصویر کد QR…</string>
+    <string name="desktop_photo_decode_failed">خواندن کد QR جفت‌سازی از این تصویر ممکن نشد.</string>
+    <string name="desktop_photo_picker_unavailable">باز کردن انتخابگر تصویر ممکن نشد.</string>
+
+    <string name="desktop_camera_permission">برای اسکن کد QR دسکتاپ اجازهٔ دوربین را بدهید یا تصویر ذخیره‌شدهٔ کد QR را انتخاب کنید.</string>
+    <string name="desktop_camera_unavailable">دوربین باز نشد. تصویر کد QR دسکتاپ را انتخاب کنید.</string>
+    <string name="desktop_scan_camera_hint">دوربین را به‌سمت کد QR روی رایانه بگیرید.</string>
+    <string name="desktop_scan_camera_waiting">در انتظار دوربین. اگر برنامهٔ دیگری از دوربین استفاده می‌کند، آن را ببندید تا اسکن ادامه پیدا کند.</string>
+
+    <string name="desktop_status_connecting">در حال اتصال به دسکتاپ…</string>
+    <string name="desktop_status_nonce">در حال خواندن کد نشست…</string>
+    <string name="desktop_status_code">در حال بررسی کد ۶ رقمی…</string>
+    <string name="desktop_status_secure">در حال ایمن‌سازی اتصال…</string>
+    <string name="desktop_status_ready">در حال تأیید دسکتاپ…</string>
+
+    <string name="desktop_error_no_endpoint">ابتدا یک دسکتاپ کشف‌شده انتخاب کنید یا نشانی آن را وارد کنید.</string>
+    <string name="desktop_error_invalid_endpoint">یک نشانی IPv4 خصوصی با پورت وارد کنید.</string>
+    <string name="desktop_error_connect">اتصال به دسکتاپ ممکن نشد. مطمئن شوید هر دو دستگاه روی یک وای‌فای یا هات‌اسپات هستند و کارت جفت‌سازی باز است.</string>
+    <string name="desktop_error_timeout">دسکتاپ در زمان مقرر پاسخ نداد. با کارت جفت‌سازی تازه دوباره تلاش کنید.</string>
+    <string name="desktop_error_wrong_secret">دسکتاپ این کد QR را نپذیرفت. کد QR فعلی روی رایانه را اسکن کنید.</string>
+    <string name="desktop_error_wrong_code_one">کد نادرست است. ۱ تلاش باقی مانده است.</string>
+    <string name="desktop_error_wrong_code_other">کد نادرست است. %1$d تلاش باقی مانده است.</string>
+    <string name="desktop_error_locked">دسکتاپ پس از ۵ تلاش، جفت‌سازی را قفل کرد. کد جفت‌سازی تازه‌ای روی رایانه بسازید.</string>
+    <string name="desktop_error_too_many">کدهای نادرست زیاد بود. کد جفت‌سازی تازه‌ای روی رایانه بسازید.</string>
+    <string name="desktop_error_expired">کد جفت‌سازی دسکتاپ منقضی شد. کد تازه‌ای روی رایانه بسازید.</string>
+    <string name="desktop_error_not_waiting">دسکتاپ دیگر منتظر اتصال نیست. کد جفت‌سازی تازه‌ای روی رایانه بسازید.</string>
+    <string name="desktop_error_busy">دسکتاپ مشغول یک تلاش اتصال دیگر است. کمی بعد دوباره تلاش کنید.</string>
+    <string name="desktop_error_rejected">دسکتاپ درخواست اتصال را نپذیرفت.</string>
+    <string name="desktop_error_malformed">دسکتاپ پاسخ غیرمنتظره‌ای فرستاد. مطمئن شوید هر دو دستگاه از نسخهٔ فعلی استفاده می‌کنند.</string>
+    <string name="desktop_error_unsupported">این دسکتاپ از این روش جفت‌سازی پشتیبانی نمی‌کند.</string>
+    <string name="desktop_error_proof">دسکتاپ نتوانست اتصال امن را تأیید کند. با کد تازه دوباره تلاش کنید.</string>
+    <string name="desktop_error_generic">اتصال به دسکتاپ ممکن نشد. با کارت جفت‌سازی تازه دوباره تلاش کنید.</string>
+</resources>

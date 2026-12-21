@@ -3,15 +3,18 @@ package app.ezcall.android
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.MessageDigest
 import java.security.KeyPairGenerator
+import java.security.interfaces.ECPrivateKey
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECFieldFp
 import java.security.spec.ECGenParameterSpec
 import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
+import java.security.spec.ECPrivateKeySpec
 import java.security.spec.ECPublicKeySpec
 import java.util.UUID
 import javax.crypto.Cipher
@@ -54,10 +57,14 @@ internal object Wire {
         return if (central) Session(a2c, c2a, next) else Session(c2a, a2c, next)
     }
 
-    fun makeHello(psk: ByteArray, incoming: ByteArray): Pair<ByteArray, Session> {
+    fun makeHello(
+        psk: ByteArray,
+        incoming: ByteArray,
+        localScalar: BigInteger? = null
+    ): Pair<ByteArray, Session> {
         require(incoming.size == 66 && incoming[0] == 1.toByte())
         val client = incoming.copyOfRange(1, 66)
-        val local = keyPair()
+        val local = keyPair(localScalar)
         val server = publicBytes(local)
         val shared = exchange(local, client)
         val session = try {
@@ -84,8 +91,8 @@ internal object Wire {
     private fun receiverTag(secret: ByteArray, request: ByteArray) =
         hmac(secret, "xcall/v1/receiver".toByteArray() + request).copyOf(16)
 
-    class CentralHello {
-        private val local = keyPair()
+    class CentralHello(scalar: BigInteger? = null) {
+        private val local = keyPair(scalar)
         private val client = publicBytes(local)
         val request: ByteArray get() = byteArrayOf(1) + client
 
@@ -105,9 +112,57 @@ internal object Wire {
     private fun proof(psk: ByteArray, client: ByteArray, server: ByteArray) =
         hmac(psk, "xcall/v1/android".toByteArray() + client + server)
 
-    private fun keyPair() = KeyPairGenerator.getInstance("EC").apply {
-        initialize(ECGenParameterSpec("secp256r1"))
-    }.generateKeyPair()
+    private fun keyPair(scalar: BigInteger? = null): KeyPair {
+        if (scalar == null) {
+            return KeyPairGenerator.getInstance("EC").apply {
+                initialize(ECGenParameterSpec("secp256r1"))
+            }.generateKeyPair()
+        }
+        val params = AlgorithmParameters.getInstance("EC").apply {
+            init(ECGenParameterSpec("secp256r1"))
+        }.getParameterSpec(ECParameterSpec::class.java)
+        val curve = params.curve
+        val p = (curve.field as ECFieldFp).p
+        val n = params.order
+        require(scalar.signum() > 0 && scalar < n)
+        val generator = params.generator
+        var result: ECPoint? = null
+        var addend = generator
+        for (bit in 0 until scalar.bitLength()) {
+            if (scalar.testBit(bit)) {
+                result = if (result == null) addend else addEcPoints(result, addend, curve.a, p)
+            }
+            addend = addEcPoints(addend, addend, curve.a, p)
+        }
+        val publicKey = KeyFactory.getInstance("EC").generatePublic(
+            ECPublicKeySpec(result!!, params)
+        ) as ECPublicKey
+        val privateKey = KeyFactory.getInstance("EC").generatePrivate(
+            ECPrivateKeySpec(scalar, params)
+        ) as ECPrivateKey
+        return KeyPair(publicKey, privateKey)
+    }
+
+    private fun addEcPoints(first: ECPoint, second: ECPoint, a: BigInteger, p: BigInteger): ECPoint {
+        if (first == ECPoint.POINT_INFINITY) return second
+        if (second == ECPoint.POINT_INFINITY) return first
+        val x1 = first.affineX
+        val y1 = first.affineY
+        val x2 = second.affineX
+        val y2 = second.affineY
+        if (x1 == x2) {
+            if ((y1 + y2).mod(p).signum() == 0) return ECPoint.POINT_INFINITY
+            val lambda = (x1.multiply(x1).multiply(BigInteger.valueOf(3)).add(a))
+                .multiply(y1.multiply(BigInteger.valueOf(2)).modInverse(p)).mod(p)
+            val x3 = (lambda.multiply(lambda).subtract(x1.shiftLeft(1))).mod(p)
+            val y3 = (lambda.multiply(x1.subtract(x3)).subtract(y1)).mod(p)
+            return ECPoint(x3, y3)
+        }
+        val lambda = (y2.subtract(y1)).multiply(x2.subtract(x1).modInverse(p)).mod(p)
+        val x3 = (lambda.multiply(lambda).subtract(x1).subtract(x2)).mod(p)
+        val y3 = (lambda.multiply(x1.subtract(x3)).subtract(y1)).mod(p)
+        return ECPoint(x3, y3)
+    }
 
     private fun publicBytes(pair: KeyPair): ByteArray {
         val key = pair.public as ECPublicKey

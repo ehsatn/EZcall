@@ -817,6 +817,7 @@ class MainActivity : AppCompatActivity() {
             if (paired || state.running) renderReceivers(panel, state)
             val guideLabel = if (step != null) R.string.s_ui_resume_guide else R.string.s_guide
             panel.addView(textButton(getString(guideLabel), ::openGuide), space(top = 16))
+            panel.addView(textButton(getString(R.string.desktop_pairing_title), ::openDesktopPairing), space(top = 4))
         }
     }
 
@@ -848,6 +849,7 @@ class MainActivity : AppCompatActivity() {
         }, space())
         val guideLabel = if (step != null) R.string.s_ui_resume_guide else R.string.s_guide
         panel.addView(textButton(getString(guideLabel), ::openGuide), space(top = 8))
+        panel.addView(textButton(getString(R.string.desktop_pairing_title), ::openDesktopPairing), space(top = 4))
     }
 
     private fun connectedCard(state: RelayState): View {
@@ -1890,7 +1892,9 @@ class MainActivity : AppCompatActivity() {
             val detail = labels[RelayService.internetState().label]
             if (route.detail.text != detail) route.detail.text = detail
         }
-        content.addView(settingsGroup(connection, route, sharing, audio, notifications), space(top = 8))
+        val desktop = settingsRow(R.drawable.ic_devices, getString(R.string.desktop_pairing_title),
+            getString(R.string.desktop_pairing_settings_detail)) { openDesktopPairing() }
+        content.addView(settingsGroup(connection, route, desktop, sharing, audio, notifications), space(top = 8))
         val advanced = settingsRow(R.drawable.ic_settings, getString(R.string.ez_section_advanced),
             getString(R.string.ez_section_troubleshooting)) { showDetail(Detail.ADVANCED) }
         val save = settingsRow(R.drawable.ic_sender_audio_report, getString(R.string.s_report_save),
@@ -2294,6 +2298,10 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         ), space(top = 8))
+    }
+
+    private fun openDesktopPairing() {
+        startActivity(Intent(this, DesktopPairingActivity::class.java))
     }
 
     private fun openSenderPage(next: Page) {

@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_pairing_title">Link desktop</string>
+    <string name="desktop_pairing_settings_detail">Pair with EZcall Desktop on Wi-Fi</string>
+    <string name="desktop_pairing_intro">Pair with EZcall Desktop on the same Wi-Fi or hotspot. Enter the 6-digit code shown on the computer, or scan its QR code.</string>
+    <string name="desktop_paired_heading">Desktop paired</string>
+    <string name="desktop_paired_endpoint">Address: %1$s</string>
+    <string name="desktop_paired_saved">Saved on this phone.</string>
+    <string name="desktop_paired_session_only">Paired for this session, but the desktop record could not be saved.</string>
+    <string name="desktop_paired_offline">The live link is closed. Open a new pairing card on the desktop to link again.</string>
+    <string name="desktop_paired_no_reconnect">This desktop prototype does not accept stored-key reconnects yet. The pairing is saved safely for a future update.</string>
+    <string name="desktop_test_link">Test link</string>
+    <string name="desktop_testing_link">Testing the secure link…</string>
+    <string name="desktop_test_ok">Link verified. The desktop answered the encrypted ping.</string>
+    <string name="desktop_test_failed">The encrypted link test failed. Open a new pairing card on the desktop to link again.</string>
+    <string name="desktop_forget">Forget desktop</string>
+    <string name="desktop_forget_title">Forget desktop?</string>
+    <string name="desktop_forget_detail">This removes the saved desktop pairing and closes the secure link on this phone.</string>
+    <string name="desktop_forget_confirm">Forget</string>
+    <string name="desktop_keep">Cancel</string>
+    <string name="desktop_forgotten">Desktop pairing removed.</string>
+    <string name="desktop_forget_failed">Couldn’t remove the saved desktop pairing. Try again.</string>
+    <string name="desktop_cancelled">Pairing cancelled.</string>
+    <string name="desktop_cancel">Cancel</string>
+
+    <string name="desktop_link_section">Link a desktop</string>
+    <string name="desktop_discovery_title">Desktops on this network</string>
+    <string name="desktop_discovery_empty">Looking for EZcall Desktop… Keep its pairing card open on the computer, or enter its address manually.</string>
+    <string name="desktop_discovery_unavailable">Discovery is unavailable on this network. Enter the desktop address manually.</string>
+    <string name="desktop_manual_toggle_show">Enter desktop address manually</string>
+    <string name="desktop_manual_toggle_hide">Hide manual address</string>
+    <string name="desktop_manual_hint">Desktop address</string>
+    <string name="desktop_manual_helper">Private Wi-Fi or hotspot IPv4 address and port, for example 192.168.1.20:45678</string>
+    <string name="desktop_manual_invalid">Enter a private IPv4 address and port, for example 192.168.1.20:45678.</string>
+    <string name="desktop_selected_none">Choose a desktop above.</string>
+    <string name="desktop_selected_target">Selected desktop: %1$s</string>
+    <string name="desktop_selected_indicator">Selected</string>
+
+    <string name="desktop_code_title">Pair with 6-digit code</string>
+    <string name="desktop_code_body">Enter the 6-digit code shown on the EZcall Desktop pairing card. The code is verified without sending it over the network.</string>
+    <string name="desktop_code_hint">6-digit code</string>
+    <string name="desktop_code_invalid">Enter all 6 digits.</string>
+    <string name="desktop_pair_code">Pair with code</string>
+
+    <string name="desktop_qr_title">Pair with QR code</string>
+    <string name="desktop_qr_body">Scan the QR code on the computer, choose a saved image, or paste the code below.</string>
+    <string name="desktop_scan_qr">Scan QR code</string>
+    <string name="desktop_choose_qr_image">Choose image</string>
+    <string name="desktop_qr_hint">Desktop QR code</string>
+    <string name="desktop_qr_helper">Starts with xcall:v1:</string>
+    <string name="desktop_qr_invalid">This is not a valid desktop pairing QR code.</string>
+    <string name="desktop_pair_qr">Pair with QR</string>
+    <string name="desktop_reading_qr">Reading the QR image…</string>
+    <string name="desktop_photo_decode_failed">Could not read a pairing QR code from that image.</string>
+    <string name="desktop_photo_picker_unavailable">Could not open the image picker.</string>
+
+    <string name="desktop_camera_permission">Allow camera access to scan the desktop QR code, or choose a saved image of the QR code.</string>
+    <string name="desktop_camera_unavailable">The camera couldn’t open. Choose an image of the desktop QR code.</string>
+    <string name="desktop_scan_camera_hint">Point the camera at the QR code on the computer.</string>
+    <string name="desktop_scan_camera_waiting">Waiting for the camera. If another app is using it, close that app to continue.</string>
+
+    <string name="desktop_status_connecting">Connecting to the desktop…</string>
+    <string name="desktop_status_nonce">Reading the session code…</string>
+    <string name="desktop_status_code">Verifying the 6-digit code…</string>
+    <string name="desktop_status_secure">Securing the link…</string>
+    <string name="desktop_status_ready">Confirming the desktop…</string>
+
+    <string name="desktop_error_no_endpoint">Choose a discovered desktop or enter its address first.</string>
+    <string name="desktop_error_invalid_endpoint">Enter a private IPv4 address and port.</string>
+    <string name="desktop_error_connect">Couldn’t connect to the desktop. Check that both devices are on the same Wi-Fi or hotspot and keep the pairing card open.</string>
+    <string name="desktop_error_timeout">The desktop didn’t answer in time. Try again with a fresh pairing card.</string>
+    <string name="desktop_error_wrong_secret">The desktop rejected this QR code. Scan the current QR code on the computer.</string>
+    <string name="desktop_error_wrong_code_one">Incorrect code. 1 attempt left.</string>
+    <string name="desktop_error_wrong_code_other">Incorrect code. %1$d attempts left.</string>
+    <string name="desktop_error_locked">The desktop locked pairing after 5 attempts. Create a new pairing code on the computer.</string>
+    <string name="desktop_error_too_many">Too many incorrect codes. Create a new pairing code on the computer.</string>
+    <string name="desktop_error_expired">The desktop pairing code expired. Create a new code on the computer.</string>
+    <string name="desktop_error_not_waiting">The desktop is no longer waiting for a link. Create a new pairing code on the computer.</string>
+    <string name="desktop_error_busy">The desktop is busy with another link attempt. Try again in a moment.</string>
+    <string name="desktop_error_rejected">The desktop rejected the link request.</string>
+    <string name="desktop_error_malformed">The desktop sent an unexpected response. Make sure both devices use current versions.</string>
+    <string name="desktop_error_unsupported">This desktop does not support this pairing method.</string>
+    <string name="desktop_error_proof">The desktop couldn’t verify the secure link. Try again with a fresh code.</string>
+    <string name="desktop_error_generic">Couldn’t link the desktop. Try again with a fresh pairing card.</string>
+</resources>
