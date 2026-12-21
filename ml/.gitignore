@@ -1,0 +1,30 @@
+# Generated corpora (deterministic and LLM-generated)
+data/generated/
+data/private/
+*.jsonl.tmp
+*.tmp
+
+# Trained artifacts (models, weights, vectorizers, exports)
+models/
+artifacts/
+*.npz
+*.onnx
+*.pt
+*.pth
+*.safetensors
+*.bin
+*.tflite
+*.gguf
+
+# Python / environments
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+env/
+*.egg-info/
+
+# Keep fixtures and the baseline report tracked; ignore bulky result dumps
+results/*.json
+results/*.csv
