@@ -248,7 +248,7 @@ struct RecordingsView: View {
             }
         }
         .padding(.vertical, 4)
-        .modifier(HistoryDeleteSwipe(action: row.downloaded ? (() -> Void) { pendingDelete = meta } : nil))
+        .modifier(HistoryDeleteSwipe(action: row.downloaded ? { pendingDelete = meta } : nil))
     }
 
     @ViewBuilder

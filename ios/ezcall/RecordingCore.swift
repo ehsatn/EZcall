@@ -74,15 +74,15 @@ struct RecordingMeta: Codable, Identifiable, Hashable, Sendable {
     /// Truncates to at most `limit` UTF-16 code units without splitting a scalar.
     static func truncate(_ value: String, _ limit: Int) -> String {
         guard limit > 0, value.utf16.count > limit else { return value }
-        var scalars: [Unicode.Scalar] = []
+        var result = ""
         var used = 0
         for scalar in value.unicodeScalars {
             let width = scalar.utf16.count
             if used + width > limit { break }
-            scalars.append(scalar)
+            result.unicodeScalars.append(scalar)
             used += width
         }
-        return String(scalars)
+        return result
     }
 
     static func fromWire(_ object: [String: Any]) -> RecordingMeta? {
