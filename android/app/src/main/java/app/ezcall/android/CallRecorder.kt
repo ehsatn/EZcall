@@ -27,8 +27,8 @@ internal class CallRecorder(
 ) : CallAudio.PcmTap {
     sealed interface Status {
         data class Recording(val meta: RecordingMeta) : Status
-        data class Finished(val meta: RecordingMeta?) : Status
-        data class Failed(val message: String) : Status
+        data class Finished(val callId: String, val recordingId: String, val meta: RecordingMeta?) : Status
+        data class Failed(val callId: String, val recordingId: String, val message: String) : Status
     }
 
     private val lock = Any()
@@ -59,10 +59,11 @@ internal class CallRecorder(
 
     fun stop(callId: String? = null, waitMs: Long = 0L): Boolean {
         val current: Session
+        val startedStopping: Boolean
         synchronized(lock) {
             val active = session ?: return false
             if (callId != null && active.callId != callId) return false
-            if (active.stopping) return false
+            startedStopping = !active.stopping
             active.stopping = true
             current = active
         }
@@ -70,11 +71,11 @@ internal class CallRecorder(
         if (waitMs > 0) {
             runCatching { current.thread.join(waitMs) }
         }
-        return true
+        return startedStopping
     }
 
     fun close() {
-        stop(waitMs = 1_000L)
+        stop(waitMs = 1_500L)
     }
 
     override fun downlink(pcm: ByteArray) {
@@ -85,13 +86,20 @@ internal class CallRecorder(
             LanPcm.FRAME_BYTES -> halves.push(pcm) ?: return
             else -> return
         }
-        if (!current.downlink.offer(frame)) current.droppedDownlink.incrementAndGet()
+        if (!offerFrame(current.downlink, frame)) current.droppedDownlink.incrementAndGet()
     }
 
     override fun uplink(pcm: ByteArray) {
         val current = session ?: return
         if (current.stopping || pcm.size != Opus.FRAME_BYTES) return
-        if (!current.uplink.offer(pcm)) current.droppedUplink.incrementAndGet()
+        if (!offerFrame(current.uplink, pcm)) current.droppedUplink.incrementAndGet()
+    }
+
+    /** Keeps the newest frame; a full queue drops its oldest frame instead of falling behind. */
+    private fun offerFrame(queue: ArrayBlockingQueue<ByteArray>, frame: ByteArray): Boolean {
+        if (queue.offer(frame)) return true
+        queue.poll()
+        return queue.offer(frame)
     }
 
     private inner class Session(
@@ -124,31 +132,55 @@ internal class CallRecorder(
                         if (stopping) break
                         continue
                     }
-                    if (now - next > MAX_LAG_MS) next = now
+                    if (now - next > MAX_LAG_MS) {
+                        // A worker stall must not turn into a permanent delayed stream: discard old
+                        // buffered frames and resync to the live call clock.
+                        dropBuffered(downlink, droppedDownlink)
+                        dropBuffered(uplink, droppedUplink)
+                        next = now
+                    }
                     var caughtUp = 0
                     while (!stopping) {
                         val down = downlink.poll()
                         val up = uplink.poll()
-                        if (down != null || up != null || !stopping) {
-                            CallRecordingPcm.mix(down, up, mixed)
-                            val packets = encoder.encode(mixed) ?: emptyList()
-                            for (packet in packets) {
-                                active.ogg.writePacket(packet)
-                                encodedPackets++
-                            }
-                        }
+                        if (down != null || up != null || !stopping) encodeFrame(down, up)
                         next += FRAME_MS
                         caughtUp++
                         if (elapsed() < next || caughtUp >= MAX_CATCHUP_FRAMES) break
                     }
+                }
+                // Encode frames already queued before stop so a clean stop keeps the final words.
+                while (true) {
+                    val down = downlink.poll()
+                    val up = uplink.poll()
+                    if (down == null && up == null) break
+                    encodeFrame(down, up)
                 }
             } catch (error: Throwable) {
                 failure = error
             } finally {
                 val meta = finalizeRecording(failure)
                 synchronized(lock) { if (session === this) session = null }
-                onState(if (failure != null && meta == null) Status.Failed("Recording failed") else Status.Finished(meta))
+                val status = if (failure != null && meta == null) {
+                    Status.Failed(callId, recordingId, "Recording failed")
+                } else {
+                    Status.Finished(callId, recordingId, meta)
+                }
+                onState(status)
             }
+        }
+
+        private fun encodeFrame(down: ByteArray?, up: ByteArray?) {
+            CallRecordingPcm.mix(down, up, mixed)
+            val packets = encoder.encode(mixed) ?: emptyList()
+            for (packet in packets) {
+                active.ogg.writePacket(packet)
+                encodedPackets++
+            }
+        }
+
+        private fun dropBuffered(queue: ArrayBlockingQueue<ByteArray>, dropped: AtomicLong) {
+            while (queue.poll() != null) dropped.incrementAndGet()
         }
 
         private fun finalizeRecording(failure: Throwable?): RecordingMeta? {

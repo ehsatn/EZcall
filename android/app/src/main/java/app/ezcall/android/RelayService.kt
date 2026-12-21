@@ -144,7 +144,7 @@ internal class RelayService : Service() {
     private val liveWorker = Executors.newSingleThreadExecutor()
     private val networkWorker = Executors.newSingleThreadExecutor()
     private val recordingWorker = Executors.newSingleThreadExecutor()
-    private val recordingServers = mutableMapOf<String, RecordingLanServer>()
+    private val recordingServers = mutableMapOf<String, Pair<String, RecordingLanServer>>()
     private val phoneToolsWorker = Executors.newSingleThreadExecutor()
     private val phoneTools = SenderPhoneTools(this)
     private var radioStatus: JSONObject? = null
@@ -4125,13 +4125,19 @@ internal class RelayService : Service() {
                 RelayState.setRecordingState(status.meta.callId, status.meta.startedAt)
             }
             is CallRecorder.Status.Finished -> {
-                callAudio?.setRecordingTap(null, null)
-                RelayState.setRecordingState(null)
+                if (RelayState.recordingCallId == status.callId &&
+                    callRecorder.activeCallId != status.callId) {
+                    callAudio?.setRecordingTap(null, null)
+                    RelayState.setRecordingState(null)
+                }
                 RelayState.notifyRecordingsChanged()
             }
             is CallRecorder.Status.Failed -> {
-                callAudio?.setRecordingTap(null, null)
-                RelayState.setRecordingState(null, message = status.message)
+                if (RelayState.recordingCallId == status.callId &&
+                    callRecorder.activeCallId != status.callId) {
+                    callAudio?.setRecordingTap(null, null)
+                    RelayState.setRecordingState(null, message = status.message)
+                }
                 RelayState.notifyRecordingsChanged()
             }
         }
@@ -4196,7 +4202,7 @@ internal class RelayService : Service() {
                 .put("message", getString(R.string.s_recording_missing)))
             return
         }
-        synchronized(recordingServers) { recordingServers.remove(requestId)?.close() }
+        closeRecordingServers(link.id)
         recordingWorker.execute {
             val reader = runCatching { RecordingStore.get(this).open(recordingId) }.getOrNull()
             if (reader == null) {
@@ -4223,23 +4229,37 @@ internal class RelayService : Service() {
             }
             val offerPacket = PhoneData.packet("recording_lan", requestId)
             server.offer(recordingId).write(offerPacket)
-            synchronized(recordingServers) { recordingServers[requestId] = server }
+            synchronized(recordingServers) { recordingServers[requestId] = link.id to server }
             handler.post {
                 if (stopped || generation != activeGeneration || link !in liveLinks) {
-                    synchronized(recordingServers) { recordingServers.remove(requestId)?.close() }
+                    closeRecordingServer(requestId)
                     return@post
                 }
                 val queued = transport?.sendTo(link.id, offerPacket) == true
                 if (!queued) {
-                    synchronized(recordingServers) { recordingServers.remove(requestId)?.close() }
+                    closeRecordingServer(requestId)
                     return@post
                 }
                 server.start { ok ->
-                    synchronized(recordingServers) { recordingServers.remove(requestId)?.close() }
+                    closeRecordingServer(requestId)
                     Log.i("EzcallRelay", "Recording LAN transfer completed=$ok")
                 }
             }
         }
+    }
+
+    private fun closeRecordingServer(requestId: String) {
+        val server = synchronized(recordingServers) { recordingServers.remove(requestId)?.second }
+        server?.close()
+    }
+
+    private fun closeRecordingServers(receiver: String? = null) {
+        val closing = synchronized(recordingServers) {
+            val keys = if (receiver == null) recordingServers.keys.toList()
+            else recordingServers.filterValues { it.first == receiver }.keys.toList()
+            keys.mapNotNull { recordingServers.remove(it)?.second }
+        }
+        closing.forEach { runCatching { it.close() } }
     }
 
     private fun stopRecordingIfCallInactive() {
@@ -4271,6 +4291,7 @@ internal class RelayService : Service() {
         if (paused) {
             releaseReceiverAudio(id)
             transport?.disconnectReceiver(id)
+            closeRecordingServers(id)
         }
         publishLinks()
     }
@@ -4280,6 +4301,7 @@ internal class RelayService : Service() {
             stopWith("Couldn’t remove the saved pairing. Try again.")
             return
         }
+        closeRecordingServers(receiver)
         smsResults.remove(receiver)
         runCatching { smsOutbox.forgetReceiver(receiver) }
         val channel = transport
@@ -4349,10 +4371,7 @@ internal class RelayService : Service() {
         enrollment = null
         unlisten()
         handler.removeCallbacksAndMessages(null)
-        synchronized(recordingServers) {
-            recordingServers.values.forEach { it.close() }
-            recordingServers.clear()
-        }
+        closeRecordingServers()
         worker.shutdownNow()
         liveWorker.shutdownNow()
         networkWorker.shutdownNow()

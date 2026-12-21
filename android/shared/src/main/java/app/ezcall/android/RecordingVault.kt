@@ -92,6 +92,19 @@ internal class RecordingVault(context: Context) {
         private const val BASE_ALIAS = "xcall-recording-vault-v1"
         private val KEY_LOCK = Any()
         private val cachedKeys = ConcurrentHashMap<String, SecretKey>()
+
+        /** Deletes the installation key wrapper after encrypted recording files were removed. */
+        fun forget(context: Context) {
+            val app = context.applicationContext
+            synchronized(KEY_LOCK) {
+                cachedKeys.remove(app.noBackupFilesDir.absolutePath)
+                runCatching { app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit() }
+                runCatching {
+                    KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                        .deleteEntry("$BASE_ALIAS-${app.noBackupFilesDir.name}")
+                }
+            }
+        }
     }
 }
 

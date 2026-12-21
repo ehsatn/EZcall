@@ -21,6 +21,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.MediaDataSource
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -127,6 +128,7 @@ class MainActivity : AppCompatActivity() {
     private var relayBeforeStart: RelayState? = null
     private val recordingStore by lazy { RecordingStore.get(applicationContext) }
     private var recordingPlayer: MediaPlayer? = null
+    private var recordingSource: MediaDataSource? = null
     private var playingRecordingId: String? = null
     private val recordingListener: () -> Unit = {
         if (!isDestroyed && detail == null && page == Page.RECORDINGS) renderPage()
@@ -498,13 +500,15 @@ class MainActivity : AppCompatActivity() {
         }
         stopRecordingPlayback()
         val player = MediaPlayer()
+        val source = recordingStore.dataSource(meta.id)
         recordingPlayer = player
+        recordingSource = source
         try {
             player.setAudioAttributes(AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build())
-            player.setDataSource(recordingStore.dataSource(meta.id))
+            player.setDataSource(source)
             player.setOnPreparedListener {
                 if (recordingPlayer === player) {
                     playingRecordingId = meta.id
@@ -538,11 +542,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopRecordingPlayback() {
         playingRecordingId = null
-        val player = recordingPlayer ?: return
+        val player = recordingPlayer
         recordingPlayer = null
-        runCatching { player.stop() }
-        runCatching { player.reset() }
-        runCatching { player.release() }
+        if (player != null) {
+            runCatching { player.stop() }
+            runCatching { player.reset() }
+            runCatching { player.release() }
+        }
+        val source = recordingSource
+        recordingSource = null
+        runCatching { source?.close() }
     }
 
     private fun confirmDeleteRecording(meta: RecordingMeta) {

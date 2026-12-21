@@ -53,8 +53,16 @@ internal class RecordingStore private constructor(context: Context) {
     private val lock = Any()
 
     init {
-        // Any abandoned partial recording cannot be trusted after a process crash.
-        runCatching { directory.listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() } }
+        // Any abandoned partial recording cannot be trusted after a process crash. Finalized files
+        // missing from the encrypted index are stray copies and are swept as well.
+        runCatching {
+            val indexed = readIndex().mapTo(mutableSetOf()) { it.id }
+            directory.listFiles()?.forEach { file ->
+                if (!file.isFile) return@forEach
+                if (file.name.endsWith(".part")) file.delete()
+                else if (file.name.endsWith(".ezrec") && file.name.removeSuffix(".ezrec") !in indexed) file.delete()
+            }
+        }
     }
 
     data class ActiveRecording(
@@ -188,11 +196,16 @@ internal class RecordingStore private constructor(context: Context) {
         }
         val meta = active.meta.copy(bytes = active.finalFile.length(), endedAt = active.meta.endedAt.takeIf { it > 0 }
             ?: System.currentTimeMillis())
-        synchronized(lock) {
-            val entries = readIndex().toMutableList()
-            entries.removeAll { it.id == meta.id }
-            entries.add(meta)
-            writeIndex(entries)
+        try {
+            synchronized(lock) {
+                val entries = readIndex().toMutableList()
+                entries.removeAll { it.id == meta.id }
+                entries.add(meta)
+                writeIndex(entries)
+            }
+        } catch (error: Throwable) {
+            abortImport(active)
+            throw error
         }
         notifyChanged()
         return meta

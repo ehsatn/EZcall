@@ -4,6 +4,7 @@ import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
+import android.media.MediaDataSource
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.view.Gravity
@@ -39,6 +40,7 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
     private var content: LinearLayout? = null
     private var toolbar: MaterialToolbar? = null
     private var player: MediaPlayer? = null
+    private var source: MediaDataSource? = null
     private var playingId: String? = null
     private var loadingPlayerId: String? = null
     private val stateListener = { render() }
@@ -75,7 +77,9 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
         super.onStart()
         state.listeners.add(stateListener)
         RecordingStore.addListener(storeListener)
-        if (state.connected && state.recordingSupported) ReceiverService.current?.refreshRecordings()
+        if (state.connected && state.recordingSupported && !state.recordingsLoading) {
+            ReceiverService.current?.refreshRecordings()
+        }
         render()
     }
 
@@ -89,6 +93,8 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
     private fun render() {
         val view = content ?: return
         view.removeAllViews()
+        val local = store.list()
+        if (playingId != null && local.none { it.id == playingId }) stopPlayback()
         val connected = state.connected
         view.addView(label(getString(R.string.r_recordings_detail), M.attr.colorOnSurfaceVariant, 14), fullWidth(bottom = 12))
 
@@ -120,7 +126,7 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
         }
 
         val merged = linkedMapOf<String, Pair<RecordingMeta, Boolean>>()
-        store.list().forEach { merged[it.id] = it to true }
+        local.forEach { merged[it.id] = it to true }
         state.recordings.orEmpty().forEach { meta ->
             if (meta.id !in merged) merged[meta.id] = meta to false
         }
@@ -187,14 +193,16 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
         }
         stopPlayback()
         val player = MediaPlayer()
+        val data = store.dataSource(meta.id)
         this.player = player
+        this.source = data
         loadingPlayerId = meta.id
         try {
             player.setAudioAttributes(AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build())
-            player.setDataSource(store.dataSource(meta.id))
+            player.setDataSource(data)
             player.setOnPreparedListener {
                 if (this.player === player) {
                     loadingPlayerId = null
@@ -223,7 +231,6 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
             render()
         } catch (_: Throwable) {
             stopPlayback()
-            loadingPlayerId = null
             Toast.makeText(this, R.string.r_recordings_play_failed, Toast.LENGTH_SHORT).show()
             render()
         }
@@ -232,11 +239,16 @@ internal class ReceiverRecordingsActivity : AppCompatActivity() {
     private fun stopPlayback() {
         playingId = null
         loadingPlayerId = null
-        val active = player ?: return
+        val active = player
         player = null
-        runCatching { active.stop() }
-        runCatching { active.reset() }
-        runCatching { active.release() }
+        if (active != null) {
+            runCatching { active.stop() }
+            runCatching { active.reset() }
+            runCatching { active.release() }
+        }
+        val activeSource = source
+        source = null
+        runCatching { activeSource?.close() }
     }
 
     private fun confirmDelete(meta: RecordingMeta) {

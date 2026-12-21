@@ -54,6 +54,9 @@ import app.ezcall.android.DiagnosticReportWire
 import java.util.UUID
 import java.util.concurrent.Executors
 
+private const val RECORDINGS_TIMEOUT_MS = 20_000L
+private const val DOWNLOAD_TIMEOUT_MS = 50_000L
+
 internal enum class ReceiverCallTransport(val icon: Int, val label: Int) {
     INTERNET(R.drawable.receiver_internet, R.string.r_internet),
     WIFI(R.drawable.receiver_wifi, R.string.r_call_audio_wifi),
@@ -257,8 +260,8 @@ internal class ReceiverService : Service() {
     private var recordingsRequestId: String? = null
     private var pendingDownloadRequestId: String? = null
     private var pendingDownloadMeta: RecordingMeta? = null
-    private var pendingDownloadImport: RecordingStore.ActiveImport? = null
-    private var pendingDownloadClient: RecordingLanClient? = null
+    @Volatile private var pendingDownloadImport: RecordingStore.ActiveImport? = null
+    @Volatile private var pendingDownloadClient: RecordingLanClient? = null
     private var link: BleReceiver? = null
     private var secret: ByteArray? = null
     private var enrolling = false
@@ -506,10 +509,7 @@ internal class ReceiverService : Service() {
 
     override fun onDestroy() {
         clearPreparedLanAudio()
-        pendingDownloadImport?.let { runCatching { RecordingStore.get(applicationContext).abortImport(it) } }
-        pendingDownloadImport = null
-        pendingDownloadClient?.close()
-        pendingDownloadClient = null
+        resetRecordingRequests()
         closing = true
         updateCallPriority()
         snapshot?.prepared?.discard()
@@ -1608,7 +1608,16 @@ internal class ReceiverService : Service() {
             current.recordingsLoading = false
             current.recordingsError = getString(R.string.r_recordings_failed)
             current.changed()
+            return
         }
+        handler.postDelayed({
+            if (recordingsRequestId == id) {
+                recordingsRequestId = null
+                state.recordingsLoading = false
+                state.recordingsError = getString(R.string.r_recordings_failed)
+                state.changed()
+            }
+        }, RECORDINGS_TIMEOUT_MS)
     }
 
     fun downloadRecording(meta: RecordingMeta) {
@@ -1626,7 +1635,13 @@ internal class ReceiverService : Service() {
         state.changed()
         if (!send("recording_fetch", request, JSONObject().put("recording", meta.id))) {
             failRecordingDownload(getString(R.string.r_recordings_failed))
+            return
         }
+        handler.postDelayed({
+            if (pendingDownloadRequestId == request) {
+                failRecordingDownload(getString(R.string.r_recordings_transfer_failed))
+            }
+        }, DOWNLOAD_TIMEOUT_MS)
     }
 
     private fun receiveRecordings(id: String, message: JSONObject) {
@@ -1646,6 +1661,7 @@ internal class ReceiverService : Service() {
         }
         state.recordings = parsed
         state.recordingsError = null
+        state.recordingDownloadError = null
         state.changed()
     }
 
@@ -1663,6 +1679,10 @@ internal class ReceiverService : Service() {
 
     private fun receiveRecordingLan(id: String, message: JSONObject) {
         val meta = pendingDownloadMeta?.takeIf { id == pendingDownloadRequestId } ?: return
+        if (pendingDownloadImport != null) {
+            failRecordingDownload(getString(R.string.r_recordings_transfer_failed))
+            return
+        }
         val offer = RecordingLanOffer.read(message)?.takeIf { it.recordingId == meta.id }
         if (offer == null) {
             failRecordingDownload(getString(R.string.r_recordings_transfer_failed))
@@ -1678,10 +1698,17 @@ internal class ReceiverService : Service() {
         val client = RecordingLanClient(offer)
         pendingDownloadClient = client
         client.start(applicationContext, onChunk = { chunk ->
-            if (pendingDownloadImport === imported) store.appendImport(imported, chunk)
+            if (pendingDownloadImport === imported) {
+                runCatching { store.appendImport(imported, chunk) }.onFailure {
+                    pendingDownloadClient?.cancel(0L)
+                }
+            }
         }, onFinished = { ok ->
             val finished = if (ok && pendingDownloadImport === imported) {
-                runCatching { store.finishImport(imported) }.getOrNull() != null
+                runCatching { store.finishImport(imported) }.getOrElse {
+                    runCatching { store.abortImport(imported) }
+                    null
+                } != null
             } else {
                 runCatching { store.abortImport(imported) }
                 false
@@ -1700,8 +1727,8 @@ internal class ReceiverService : Service() {
         })
     }
 
-    private fun clearDownloadedRecordings() {
-        pendingDownloadClient?.close()
+    private fun resetRecordingRequests() {
+        pendingDownloadClient?.cancel(1_000L)
         pendingDownloadClient = null
         pendingDownloadImport?.let { runCatching { RecordingStore.get(applicationContext).abortImport(it) } }
         pendingDownloadImport = null
@@ -1709,18 +1736,22 @@ internal class ReceiverService : Service() {
         pendingDownloadMeta = null
         recordingsRequestId = null
         state.recordingDownloadId = null
-        state.recordingDownloadError = null
         state.recordingsLoading = false
+    }
+
+    private fun clearDownloadedRecordings() {
+        resetRecordingRequests()
+        state.recordingDownloadError = null
         state.recordingsError = null
         state.recordings = null
-        runCatching { RecordingStore.get(applicationContext).clearAll() }
+        state.changed()
     }
 
     private fun failRecordingDownload(message: String) {
+        pendingDownloadClient?.cancel(1_000L)
+        pendingDownloadClient = null
         pendingDownloadImport?.let { runCatching { RecordingStore.get(applicationContext).abortImport(it) } }
         pendingDownloadImport = null
-        pendingDownloadClient?.close()
-        pendingDownloadClient = null
         pendingDownloadRequestId = null
         pendingDownloadMeta = null
         state.recordingDownloadId = null
@@ -2587,6 +2618,7 @@ internal class ReceiverService : Service() {
             handler.removeCallbacks(linkWarning)
         } else if (state.connected) handler.postDelayed(linkWarning, 120_000L)
         clearPreparedLanAudio()
+        resetRecordingRequests()
         incomingAudioOffer = null
         realAudioLog()?.add("Bluetooth disconnected during call audio")
         val hadUnconfirmedSms = pendingSmsID != null && !pendingSmsRecoverable

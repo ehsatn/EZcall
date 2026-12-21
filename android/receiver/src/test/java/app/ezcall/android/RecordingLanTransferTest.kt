@@ -86,6 +86,8 @@ class RecordingLanTransferTest {
             socket.getOutputStream().flush()
             assertEquals(-1, runCatching { socket.getInputStream().read() }.getOrDefault(-1))
         }
+        // A failed handshake returns to accepting until the server is closed or its idle timeout.
+        server.close()
         assertTrue(done.await(5, TimeUnit.SECONDS))
         assertFalse(result)
     }
