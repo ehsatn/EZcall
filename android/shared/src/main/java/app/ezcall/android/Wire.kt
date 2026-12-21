@@ -3,6 +3,7 @@ package app.ezcall.android
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
+import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.MessageDigest
@@ -216,7 +217,14 @@ internal object Wire {
     // Live call audio travels as one sealed payload per BLE write or notification. Packets can be skipped
     // under congestion, so the receiver accepts any newer sequence number instead of the next one only.
     class AudioSeal(key: ByteArray, private val outgoing: Int, private val incoming: Int) {
-        private val key = SecretKeySpec(key.copyOf(), "AES")
+        // Keep the AES-GCM machinery per direction and reuse it for every packet on the call hot path.
+        // Each call still reinitializes the cipher with its direction-specific nonce and sequence AAD.
+        private val secretKey = SecretKeySpec(key.copyOf(), "AES")
+        private val encrypt = Cipher.getInstance("AES/GCM/NoPadding")
+        private val decrypt = Cipher.getInstance("AES/GCM/NoPadding")
+        private val sendNonce = directionNonce(outgoing)
+        private val receiveNonce = directionNonce(incoming)
+        private val plaintext = ByteArray(MAX_AUDIO)
         private var nextSend = 0L
         private var lastReceived = -1L
 
@@ -224,53 +232,82 @@ internal object Wire {
             require(key.size == 32 && outgoing != incoming)
         }
 
+        @Synchronized
         fun seal(payload: ByteArray): ByteArray {
             require(payload.size in 1..MAX_AUDIO && nextSend <= 0xFFFF_FFFFL)
-            val header = ByteBuffer.allocate(5).put(AUDIO_PACKET).putInt(nextSend.toInt()).array()
-            val sealed = cipher(Cipher.ENCRYPT_MODE, outgoing, nextSend, header).doFinal(payload)
+            val sequence = nextSend
+            val packet = ByteArray(HEADER_BYTES + payload.size + TAG_BYTES)
+            packet[0] = AUDIO_PACKET
+            putInt(packet, 1, sequence.toInt())
+            putInt(sendNonce, 8, sequence.toInt())
+            encrypt.init(Cipher.ENCRYPT_MODE, secretKey, GCMParameterSpec(128, sendNonce))
+            encrypt.updateAAD(packet, 0, HEADER_BYTES)
+            encrypt.doFinal(payload, 0, payload.size, packet, HEADER_BYTES)
             nextSend++
-            return header + sealed
+            return packet
         }
 
+        @Synchronized
         fun open(packet: ByteArray): ByteArray? {
             if (packet.size !in OVERHEAD + 1..MAX_AUDIO + OVERHEAD || packet[0] != AUDIO_PACKET) return null
             val sequence = sequence(packet)
             if (sequence <= lastReceived) return null
-            val payload = runCatching {
-                cipher(Cipher.DECRYPT_MODE, incoming, sequence, packet.copyOfRange(0, 5)).doFinal(packet, 5, packet.size - 5)
-            }.getOrNull() ?: return null
-            lastReceived = sequence
-            return payload
-        }
-
-        private fun cipher(mode: Int, direction: Int, sequence: Long, aad: ByteArray): Cipher =
-            Cipher.getInstance("AES/GCM/NoPadding").apply {
-                val nonce = ByteBuffer.allocate(12).putInt(direction).putInt(0).putInt(sequence.toInt()).array()
-                init(mode, key, GCMParameterSpec(128, nonce))
-                updateAAD(aad)
+            putInt(receiveNonce, 8, sequence.toInt())
+            return try {
+                decrypt.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, receiveNonce))
+                decrypt.updateAAD(packet, 0, HEADER_BYTES)
+                val length = decrypt.doFinal(packet, HEADER_BYTES, packet.size - HEADER_BYTES, plaintext, 0)
+                lastReceived = sequence
+                plaintext.copyOf(length)
+            } catch (_: GeneralSecurityException) {
+                null
             }
+        }
 
         companion object {
             const val ANDROID_TO_IPHONE = 1
             const val IPHONE_TO_ANDROID = 2
             const val MAX_AUDIO = 1_024
-            const val OVERHEAD = 21
+            private const val HEADER_BYTES = 5
+            private const val TAG_BYTES = 16
+            private const val NONCE_BYTES = 12
+            const val OVERHEAD = HEADER_BYTES + TAG_BYTES
 
             fun gattPayload(mtu: Int) = (mtu - 3).coerceIn(20, 512)
             private const val AUDIO_PACKET: Byte = 5
 
+            private fun directionNonce(direction: Int) = ByteArray(NONCE_BYTES).also {
+                putInt(it, 0, direction)
+            }
+
+            private fun putInt(bytes: ByteArray, offset: Int, value: Int) {
+                bytes[offset] = (value ushr 24).toByte()
+                bytes[offset + 1] = (value ushr 16).toByte()
+                bytes[offset + 2] = (value ushr 8).toByte()
+                bytes[offset + 3] = value.toByte()
+            }
+
             // Callers read this only from locally sealed or successfully authenticated packets.
-            fun sequence(packet: ByteArray): Long = ByteBuffer.wrap(packet, 1, 4).int.toLong() and 0xFFFF_FFFFL
+            fun sequence(packet: ByteArray): Long =
+                ((packet[1].toLong() and 0xFF) shl 24) or
+                    ((packet[2].toLong() and 0xFF) shl 16) or
+                    ((packet[3].toLong() and 0xFF) shl 8) or
+                    (packet[4].toLong() and 0xFF)
 
             fun pair(first: ByteArray, second: ByteArray): ByteArray {
                 val size = 2 + first.size + second.size
                 require(first.isNotEmpty() && second.isNotEmpty() && size <= MAX_AUDIO)
-                return ByteBuffer.allocate(size).putShort(first.size.toShort()).put(first).put(second).array()
+                val paired = ByteArray(size)
+                paired[0] = (first.size shr 8).toByte()
+                paired[1] = first.size.toByte()
+                first.copyInto(paired, 2)
+                second.copyInto(paired, 2 + first.size)
+                return paired
             }
 
             fun splitPair(payload: ByteArray): Pair<ByteArray, ByteArray>? {
                 if (payload.size !in 4..MAX_AUDIO) return null
-                val firstSize = ByteBuffer.wrap(payload).short.toInt() and 0xffff
+                val firstSize = ((payload[0].toInt() and 0xFF) shl 8) or (payload[1].toInt() and 0xFF)
                 val split = 2 + firstSize
                 if (firstSize == 0 || split >= payload.size) return null
                 return payload.copyOfRange(2, split) to payload.copyOfRange(split, payload.size)
