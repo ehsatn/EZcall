@@ -65,6 +65,10 @@ internal class ConversationActivity : AppCompatActivity() {
     private lateinit var messageField: TextInputLayout
     private lateinit var send: MaterialButton
     private lateinit var simPicker: SimPicker
+    private var lineChosen = false
+    private var lineAddress: String? = null
+    private var lineHistory: List<ReceivedSms>? = null
+    private var replySim: Int? = null
     private lateinit var availabilityCard: MaterialCardView
     private lateinit var availability: TextView
     private lateinit var reconnect: MaterialButton
@@ -261,7 +265,9 @@ internal class ConversationActivity : AppCompatActivity() {
             })
         }
         root.addView(availabilityCard, margins(-1, -2).apply { bottomMargin = dp(4) })
-        simPicker = SimPicker(this, calls = false, changed = ::updateSend).apply {
+        lineChosen = savedInstanceState?.getBoolean("lineChosen") == true
+        lineAddress = savedInstanceState?.getString("lineAddress")
+        simPicker = SimPicker(this, calls = false) { lineChosen = true; updateSend() }.apply {
             selected = savedInstanceState?.getInt("sim", -1)?.takeIf { it >= 0 }
             setIconResource(R.drawable.tools_sim)
             iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
@@ -375,6 +381,8 @@ internal class ConversationActivity : AppCompatActivity() {
         outState.putInt("searchIndex", searchIndex)
         outState.putInt("historyScroll", scroll.scrollY)
         outState.putInt("historyPage", historyPage)
+        outState.putBoolean("lineChosen", lineChosen)
+        outState.putString("lineAddress", lineAddress)
         simPicker.selected?.let { outState.putInt("sim", it) }
     }
 
@@ -687,6 +695,7 @@ internal class ConversationActivity : AppCompatActivity() {
             updateDate(calendar.get(java.util.Calendar.YEAR), calendar.get(java.util.Calendar.MONTH),
                 calendar.get(java.util.Calendar.DAY_OF_MONTH))
         }
+        val selectedLine = simPicker.request
         fun pickTime() {
             date.clearFocus()
             val time = android.widget.TimePicker(this).apply {
@@ -701,7 +710,7 @@ internal class ConversationActivity : AppCompatActivity() {
                     calendar.set(date.year, date.month, date.dayOfMonth, time.hour, time.minute)
                     if (calendar.timeInMillis <= System.currentTimeMillis() + 5_000) {
                         messageField.error = getString(R.string.sms_future_time)
-                    } else if (ReceiverService.current?.scheduleSms(number, body, calendar.timeInMillis, simPicker.request) == true) {
+                    } else if (ReceiverService.current?.scheduleSms(number, body, calendar.timeInMillis, selectedLine) == true) {
                         submittedScheduleBody = body
                         messageField.error = null
                     } else messageField.error = getString(R.string.r_sms_unavailable)
@@ -730,9 +739,20 @@ internal class ConversationActivity : AppCompatActivity() {
     }
 
     private fun updateSend() {
-        simPicker.render(state.connected && state.canSendSms && !state.pendingSms)
         val number = smsRecipient(address ?: recipient.text.toString())
-        send.isEnabled = state.connected && state.canSendSms && !state.pendingSms && !composer.text.isNullOrBlank() &&
+        if (lineAddress != number) lineChosen = false
+        if (lineAddress != number || lineHistory !== state.data.messages) {
+            lineAddress = number
+            lineHistory = state.data.messages
+            replySim = number?.let(state.data::replyLine)
+        }
+        if (!lineChosen) {
+            val preferred = getSharedPreferences("receiver_call_settings", MODE_PRIVATE).getInt("sms_line", -1)
+            // Surface a missing SIM instead of silently sending a reply from another line.
+            simPicker.selected = replySim ?: preferred.takeIf { it >= 0 }
+        }
+        simPicker.render(state.connected && state.canSendSms && !state.pendingSms)
+        send.isEnabled = state.connected && state.canSendSms && !state.awaitingCallSimStatus && !state.pendingSms && !composer.text.isNullOrBlank() &&
             simPicker.canUse && number != null && conversationKey(number, state.data.country) !in state.data.smsLocal.blocked
     }
 

@@ -76,6 +76,39 @@ class CocFallbackRegressionTest {
         assertEquals(CallMedia.GATT, select.selectForAttempt(hybrid, CallMedia.COC, false, 100, false, true, CallMedia.COC))
         assertEquals(CallMedia.GATT, select.selectForAttempt(CallMediaPreference.GATT, null, true, 100, true, true, CallMedia.WIFI))
     }
+    @Test fun savedA73DirectPortSurvivesWifiHistoryAndAReadyLanOnTheNextCall() {
+        val select = RelayService.CoCGattRecovery.Companion
+        val hybrid = CallMediaPreference.HYBRID
+        for (port in listOf(SimPath.TX, SimPath.BOTH, SimPath.RX)) {
+            for (media in listOf(CallMedia.COC, CallMedia.GATT)) {
+                val route = CallAudioCalibration.Route(true, media, HandsetMethod.MUTE, port)
+                val saved = CallAudioCalibration.decode(route.encode())!!
+                val pref = select.attemptPreference(hybrid, saved, null, available = true)
+                assertFalse(select.switchesToWifi(pref, "next", null, null, proven = true, wifi = true))
+                val chosen = select.selectForAttempt(pref, null, true, 96, true, true,
+                    preferred = CallMedia.WIFI, prepareWifi = true, wifiReady = true)!!
+                assertEquals(media, chosen)
+                assertEquals(port, saved.simFor(true, chosen))
+                assertEquals(HandsetMethod.MUTE, saved.methodFor(true, chosen))
+            }
+        }
+    }
+
+    @Test fun directCalibrationStillHonorsManualMediaAndRecovery() {
+        val select = RelayService.CoCGattRecovery.Companion
+        val hybrid = CallMediaPreference.HYBRID
+        val saved = CallAudioCalibration.Route(true, CallMedia.COC, HandsetMethod.MUTE, SimPath.TX)
+        assertEquals(CallMediaPreference.WIFI, select.attemptPreference(CallMediaPreference.WIFI, saved, null, true))
+        assertEquals(hybrid, select.attemptPreference(hybrid, saved, CallMedia.GATT, true))
+        assertEquals(hybrid, select.attemptPreference(hybrid, saved.copy(sim = SimPath.SYSTEM), null, true))
+        assertEquals(hybrid, select.attemptPreference(hybrid, saved.copy(media = CallMedia.WIFI), null, true))
+        assertEquals(hybrid, select.attemptPreference(hybrid, null, null, true))
+        val fallback = select.attemptPreference(hybrid, saved, null, false)
+        assertTrue(select.switchesToWifi(fallback, "lost", "lost", null, proven = true, wifi = true))
+        assertEquals(CallMedia.GATT, select.selectForAttempt(fallback, null, false, 96, false, true, saved.media))
+        assertEquals(SimPath.SYSTEM, saved.simFor(true, CallMedia.GATT))
+    }
+
     @Test fun ringingWifiIsUsedOnceProvenWithoutWaitingForProof() {
         val hybrid = CallMediaPreference.HYBRID
         val select = RelayService.CoCGattRecovery.Companion

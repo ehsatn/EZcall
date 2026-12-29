@@ -7,6 +7,22 @@ import java.nio.ByteOrder
 import java.util.ArrayDeque
 
 class AudioRecoveryTest {
+    @Test fun mi10TProOnlyProbesUntouchedStartupSilenceOnce() {
+        val probe = SilentWriteProbe()
+        val firmware = SenderFirmware.profile("M2007J3SG", "5b283f610a")
+        fun attempt(fw: SenderFirmware = firmware, sim: SimPath = SimPath.SYSTEM, redirect: Boolean = false,
+                    waiting: Boolean = true, offset: Int = 0, tone: Boolean = false) =
+            probe.reserveStartup(fw, sim, redirect, waiting, offset, tone)
+        assertFalse(attempt(SenderFirmware.STANDARD))
+        assertFalse(attempt(sim = SimPath.TX))
+        assertFalse(attempt(redirect = true))
+        assertFalse(attempt(waiting = false))
+        assertFalse(attempt(offset = 2))
+        assertFalse(attempt(tone = true))
+        assertTrue(attempt())
+        assertFalse(attempt())
+    }
+
     @Test fun onlyOneSilentProbeForACompletelyBlockedLiveFrame() {
         val probe = SilentWriteProbe()
         assertFalse(probe.reserve(2, false, false))

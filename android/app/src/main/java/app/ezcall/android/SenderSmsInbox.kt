@@ -307,6 +307,7 @@ internal class SenderSmsInbox(private val context: Context) {
             val identity = saved ?: SmsIdentity(sim, date, false)
             val collision = identity.primarySim != sim
             if (saved == null || collision && !identity.collision) identities[legacy] = identity.copy(collision = collision)
+            packet.put("sim", sim)
             packet.put("id", smsSubscriptionID(legacy, sim, identity.primarySim))
         }
         return legacy

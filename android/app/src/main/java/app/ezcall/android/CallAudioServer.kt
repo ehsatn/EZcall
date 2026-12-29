@@ -206,7 +206,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                       calibration: Boolean, acoustic: Boolean, digital: Boolean): Media? {
         val redirect = request.mode == AudioBridge.MODE_REDIRECT
         val next = Media(output, attempt, redirect, request.fastCapture, calibration, request.isolateHandset,
-            request.allowsMicTrial(calibration, supportsHandsetAudioIsolation()), request.method, request.sim, acoustic, digital)
+            request.allowsMicTrial(calibration, supportsHandsetAudioIsolation()), request.method, request.sim, acoustic, digital, request.monitorRate && !calibration)
         synchronized(this) {
             media?.close()
             media = null
@@ -252,7 +252,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                               val allowRedirect: Boolean, private val fastCapture: Boolean,
                               private val calibration: Boolean, private val requireIsolation: Boolean,
                               private val micTrial: Boolean, private val method: HandsetMethod,
-                              private val sim: SimPath, private val acoustic: Boolean, private val digital: Boolean) {
+                              private val sim: SimPath, private val acoustic: Boolean, private val digital: Boolean, private val monitorRate: Boolean) {
         @Volatile private var digitalSession: DigitalCalibration? = null
         @Volatile private var probeSession: AcousticCalibration? = null
         private var rxPort: AudioDeviceInfo? = null
@@ -275,6 +275,14 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private val voicedMs = AtomicInteger()
         private val missingMs = AtomicInteger()
         private val downlinkMs = AtomicInteger()
+        private val downlinkVoicedMs = AtomicInteger()
+        private val measureLevels = firmware == SenderFirmware.NOTHING_PHONE_2A_CALIBRATION
+        // Per-stream maxima only. No PCM or time series are retained for diagnostics.
+        @Volatile private var rxRawPeak = 0
+        @Volatile private var rxSentPeak = 0
+        @Volatile private var txInputPeak = 0
+        @Volatile private var txOutputPeak = 0
+        @Volatile private var echoSuppressedMs = 0
         private val expiredFrames = AtomicInteger()
         private val writtenReceiverBytes = AtomicLong()
         private val startedAt = SystemClock.elapsedRealtime()
@@ -317,7 +325,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         @Volatile private var checkedRevision = 0
         @Volatile private var lastWriteAt = 0L
         private var stall: String? = null
-        private var voiceAtActivation = 0
+        @Volatile private var voiceAtActivation = 0
         private var trialDeadline: Long? = null
 
         fun open() {
@@ -455,6 +463,11 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 } else if (requireIsolation || holdHandsetSilence) handset.keepSilentUntilIdle()
                 else if (isolateHandset) handset.silence(muteMic)
                 else if (hanofer == null) handset.quietNormalCall()
+                // Validate this endpoint after routing. A previous endpoint's success
+                // cannot authorize exposing the call on a different microphone.
+                if (muteMic && method == HandsetMethod.MUTE && !handset.microphoneMuted()) {
+                    throw HandsetIsolationException(IllegalStateException("Route microphone still live"))
+                }
                 stage = Stage.ENDED
                 send(AudioBridge.ROUTE_ACTIVE, AudioBridge.tagged(next, byteArrayOf(mode.toByte())))
                 digitalSession = if (digital) DigitalCalibration(next) else null
@@ -550,7 +563,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         fun close(restoreHandset: Boolean = false) {
             if (!running) return
             running = false
-            val evidence = collectEvidence()
+            val evidence = runCatching { collectEvidence() }.getOrNull()
             pauseRelay(restoreHandset)
             runCatching { record?.stop() }
             runCatching { track?.stop() }
@@ -575,7 +588,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private fun pauseRelay(restoreHandset: Boolean = false) {
             if (receiverReady) {
                 microphoneMuted = runCatching { audio?.isMicrophoneMute }.getOrNull()
-                playback = handset.playbackState()
+                playback = runCatching { handset.playbackState() }.getOrNull()
             }
             readiness = 0
             probeSession = null
@@ -589,8 +602,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 track?.pause()
                 track?.flush()
             }
-            hanofer?.stop()
-            if (restoreHandset) releaseHanofer()
+            runCatching { hanofer?.stop() }.onFailure { log("Modem stop failed") }
+            if (restoreHandset) runCatching { releaseHanofer() }.onFailure { log("Modem restore failed") }
             if (restoreHandset) handset.resumeHandset() else handset.pauseRelay()
         }
 
@@ -618,6 +631,12 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 "duration_ms" to SystemClock.elapsedRealtime() - startedAt,
                 "received_ms" to receivedMs.get(), "voiced_ms" to voicedTime, "missing_ms" to missingMs.get(),
                 "downlink_ms" to downlinkMs.get(), "written_receiver_bytes" to writtenReceiverBytes.get(),
+                "downlink_voiced_ms" to downlinkVoicedMs.get().takeIf { measureLevels },
+                "rx_raw_peak_rms" to rxRawPeak.takeIf { measureLevels },
+                "rx_sent_peak_rms" to rxSentPeak.takeIf { measureLevels },
+                "tx_input_peak_rms" to txInputPeak.takeIf { measureLevels },
+                "tx_output_peak_rms" to txOutputPeak.takeIf { measureLevels },
+                "echo_suppressed_ms" to echoSuppressedMs.takeIf { measureLevels },
                 "expired_frames" to expiredFrames.get(), "overflow_frames" to uplinkOverflow.get(),
                 "underruns" to runCatching { track?.underrunCount }.getOrNull(),
                 "first_pcm_ms" to firstPcmMs, "output_type" to outputType, "open_error" to openError,
@@ -642,7 +661,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 failed = true
                 this.stage = stage
                 this.stall = stall
-                val detail = collectEvidence()
+                val detail = runCatching { collectEvidence() }.getOrNull()
                 pauseRelay()
                 detail
             }
@@ -728,6 +747,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         }
                         val mono = stereo?.convert(buffer) ?: buffer
                         val captured = converter?.convert(mono) ?: mono
+                        if (measureLevels) rxRawPeak = maxOf(rxRawPeak, UplinkCheck.rms(captured).toInt())
                         val frame = if (digital) {
                             val session = digitalSession?.takeIf { it.revision == activeReadiness } ?: continue
                             session.toReceiver(captured, now - readyAt)
@@ -740,11 +760,16 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                             echoLogged = true
                             log("Normal call: suppressed injected audio in the downlink")
                         }
-                        stats.add(captured)
+                        val voiced = stats.add(captured)
                         downlinkGain?.process(frame, matched)
                         returnEcho?.remember(activeReadiness, frame)
                         send(AudioBridge.PCM, AudioBridge.tagged(activeReadiness, frame))
+                        if (measureLevels) {
+                            rxSentPeak = maxOf(rxSentPeak, UplinkCheck.rms(frame).toInt())
+                            if (matched) echoSuppressedMs += frameMs.toInt()
+                        }
                         downlinkMs.addAndGet(frameMs.toInt())
+                        if (voiced) downlinkVoicedMs.addAndGet(frameMs.toInt())
                     }
                 }
             } catch (error: Exception) {
@@ -757,6 +782,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private fun inject() {
             var generation = uplinkGeneration
             var returnMatches = 0
+            var pace = UplinkPace()
             var writeProbe = SilentWriteProbe()
             val lowLatency = hanofer != null && !calibration && !fastCapture
             var voice = AudioBridge.UplinkPcm(extraUplinkFrames, lowLatency)
@@ -786,6 +812,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         converter?.reset()
                         stats.flush()
                         generation = uplinkGeneration
+                        pace = UplinkPace()
                         writeProbe = SilentWriteProbe()
                         voice = AudioBridge.UplinkPcm(extraUplinkFrames, lowLatency)
                         tone = null
@@ -805,6 +832,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                     }
                     val expiredBefore = voice.expiredFrames
                     val received = voice.poll(uplink, SystemClock.elapsedRealtime())
+                    if (measureLevels && received != null)
+                        txInputPeak = maxOf(txInputPeak, UplinkCheck.rms(received).toInt())
                     val expired = voice.expiredFrames - expiredBefore
                     if (expired > 0) expiredFrames.addAndGet(expired)
                     // Compare the receiver microphone with audio sent to its earpiece before boosting or mixing DTMF.
@@ -840,10 +869,12 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                     if (signal == null) check?.injected(SystemClock.elapsedRealtime(), UplinkCheck.rms(pcm))
                     echoFilter?.remember(generation, pcm)
                     var outputPcm = converter?.convert(pcm) ?: pcm
+                    if (measureLevels) txOutputPeak = maxOf(txOutputPeak, UplinkCheck.rms(outputPcm).toInt())
                     val activeReadiness = readiness
                     var probing = false
                     var offset = 0
                     var writeProgressAt = SystemClock.elapsedRealtime()
+                    var blockedMs = 0L
                     while (running && receiverReady && generation == uplinkGeneration && offset < outputPcm.size) {
                         checkTelephonyOutput(sink)
                         val written = sink.write(outputPcm, offset, outputPcm.size - offset, AudioTrack.WRITE_NON_BLOCKING)
@@ -856,7 +887,13 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                             if (SystemClock.elapsedRealtime() - writeProgressAt >= PcmCaptureClock.MAX_DELAY_MS) {
                                 // Never replay stale speech. Give a full HAL buffer one silent frame
                                 // of grace before handing off to the existing bounded route recovery.
-                                if (writeProbe.reserve(offset, calibration || digital || acoustic || micTrial, signal != null)) {
+                                val canProbe = when {
+                                    digital || acoustic || micTrial -> false
+                                    calibration -> writeProbe.reserveStartup(firmware, sim, allowRedirect,
+                                        firstFrame && received == null, offset, signal != null)
+                                    else -> writeProbe.reserve(offset, calibration = false, tone = signal != null)
+                                }
+                                if (canProbe) {
                                     probing = true
                                     outputPcm = ByteArray(outputPcm.size)
                                     if (received != null) expiredFrames.incrementAndGet()
@@ -869,12 +906,22 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                                 break
                             }
                             Thread.sleep(3)
+                            blockedMs += 3
                             continue
                         }
                         writeProgressAt = SystemClock.elapsedRealtime()
                         lastWriteAt = writeProgressAt
                         offset += written
                         if (!probing && !digital && !acoustic && received != null) writtenReceiverBytes.addAndGet(written.toLong())
+                    }
+                    // A positive end-to-end voice check outranks an indirect rate estimate.
+                    if (monitorRate && uplinkVerdict != "reached" && voicedMs.get() - voiceAtActivation >= 200 &&
+                        offset == outputPcm.size && generation == uplinkGeneration &&
+                        pace.slow(lastWriteAt, offset / 2, sink.sampleRate, blockedMs)) {
+                        mediaFailed(Stage.INJECT_STALLED, "Telephony playback persistently below real time.",
+                            IOException("Slow telephony output"), expectedReadiness = activeReadiness, stall = "slow_output")
+                        // A concurrent route change may have retired this readiness already.
+                        if (failed || !running) return
                     }
                 }
             } catch (error: Exception) {
@@ -1251,8 +1298,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             else -> false
         }
 
-        private fun tryRates(port: AudioDeviceInfo?, open: (Int) -> Unit) {
-            val rates = if (hanofer != null) listOf(16000) else if (port == null) TelephonyPcm.rates else
+        private fun tryRates(port: AudioDeviceInfo?, systemRates: List<Int> = TelephonyPcm.rates, open: (Int) -> Unit) {
+            val rates = if (hanofer != null) listOf(16000) else if (port == null) systemRates else
                 TelephonyPcm.portRates(runCatching { port.sampleRates }.getOrNull())
             for (rate in rates) {
                 open(rate)
@@ -1326,7 +1373,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             }
         }
 
-        private fun openUplink() = tryRates(txPort, ::openUplink)
+        private fun openUplink() = tryRates(txPort, firmware.systemUplinkRates(sim), ::openUplink)
 
         private fun openUplink(rate: Int) {
             val format = AudioFormat.Builder().setSampleRate(rate)

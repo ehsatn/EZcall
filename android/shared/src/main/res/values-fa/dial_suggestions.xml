@@ -1,0 +1,4 @@
+<resources>
+    <string name="dial_more_count">+%1$d</string>
+    <string name="dial_more_accessibility">نمایش %1$d نتیجهٔ دیگر</string>
+</resources>

@@ -7,6 +7,29 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ConnectionJournalTest {
+    @Test fun liveTestActionsAndLevelsKeepOnlyFixedValues() {
+        val event = ConnectionJournal.reportEvents(listOf(Entry(10, Code.LIVE_TEST_ACTION,
+            "attempt=7, action=next, media=gatt, extra=private")), 5).single()
+        assertEquals(mapOf("code" to "LIVE_TEST_ACTION", "elapsed_ms" to 5L, "attempt" to 7,
+            "action" to "next", "media" to "gatt"), event)
+        val detail = "attempt=7 route=normal stage=ended received_ms=1000 voiced_ms=500"
+        val levels = AudioDiagnostics.localLevels.joinToString(" ") { "$it=123" }
+        val local = AudioDiagnostics.attempt("$detail $levels")!!
+        assertEquals(123, local["rx_sent_peak_rms"])
+        assertEquals(AudioDiagnostics.attempt(detail), local - AudioDiagnostics.localLevels)
+        assertNull(AudioDiagnostics.attempt("$detail tx_output_peak_rms=32769"))
+    }
+
+    @Test fun cellularEndExportsOnlyNumericCauseAndReceiverRequest() {
+        val events = ConnectionJournal.reportEvents(listOf(
+            Entry(10, Code.RECEIVER_END_REQUEST),
+            Entry(12, Code.CELLULAR_ENDED, "disconnect_code=1, reason=private"),
+            Entry(13, Code.CELLULAR_ENDED, "disconnect_code=private")), 10)
+        assertEquals("RECEIVER_END_REQUEST", events.first()["code"])
+        assertEquals(mapOf("code" to "CELLULAR_ENDED", "elapsed_ms" to 2L, "disconnect_code" to 1), events[1])
+        assertNull(events[2]["disconnect_code"])
+    }
+
     @Test fun handshakeAndAudioStallsExportOnlyFixedFields() {
         val events = ConnectionJournal.reportEvents(listOf(
             Entry(10, Code.BLE_HANDSHAKE_TIMEOUT, "subscribed=true, hello=false, name=private"),
@@ -174,6 +197,8 @@ class ConnectionJournalTest {
         val extra = " direct=none handset_method=mute uplink_check=reached mic_trial=false" +
             " telephony_rx=true telephony_tx=true interceptable=true"
         assertEquals("none", AudioDiagnostics.attempt(detail + extra)?.get("direct"))
+        assertEquals(260, AudioDiagnostics.attempt("$detail downlink_voiced_ms=260")?.get("downlink_voiced_ms"))
+        assertNull(AudioDiagnostics.attempt("$detail downlink_voiced_ms=-1"))
         assertNull(AudioDiagnostics.attempt("$detail direct=raw"))
         assertNull(AudioDiagnostics.attempt("$detail handset_method=private"))
         assertNull(AudioDiagnostics.attempt("$detail uplink_check=false"))

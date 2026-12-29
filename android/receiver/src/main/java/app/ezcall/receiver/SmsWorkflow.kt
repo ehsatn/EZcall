@@ -323,7 +323,7 @@ internal class SmsNotificationAction : android.content.BroadcastReceiver() {
             READ -> service.markSms(setOf(id), read = true)
             REPLY -> {
                 val text = androidx.core.app.RemoteInput.getResultsFromIntent(intent)?.getCharSequence(TEXT)?.toString() ?: return
-                if (service.sendSms(sms.address, text)) service.markSms(setOf(id), read = true)
+                if (service.sendSms(sms.address, text, sim = sms.sim)) service.markSms(setOf(id), read = true)
                 else android.widget.Toast.makeText(context, R.string.sms_reply_unavailable, android.widget.Toast.LENGTH_LONG).show()
             }
         }

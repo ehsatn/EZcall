@@ -24,8 +24,8 @@ android {
         applicationId = "app.ezcall.receiver"
         minSdk = 29
         targetSdk = 36
-        versionCode = 65
-        versionName = "0.1.64"
+        versionCode = 66
+        versionName = "0.1.65"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "PLAY_DISTRIBUTION", "false")
         buildConfigField("boolean", "HANOFER_TEST", (providers.gradleProperty("hanoferTest").orNull == "true").toString())

@@ -1,0 +1,7 @@
+<resources>
+    <string name="sms_line_preference">SIM for new messages</string>
+    <string name="battery_level_setting">Sender battery alert · every 5%</string>
+    <string name="battery_disabled">Off</string>
+    <string name="first_call_check">Test your first call</string>
+    <string name="first_call_steps">1. Connect the phones and check that call audio is ready.\n2. Lock this phone and call the Sender SIM from another phone.\n3. Answer here. Speak and listen in both directions.\n4. Hang up and check that both phones end the call.</string>
+</resources>

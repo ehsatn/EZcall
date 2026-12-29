@@ -1,0 +1,4 @@
+<resources>
+    <string name="dial_more_count">+%1$d</string>
+    <string name="dial_more_accessibility">Show %1$d more matches</string>
+</resources>

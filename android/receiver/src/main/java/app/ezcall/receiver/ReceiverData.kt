@@ -25,7 +25,7 @@ internal data class ReceivedSms(val id: String, val address: String, val body: S
                                  val row: Long? = null, val read: Boolean? = null, val confirmedRequest: String? = null,
                                  val delivered: Boolean? = null,
                                  val guardDecision: String? = null, val guardCategory: String? = null,
-                                 val guardScore: Int? = null, val guardReasons: String? = null) {
+                                 val guardScore: Int? = null, val guardReasons: String? = null, val sim: Int? = null) {
     fun matchesSentCopy(copy: ReceivedSms, country: String): Boolean =
         direction == "out" && copy.direction == "out" && body == copy.body &&
             conversationKey(address, country) == conversationKey(copy.address, country) &&
@@ -129,6 +129,7 @@ internal fun mergeSms(latest: Collection<ReceivedSms>, earlier: Collection<Recei
                 guardDecision = chosen.guardDecision ?: first.guardDecision ?: sms.guardDecision,
                 guardCategory = chosen.guardCategory ?: first.guardCategory ?: sms.guardCategory,
                 guardScore = chosen.guardScore ?: first.guardScore ?: sms.guardScore,
+                sim = chosen.sim ?: first.sim ?: sms.sim,
                 guardReasons = chosen.guardReasons ?: first.guardReasons ?: sms.guardReasons)
         }
     }
@@ -279,6 +280,7 @@ internal data class ReceiverData(
                     guardDecision = sms.guardDecision ?: old.guardDecision,
                     guardCategory = sms.guardCategory ?: old.guardCategory,
                     guardScore = sms.guardScore ?: old.guardScore,
+                    sim = sms.sim ?: old.sim,
                     guardReasons = sms.guardReasons ?: old.guardReasons)
             }
         }
@@ -375,7 +377,7 @@ internal data class ReceiverData(
 
     fun name(number: String, unknown: String): String {
         if (number.isBlank()) return unknown
-        return contactsByNumber[conversationKey(number, country)]?.name ?: number
+        return contactsByNumber[conversationKey(number, country)]?.name?.takeIf(String::isNotBlank) ?: number
     }
 }
 
@@ -410,6 +412,7 @@ internal fun JSONObject.sms(): ReceivedSms? {
         guardDecision = (opt("guardDecision") as? String)?.takeIf { it in setOf("HAM", "SPAM", "REVIEW") },
         guardCategory = (opt("guardCategory") as? String)?.takeIf { it.length in 1..32 },
         guardScore = (opt("guardScore") as? Number)?.toInt()?.takeIf { it in 0..100 },
+        sim = app.ezcall.android.SimRoutes.subscriptionID(opt("sim")),
         guardReasons = (opt("guardReasons") as? String)?.take(256))
 }
 
@@ -642,6 +645,7 @@ internal class ReceiverVault(private val context: Context) {
                         if (it.guardDecision != null) put("guardDecision", it.guardDecision)
                         if (it.guardCategory != null) put("guardCategory", it.guardCategory)
                         if (it.guardScore != null) put("guardScore", it.guardScore)
+                        if (it.sim != null) put("sim", it.sim)
                         if (it.guardReasons != null) put("guardReasons", it.guardReasons)
                     }
             }))
@@ -727,4 +731,17 @@ internal fun senderBatteryTier(level: Int) = when {
     level <= 10 -> 2
     level <= 20 -> 1
     else -> 0
+}
+
+internal fun ReceiverData.replyLine(number: String): Int? {
+    val key = conversationKey(number, country)
+    if (key.isBlank()) return null
+    return messages.asSequence().filter { it.direction == "in" && conversationKey(it.address, country) == key }
+        .maxByOrNull { it.date }?.sim
+}
+
+internal fun batteryAlertStep(level: Int, threshold: Int): Int = when {
+    threshold == 0 -> senderBatteryTier(level)
+    threshold < 0 || level !in 0..threshold -> 0
+    else -> 1 + (threshold - level) / 5
 }

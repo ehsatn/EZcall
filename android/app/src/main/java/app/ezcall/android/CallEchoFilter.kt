@@ -11,6 +11,8 @@ internal class CallEchoFilter(private val modemMix: Boolean = false) {
     private val reference = ShortArray(history.size)
     private var captured = ShortArray(AudioBridge.FRAME_SAMPLES)
     private var generation = -1
+    private var matchedGeneration = -1
+    private var matchedDelay = -1
     private var end = 0
     private var size = 0
 
@@ -60,6 +62,12 @@ internal class CallEchoFilter(private val modemMix: Boolean = false) {
                 delayMatch = start
             }
         }
+        // Include the previous lag at sample precision. A broadband echo can be
+        // missed by the decimated search when the true lag lies between steps.
+        if (matchedGeneration == callGeneration && matchedDelay in 0..latest) {
+            val previous = latest - matchedDelay
+            if (match(previous, 16) > best) delayMatch = previous
+        }
         val coarseMatch = delayMatch
         best = 0.0
         for (start in maxOf(0, coarseMatch - SEARCH_STEP)..minOf(latest, coarseMatch + SEARCH_STEP)) {
@@ -79,6 +87,8 @@ internal class CallEchoFilter(private val modemMix: Boolean = false) {
         }
         // Leave uncorrelated far-end speech alone, including speech in frames without a usable reference.
         if (power < MIN_POWER * captured.size || product * product < 0.45 * power * capturePower) return false
+        matchedDelay = latest - delayMatch
+        matchedGeneration = callGeneration
         val gain = (product / power).coerceIn(-2.0, 2.0)
         // The modem returns a digital copy even at frame boundaries. Keep the crossfade for double talk.
         val digitalCopy = modemMix && product * product > 0.94 * power * capturePower

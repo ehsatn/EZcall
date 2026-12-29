@@ -8,6 +8,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BleSubscriptionTest {
+    @Test fun onlyGuidedHybridOnReportedNothingBuildPrefersAvailableGatt() {
+        val device = SenderFirmware.profile("A142", "2612031127")
+        val paths = listOf(CallMedia.COC, CallMedia.GATT, CallMedia.WIFI)
+        val hybrid = CallMediaPreference.HYBRID
+        assertEquals(CallMedia.GATT, device.calibrationMedia(hybrid, paths, guided = true))
+        assertEquals(CallMedia.COC, device.calibrationMedia(hybrid, paths - CallMedia.GATT, guided = true))
+        assertEquals(CallMedia.COC, device.calibrationMedia(hybrid, paths, guided = false))
+        assertEquals(CallMedia.COC, device.calibrationMedia(CallMediaPreference.COC, paths, guided = true))
+        assertEquals(CallMedia.WIFI, device.calibrationMedia(CallMediaPreference.WIFI, paths, guided = true))
+        for (other in listOf(SenderFirmware.profile("A142", "2611121938"), SenderFirmware.profile("A142", "2612031128"),
+            SenderFirmware.profile("other", "2612031127"))) {
+            assertEquals(CallMedia.COC, other.calibrationMedia(hybrid, paths, guided = true))
+        }
+    }
+
     @Test fun onlyValidatedA17FirmwareStartsWithEarlyIphoneLinkProtection() {
         assertEquals(400L, SenderFirmware.profile("SM-A175F", "A175FXXU7DZJ7").initialIphoneLinkDelayMs)
         assertEquals(6_000L, SenderFirmware.profile("SM-A175F", "other").initialIphoneLinkDelayMs)

@@ -2175,7 +2175,11 @@ class MainActivity : AppCompatActivity() {
         val waiting = phase == CallAudioCalibration.Phase.WAITING
         val active = test.running || waiting
         val choosing = phase == CallAudioCalibration.Phase.IDLE || phase == CallAudioCalibration.Phase.UPDATE_RECEIVER
-        val title = if (!choosing && test.digital) R.string.s_test_auto else R.string.s_real_audio_title
+        val title = when {
+            test.liveConversation -> R.string.s_live_conversation
+            !choosing && test.digital -> R.string.s_test_auto
+            else -> R.string.s_real_audio_title
+        }
         panel.addView(row().apply {
             addView(sectionTitle(getString(title), R.style.TextAppearance_ezcall_HeadlineSmall),
                 LinearLayout.LayoutParams(0, -2, 1f))
@@ -2187,12 +2191,44 @@ class MainActivity : AppCompatActivity() {
             calibrationMessage(phase, ready)?.let {
                 panel.addView(secondaryText(getString(it)), space(top = 8))
             }
+            val canStart = ready && RelayState.pezhvak.firstOrNull()?.running != true
+            val firmware = SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL)
+            if (supportsHandsetAudioIsolation() && firmware.supportsLiveTest) {
+                panel.addView(actionButton(getString(R.string.s_live_conversation)) {
+                    armAudioCalibration(liveConversation = true)
+                }.apply { isEnabled = canStart }, space(top = 16))
+                panel.addView(secondaryText(getString(R.string.s_live_hint)), space(top = 8))
+                if (firmware.supportsLiveMicTrial) {
+                    fun diagnostic(title: Int, warning: Int, openMic: Boolean) {
+                        panel.addView(outlineButton(getString(title)) {
+                            ModalSheetBuilder(this).setTitle(title).setMessage(warning)
+                                .setNegativeButton(R.string.ez_cancel, null)
+                                .setPositiveButton(R.string.s_test_start_manual) { _, _ ->
+                                    armAudioCalibration(liveConversation = true, minimumVolume = !openMic, micTrial = openMic)
+                                }.show()
+                        }.apply { isEnabled = canStart }, space(top = 8))
+                    }
+                    if (firmware == SenderFirmware.NOTHING_PHONE_2A_CALIBRATION)
+                        diagnostic(R.string.s_live_low, R.string.s_live_low_warning, false)
+                    diagnostic(R.string.s_live_mic, R.string.s_live_mic_warning, true)
+                }
+                panel.addView(divider(0), space(top = 16))
+            }
             panel.addView(guidedInstructions(waiting = false), space(top = 16))
             panel.addView(body(getString(R.string.s_test_privacy)), space(top = 12))
-            val canStart = ready && RelayState.pezhvak.firstOrNull()?.running != true
             panel.addView(tonalButton(getString(R.string.s_pezhvak_complete)) { armAudioCalibration() }
                 .apply { isEnabled = canStart }, space(top = 16))
             if (supportsHandsetAudioIsolation()) {
+                if (SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL) == SenderFirmware.GALAXY_S22_ULTRA_SILENT_UPLINK) {
+                    panel.addView(outlineButton(getString(R.string.s_test_open_mic)) {
+                        ModalSheetBuilder(this).setTitle(R.string.s_test_open_mic)
+                            .setMessage(R.string.s_test_open_mic_warning)
+                            .setNegativeButton(R.string.ez_cancel, null)
+                            .setPositiveButton(R.string.s_test_start_manual) { _, _ ->
+                                armAudioCalibration(micTrial = true)
+                            }.show()
+                    }.apply { isEnabled = canStart }, space(top = 8))
+                }
                 panel.addView(outlineButton(getString(R.string.s_test_minimum_volume)) {
                     ModalSheetBuilder(this).setTitle(R.string.s_test_minimum_volume)
                         .setMessage(R.string.s_test_minimum_warning)
@@ -2225,7 +2261,8 @@ class MainActivity : AppCompatActivity() {
                         R.style.TextAppearance_ezcall_TitleMedium), LinearLayout.LayoutParams(0, -2, 1f))
                 }, space())
                 addView(divider(0), space(top = 16))
-                addView(secondaryText(getString(if (test.digital) R.string.s_test_auto_wait
+                addView(secondaryText(getString(if (test.liveConversation) R.string.s_live_wait
+                    else if (test.digital) R.string.s_test_auto_wait
                     else R.string.s_calibration_call_steps)), space(top = 16))
                 if (test.digital && test.endAfterTest) addView(groupLabel(R.string.s_test_hangup_on), space(top = 12))
             } else {
@@ -2237,6 +2274,22 @@ class MainActivity : AppCompatActivity() {
         }
         panel.addView(surfaceCard(card), space(top = 16))
         if (active) {
+            state?.liveStep?.takeUnless { test.micTrial }?.let { step ->
+                fun choose(next: Boolean) {
+                    if (!RelayService.selectLiveMethod(step, next)) {
+                        Toast.makeText(this, R.string.s_method_changed, Toast.LENGTH_SHORT).show()
+                    }
+                }
+                panel.addView(actionButton(getString(R.string.s_save_current_method)) { choose(false) }, space(top = 16))
+                if (step.hasNext) panel.addView(tonalButton(getString(R.string.s_live_next)) { choose(true) }, space(top = 8))
+            }
+            state?.manualProbe?.let { probe ->
+                panel.addView(actionButton(getString(R.string.s_save_current_method)) {
+                    if (!RelayService.saveCurrentAudioMethod(probe)) {
+                        Toast.makeText(this, R.string.s_method_changed, Toast.LENGTH_SHORT).show()
+                    }
+                }, space(top = 16))
+            }
             panel.addView(outlineButton(getString(R.string.s_real_audio_cancel)) {
                 RelayService.cancelAudioCalibration()
             }, space(top = 16))
@@ -2897,6 +2950,7 @@ class MainActivity : AppCompatActivity() {
         state.finished.forEachIndexed { index, step ->
             val outcome = when (step.outcome) {
                 CallAudioCalibration.Outcome.VERIFIED -> R.string.s_test_verified
+                CallAudioCalibration.Outcome.MANUAL -> R.string.s_method_saved_manually
                 CallAudioCalibration.Outcome.INTERNAL -> R.string.s_test_internal
                 CallAudioCalibration.Outcome.NO_PLAYBACK -> R.string.s_test_no_playback
                 CallAudioCalibration.Outcome.MIC_INACTIVE -> R.string.s_pezhvak_unconfirmed
@@ -2946,6 +3000,9 @@ class MainActivity : AppCompatActivity() {
     private fun calibrationMessage(phase: CallAudioCalibration.Phase, ready: Boolean) = when {
         RelayState.calibration.digital && phase == CallAudioCalibration.Phase.WAITING -> R.string.s_digital_steps
         phase == CallAudioCalibration.Phase.CONNECTING -> R.string.s_calibration_connecting
+        RelayState.calibration.liveConversation && RelayState.calibration.micTrial && RelayState.calibration.running ->
+            R.string.s_live_mic_active
+        RelayState.calibration.liveConversation && RelayState.calibration.running -> R.string.s_live_speak
         RelayState.calibration.digital && RelayState.calibration.running && RelayState.calibration.downlinkPlayed ->
             R.string.s_test_playback
         RelayState.calibration.digital && RelayState.calibration.running -> R.string.s_digital_active
@@ -2972,7 +3029,9 @@ class MainActivity : AppCompatActivity() {
             else -> R.string.s_calibration_speak
         }
         CallAudioCalibration.Phase.INTERNAL -> R.string.s_digital_local
-        CallAudioCalibration.Phase.PASSED -> if (RelayState.calibration.passedMicTrial) R.string.s_mic_trial_passed
+        CallAudioCalibration.Phase.PASSED -> if (RelayState.calibration.progress()?.finished?.lastOrNull()?.outcome ==
+            CallAudioCalibration.Outcome.MANUAL) R.string.s_method_saved_manually
+            else if (RelayState.calibration.passedMicTrial) R.string.s_mic_trial_passed
             else if (RelayState.calibration.micPassed) R.string.s_pezhvak_done else R.string.s_pezhvak_legacy
         CallAudioCalibration.Phase.FAILED -> when (RelayState.calibration.progress()?.finished?.lastOrNull()?.outcome) {
             CallAudioCalibration.Outcome.MIC_SILENT -> R.string.s_pezhvak_no_input
@@ -3106,14 +3165,16 @@ class MainActivity : AppCompatActivity() {
         if (detail == Detail.GUIDE) renderPage() else showDetail(Detail.GUIDE)
     }
 
-    private fun armAudioCalibration(minimumVolume: Boolean = false) {
+    private fun armAudioCalibration(minimumVolume: Boolean = false, micTrial: Boolean = false,
+                                    liveConversation: Boolean = false) {
         if (runCatching { getSystemService(TelecomManager::class.java).isInCall }.getOrDefault(true)) {
             ModalSheetBuilder(this).setTitle(R.string.s_real_audio_title)
                 .setMessage(R.string.s_real_audio_end_first).setPositiveButton(android.R.string.ok, null).show()
             return
         }
         fun start(receiver: String?) {
-            RelayService.armAudioCalibration(receiver, minimumVolume = minimumVolume)
+            RelayService.armAudioCalibration(receiver, micTrial = micTrial, minimumVolume = minimumVolume,
+                liveConversation = liveConversation)
             scroll.smoothScrollTo(0, 0)
         }
         val receivers = RelayService.calibrationReceivers()
@@ -3223,7 +3284,7 @@ class MainActivity : AppCompatActivity() {
             val test = ConnectionCheck.latestReport(context)?.let { JSONObject(it.toString()) }
             if (destination != null) {
                 val saved = runCatching {
-                    val data = DeviceProfile.cloudReport(context, test, reports).current
+                    val data = DeviceProfile.cloudReport(context, test, reports, localFile = true).current
                     checkNotNull(context.contentResolver.openOutputStream(destination, "wt")).use { it.write(data) }
                 }
                 if (saved.isSuccess) SenderTasks.ReportResult.SAVED else SenderTasks.ReportResult.SAVE_FAILED

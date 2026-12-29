@@ -37,7 +37,13 @@ internal class AdaptiveSpeechPlayback(paired: Boolean) {
     private var expired = 0
 
     private val capacity get() = if (rawMode) RAW_CAPACITY else OPUS_CAPACITY
-    private val maxTarget get() = if (rawMode) RAW_MAX_TARGET else OPUS_CAPACITY
+    // A paired notification adds two frames atomically from the playout clock's
+    // perspective. Waiting for five in a five-slot queue would drop the oldest.
+    private val maxTarget get() = when {
+        rawMode -> RAW_MAX_TARGET
+        opusMinimum == 4 -> 4
+        else -> OPUS_CAPACITY
+    }
     private val maxAge get() = if (rawMode) RAW_MAX_AGE_MS else PcmCaptureClock.MAX_DELAY_MS
 
     @Synchronized
@@ -87,7 +93,11 @@ internal class AdaptiveSpeechPlayback(paired: Boolean) {
         }
         val head = frames.peekFirst()
         if (!primed) {
-            if (head == null || frames.size < target) return null
+            // Reserve one additional frame only on variable links. Never wait beyond
+            // the normal age budget or add latency to healthy or paired streams at capacity.
+            val reserve = if (!rawMode && jitterMs > 12 && head != null && now > head.receivedAt &&
+                now - head.receivedAt < target * OPUS_FRAME_MS) minOf(maxTarget, target + 1) else target
+            if (head == null || frames.size < reserve) return null
             nextNumber = head.number
             primed = true
             missing = 0
@@ -185,12 +195,45 @@ internal class SpeechConcealment {
     private var last: ByteArray? = null
     private var missing = 0
     private var edge = 0
+    private var period = 0
+    private var splice = false
+
+    fun trimmed() { splice = true }
+
+    // Match the last 4 ms to a preceding pitch cycle. Fall back for unvoiced
+    // audio, DC or weak matches. Only runs on the first unrecovered gap.
+    private fun pitch(samples: java.nio.ShortBuffer): Int {
+        val end = samples.limit()
+        val window = Opus.SAMPLE_RATE / 250
+        var best = 0.72
+        var lag = 0
+        for (delay in Opus.SAMPLE_RATE / 400..minOf(end - window, Opus.SAMPLE_RATE / 70) step 2) {
+            var xy = 0.0
+            var xx = 0.0
+            var yy = 0.0
+            for (j in end - window until end step 4) {
+                val x = samples[j].toDouble()
+                val y = samples[j - delay].toDouble()
+                xy += x * y
+                xx += x * x
+                yy += y * y
+            }
+            if (xy <= 0 || minOf(xx, yy) < window * 1024.0) continue
+            val score = xy * xy / (xx * yy)
+            if (score > best) {
+                lag = delay
+                best = score
+            }
+        }
+        return lag
+    }
     private val scratch = ByteArray(Opus.FRAME_BYTES)
     private val shortScratch = ByteArray(LanPcm.FRAME_BYTES)
 
     fun audio(pcm: ByteArray): ByteArray {
         val samples = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-        if (missing > 0) {
+        if (missing > 0 || splice) {
+            splice = false
             val fade = minOf(FADE_SAMPLES, samples.limit())
             for (index in 0 until fade) {
                 val sample = samples[index].toInt()
@@ -210,12 +253,19 @@ internal class SpeechConcealment {
         val source = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         val target = ByteBuffer.wrap(output).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
         val length = minOf(source.limit(), target.limit())
-        val offset = source.limit() - length
+        if (missing == 0) period = pitch(source)
+        val cycle = if (period > 0) period else length
+        val offset = source.limit() - cycle
+        val elapsed = missing * target.limit()
         val fade = minOf(FADE_SAMPLES, length)
         val startGain = if (missing++ == 0) 70 else 35
         for (index in 0 until target.limit()) {
             val gain = startGain * 2 - 70 * (index + 1) / target.limit()
-            val sample = source[offset + index % length] * gain / 200
+            val sample = if (period > 0) {
+                val at = elapsed + index
+                val hold = minOf(length / 2, Opus.SAMPLE_RATE / 100)
+                source[offset + at % cycle] * minOf(length * 2 - hold, length * 2 - at - 1) / (length * 2 - hold)
+            } else source[offset + index % length] * gain / 200
             target.put(index, (if (index < fade) blend(edge, sample, index + 1, fade) else sample).toShort())
         }
         edge = target[target.limit() - 1].toInt()
@@ -224,6 +274,7 @@ internal class SpeechConcealment {
 
     fun reset() {
         last = null
+        splice = false
         missing = 0
         edge = 0
     }

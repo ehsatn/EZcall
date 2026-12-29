@@ -7,11 +7,203 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CallAudioCalibrationTest {
+    @Test fun a14Dzk1StartsWithDirectTxAndCanSaveLiveAudio() {
+        val firmware = SenderFirmware.profile("SM-A145P", "A145PXXSFDZK1")
+        assertTrue(firmware.supportsLiveTest)
+        assertFalse(firmware.supportsLiveMicTrial)
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("SM-A145P", "A145PXXSFDZK2"))
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("SM-A145F", "A145PXXSFDZK1"))
+        assertDirectTransmitFirst(firmware)
+        val test = CallAudioCalibration()
+        test.arm("receiver", liveConversation = true)
+        test.bind("call", CallAudioCalibration.candidates(listOf(CallMedia.COC, CallMedia.GATT, CallMedia.WIFI),
+            false, true), testPorts = true, prioritizeTx = firmware.prioritizeTx)
+        test.active("call", 0, attempt = 1, readiness = 1)
+        val saved = test.saveLive(test.liveStep!!)!!
+        assertEquals(CallAudioCalibration.Route(true, CallMedia.COC, HandsetMethod.MUTE, SimPath.TX), saved)
+        assertEquals(saved, CallAudioCalibration.decode(saved.encode()))
+    }
+
+    @Test fun liveMicTrialIsLimitedToOptInDiagnosticBuilds() {
+        assertTrue(SenderFirmware.profile("M2007J3SG", "5b283f610a").supportsLiveMicTrial)
+        assertTrue(SenderFirmware.profile("A142", "2612031127").supportsLiveMicTrial)
+        assertFalse(SenderFirmware.profile("M2007J3SG", "5b283f610b").supportsLiveMicTrial)
+        assertFalse(SenderFirmware.profile("SM-A736B", "A736BXXSCGZL5").supportsLiveMicTrial)
+    }
+
+    @Test fun nothingLiveMicIsOneTemporarySystemRouteAndCannotBeSaved() {
+        val test = CallAudioCalibration()
+        val paths = CallAudioCalibration.candidates(listOf(CallMedia.GATT, CallMedia.COC), false, true)
+        test.arm("receiver", liveConversation = true, micTrial = true)
+        test.bind("call", paths, testPorts = true)
+        assertTrue(test.micTrial)
+        assertEquals(CallAudioCalibration.Route(true, CallMedia.GATT), test.route)
+        test.active("call", 0, attempt = 1, readiness = 1)
+        val step = test.liveStep!!
+        assertFalse(step.hasNext)
+        assertNull(test.saveLive(step))
+        test.advance()
+        assertFalse(test.running || test.micTrial)
+        assertNull(test.route)
+        test.arm("receiver", liveConversation = true)
+        test.bind("next", paths, testPorts = true)
+        assertFalse(test.micTrial)
+        assertEquals(HandsetMethod.DEFAULT, test.route?.method)
+    }
+
+    @Test fun consentedLiveMinimumVolumeIsBoundToTestedTransport() {
+        val test = CallAudioCalibration()
+        test.arm("receiver", liveConversation = true, minimumVolume = true)
+        test.bind("call", CallAudioCalibration.candidates(listOf(CallMedia.GATT, CallMedia.COC), false, true),
+            testPorts = true)
+        assertFalse(test.micTrial || test.guidedNumber)
+        test.active("call", 0, attempt = 1, readiness = 1)
+        val chosen = test.saveLive(test.liveStep!!)!!
+        assertEquals(HandsetMethod.LOW, chosen.methodFor(true, CallMedia.GATT))
+        assertEquals(HandsetMethod.DEFAULT, chosen.methodFor(true, CallMedia.COC))
+        assertEquals(HandsetMethod.DEFAULT, chosen.methodFor(true, CallMedia.GATT, true))
+        assertEquals(chosen, CallAudioCalibration.decode(chosen.encode()))
+    }
+
+    @Test fun nothingRxTriesNarrowerSystemInjectionWithFallbackOnlyOnReportedFirmware() {
+        val device = SenderFirmware.profile("A142", "2612031127")
+        assertEquals(listOf(16000, 48000, 8000), device.systemUplinkRates(SimPath.RX))
+        assertEquals(TelephonyPcm.rates, device.systemUplinkRates(SimPath.SYSTEM))
+        assertEquals(TelephonyPcm.rates, SenderFirmware.profile("A142", "2611121938").systemUplinkRates(SimPath.RX))
+    }
+
+    @Test fun liveConversationUsesRealAudioUntilTheCurrentMethodIsSaved() {
+        val test = CallAudioCalibration()
+        val routes = CallAudioCalibration.candidates(listOf(CallMedia.GATT, CallMedia.COC), true, true)
+        test.arm("receiver", liveConversation = true, guidedNumber = true, requireMic = true)
+        assertTrue(test.accepts("receiver", true))
+        assertFalse(test.accepts("other", true))
+        assertFalse(test.accepts("receiver", false))
+        test.bind("call", routes, testPorts = true)
+        assertFalse(test.guidedNumber || test.requireMic || test.tonesOnly || test.micTrial)
+        assertNull(test.guidedCall)
+        assertNull(test.liveStep)
+        test.active("call", 0, attempt = 1, readiness = 1)
+        val first = test.progress()!!.liveStep!!
+        assertTrue(first.hasNext)
+        test.speak("call")
+        assertFalse(test.played("call", 130_000))
+        assertFalse(test.reached("call", 130_000))
+        assertNull(test.confirm())
+        assertEquals(routes.first(), test.route)
+        test.advance()
+        assertNull(test.saveLive(first))
+        test.active("call", 140_000, attempt = 2, readiness = 1)
+        val stale = test.liveStep!!
+        test.active("call", 141_000, attempt = 2, readiness = 2)
+        assertNull(test.saveLive(stale))
+        val current = test.liveStep!!
+        val rx = routes.first().copy(method = HandsetMethod.MUTE, sim = SimPath.RX)
+        assertEquals(rx, test.saveLive(current))
+        assertEquals(rx, CallAudioCalibration.decode(test.route!!.encode()))
+        assertEquals(CallAudioCalibration.Outcome.MANUAL, test.progress()!!.finished.last().outcome)
+        assertFalse(test.running || test.liveConversation || test.directionsVerified)
+        assertNull(test.saveLive(current))
+    }
+
+    @Test fun nothingLiveModeHonorsCancellationAndDoesNotCarryIntoGuidedCalls() {
+        assertTrue(SenderFirmware.profile("A142", "2612031127").supportsLiveTest)
+        assertFalse(SenderFirmware.profile("SM-S908E", "S908EXXSEGZK5").supportsLiveTest)
+        val test = CallAudioCalibration()
+        test.arm("receiver", liveConversation = true)
+        test.bind("call", listOf(CallAudioCalibration.Route(true, CallMedia.GATT)))
+        test.active("call", 0, attempt = 1, readiness = 1)
+        val step = test.liveStep!!
+        assertFalse(step.hasNext)
+        test.cancel()
+        assertNull(test.saveLive(step))
+        test.arm("receiver", guidedNumber = true)
+        assertTrue(test.guidedNumber)
+        assertFalse(test.liveConversation)
+    }
+
+    @Test fun a52sKeepsNormalCaptureAndTriesDirectTxBeforeRedirectOnReportedBuildOnly() {
+        val firmware = SenderFirmware.profile("SM-A528B", "A528BXXSBGYI3")
+        assertEquals(SenderFirmware.GALAXY_A52S_AUDIO, firmware)
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("SM-A528B", "A528BXXSBGYI4"))
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("SM-A525F", "A528BXXSBGYI3"))
+        val routes = CallAudioCalibration.candidates(listOf(CallMedia.GATT, CallMedia.WIFI), false, true)
+        val test = CallAudioCalibration()
+        test.arm("receiver", guidedNumber = true)
+        test.bind("call", routes, testPorts = true, prioritizeTx = firmware.prioritizeTx,
+            deferRedirect = firmware.deferRedirect)
+        val attempts = generateSequence { test.route?.also { test.advance() } }.toList()
+        assertEquals(CallAudioCalibration.Route(true, CallMedia.GATT, HandsetMethod.MUTE, SimPath.TX), attempts.first())
+        assertEquals(SimPath.BOTH, attempts[1].sim)
+        assertEquals(10, attempts.distinct().size)
+        assertTrue(attempts.dropLast(2).all { it.normal })
+        assertEquals(routes.filterNot { it.normal }, attempts.takeLast(2))
+    }
+
+    @Test fun a73Gzl5UsesDirectTxFirstInGuidedAndLiveTests() {
+        val firmware = SenderFirmware.profile("SM-A736B", "A736BXXSCGZL5")
+        assertTrue(firmware.supportsLiveTest)
+        assertEquals(SenderFirmware.UPLINK_CALIBRATION, SenderFirmware.profile("SM-A736B", "A736BXXSCGZH1"))
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("SM-A736B", "A736BXXSCGZL6"))
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("SM-A736U", "A736BXXSCGZL5"))
+        val media = listOf(CallMedia.COC, CallMedia.GATT, CallMedia.WIFI)
+        val routes = CallAudioCalibration.candidates(media, normalFirst = false, redirect = true)
+        for (live in listOf(false, true)) {
+            val test = CallAudioCalibration()
+            test.arm("receiver", guidedNumber = !live, liveConversation = live)
+            test.bind("call", routes, testPorts = true, prioritizeTx = firmware.prioritizeTx,
+                deferRedirect = firmware.deferRedirect)
+            val attempts = generateSequence { test.route?.also { test.advance() } }.toList()
+            assertEquals(CallAudioCalibration.Route(true, CallMedia.COC, HandsetMethod.MUTE, SimPath.TX), attempts.first())
+            assertEquals(attempts.first().copy(sim = SimPath.BOTH), attempts[1])
+            assertEquals(15, attempts.distinct().size)
+            assertTrue(attempts.dropLast(3).all { it.normal })
+            assertEquals(routes.filterNot { it.normal }, attempts.takeLast(3))
+        }
+    }
+
+    @Test fun mi10TProTriesDirectTransmitOnlyOnReportedFirmware() {
+        val firmware = SenderFirmware.profile("M2007J3SG", "5b283f610a")
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("M2007J3SG", "V14.0.4.0.SJDMIXM"))
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("M2007J3SY", "5b283f610a"))
+        assertTrue(firmware.supportsLiveTest)
+        assertEquals(listOf(16000, 48000, 8000), firmware.systemUplinkRates(SimPath.RX))
+        assertEquals(TelephonyPcm.rates, firmware.systemUplinkRates(SimPath.SYSTEM))
+        assertEquals(TelephonyPcm.rates, SenderFirmware.STANDARD.systemUplinkRates(SimPath.RX))
+        val routes = CallAudioCalibration.candidates(listOf(CallMedia.COC, CallMedia.GATT), true, true,
+            firmware.compareCalibrationModesPerTransport)
+        for (live in listOf(false, true)) {
+            val test = CallAudioCalibration()
+            test.arm("receiver", guidedNumber = !live, liveConversation = live)
+            test.bind("call", routes, testPorts = true, prioritizeTx = firmware.prioritizeTx,
+                earlyRx = firmware == SenderFirmware.XIAOMI_MI_10T_PRO_AUDIO)
+            for (port in listOf(SimPath.TX, SimPath.RX, SimPath.BOTH)) {
+                assertEquals(routes.first().copy(method = HandsetMethod.MUTE, sim = port), test.route)
+                if (live && port == SimPath.RX) {
+                    test.active("call", 0, attempt = 2, readiness = 1)
+                    val saved = test.saveLive(test.liveStep!!)!!
+                    assertEquals(SimPath.RX, CallAudioCalibration.decode(saved.encode())!!.sim)
+                    break
+                }
+                test.advance()
+            }
+            if (!live) {
+                assertEquals(routes.first(), test.route)
+                test.advance()
+                assertEquals(routes.first().copy(normal = false), test.route)
+            }
+        }
+    }
+
     @Test fun silentS22TriesDirectTransmitBeforeTransportChangesWithSystemFallback() {
         val firmware = SenderFirmware.profile("SM-S908E", "S908EXXSEGZK5")
         assertEquals(SenderFirmware.GALAXY_S22_ULTRA_SILENT_UPLINK, firmware)
         assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("SM-S908B", "S908EXXSEGZK5"))
         assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("SM-S908E", "S908EXXSEGZK6"))
+        assertDirectTransmitFirst(firmware)
+    }
+
+    private fun assertDirectTransmitFirst(firmware: SenderFirmware) {
         val routes = CallAudioCalibration.candidates(listOf(CallMedia.COC, CallMedia.GATT), true, true)
         val test = CallAudioCalibration()
         test.arm("receiver", guidedNumber = true)
@@ -24,6 +216,20 @@ class CallAudioCalibrationTest {
         test.arm("receiver", guidedNumber = true)
         test.bind("call", routes, prioritizeTx = firmware.prioritizeTx)
         assertEquals(routes.first(), test.route)
+    }
+
+    @Test fun guidedMicTrialNeverRetriesOrSwitchesToAnotherPort() {
+        val test = CallAudioCalibration()
+        test.arm("receiver", micTrial = true, guidedNumber = true)
+        test.bind("call", CallAudioCalibration.candidates(listOf(CallMedia.COC, CallMedia.GATT), false, true),
+            testPorts = true, prioritizeTx = true)
+        assertTrue(test.guidedNumber)
+        assertTrue(test.micTrial)
+        assertEquals(CallAudioCalibration.Route(true, CallMedia.COC), test.route)
+        test.retryNumberOnce()
+        test.advance()
+        assertNull(test.route)
+        assertFalse(test.micTrial)
     }
 
     @Test fun microphoneTrialIsLimitedToOneNormalAttemptAndRequiresFreshConsent() {

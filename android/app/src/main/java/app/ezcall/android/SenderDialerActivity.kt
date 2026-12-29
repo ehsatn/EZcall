@@ -276,7 +276,15 @@ internal class SenderDialerActivity : AppCompatActivity() {
             addView(erase, LinearLayout.LayoutParams(dp(48), dp(48)))
         }, dialerRow(16))
 
-        val legends = listOf("", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ", "", "+", "")
+        val suggestions = DialSuggestions(input, R.string.dial_more_count, R.string.dial_more_accessibility)
+        screen.addView(suggestions, dialerRow())
+        if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            kotlin.concurrent.thread(name = "dial-directory") {
+                val items = runCatching { SenderContacts(applicationContext).dialEntries() }.getOrDefault(emptyList())
+                runOnUiThread { if (field === input && !isDestroyed) suggestions.load(items) }
+            }
+        }
+        val legends = app.ezcall.android.DialEntry.labels(resources.configuration.locales[0].language == "fa")
         "123456789*0#".chunked(3).forEachIndexed { index, keys ->
             val row = LinearLayout(this).apply {
                 layoutDirection = View.LAYOUT_DIRECTION_LTR

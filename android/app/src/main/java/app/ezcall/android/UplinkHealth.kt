@@ -3,9 +3,16 @@ package app.ezcall.android
 import android.content.Context
 import android.os.Build
 
-// Only a completely unwritten speech frame can be replaced without corrupting PCM or a tone.
+// Only a completely unwritten frame can be replaced without corrupting PCM or a tone.
 internal class SilentWriteProbe {
     private var used = false
+
+    fun reserveStartup(firmware: SenderFirmware, sim: SimPath, redirect: Boolean, awaitingFirstPcm: Boolean,
+                       offset: Int, tone: Boolean): Boolean {
+        if (firmware != SenderFirmware.XIAOMI_MI_10T_PRO_AUDIO || sim != SimPath.SYSTEM ||
+            redirect || !awaitingFirstPcm) return false
+        return reserve(offset, calibration = false, tone = tone)
+    }
 
     fun reserve(offset: Int, calibration: Boolean, tone: Boolean): Boolean {
         if (offset != 0 || calibration || tone || used) return false
@@ -26,6 +33,36 @@ internal class PlaybackProgress {
         else if (last != null && position != last) movedAt = now
         last = position
         return movedAt?.let { now - it >= 2_000L } == true
+    }
+}
+
+/** Measure only continuous, back-pressured writes. Two slow windows avoid reacting to
+ * a scheduling pause, track startup, or individual Bluetooth gaps. */
+internal class UplinkPace {
+    private var start = -1L
+    private var last = -1L
+    private var frames = 0L
+    private var blocked = 0L
+    private var strikes = 0
+
+    fun slow(now: Long, samples: Int, rate: Int, blockedMs: Long): Boolean {
+        if (start < 0 || now - last !in 0..120) {
+            start = now
+            frames = 0
+            blocked = 0
+            strikes = 0
+        } else {
+            frames += samples
+            blocked += blockedMs
+        }
+        last = now
+        val elapsed = now - start
+        if (elapsed < 2500) return false
+        strikes = if (blocked * 2 >= elapsed && frames * 1000 < rate * elapsed * 0.94) strikes + 1 else 0
+        start = now
+        frames = 0
+        blocked = 0
+        return strikes >= 2
     }
 }
 

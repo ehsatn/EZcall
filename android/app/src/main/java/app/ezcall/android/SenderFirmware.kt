@@ -16,7 +16,8 @@ internal enum class SenderFirmware(
     private val bulkIndicationGapMs: Long = 0,
     val compareCalibrationModesPerTransport: Boolean = false,
     val tryOtherCalibrationModeOnMissingUplink: Boolean = false,
-    val prioritizeTx: Boolean = false
+    val prioritizeTx: Boolean = false,
+    val deferRedirect: Boolean = false
 ) {
     STANDARD,
     GALAXY_A05_NORMAL_AUDIO("SM-A055F" to "A055FXXUJDZJ1", automaticNormalOnly = true,
@@ -27,9 +28,16 @@ internal enum class SenderFirmware(
         initialIphoneLinkDelayMs = AdaptiveLinkTiming.FAST_MS, pairCocDownlink = false),
     // shortcut: reduce optional BLE activity on the reported panic build until Nothing validates a firmware fix.
     NOTHING_PHONE_2A_BLE("A142" to "2611121938", requestFasterPhy = false, deferOtherPeerSyncDuringAudio = true),
+    NOTHING_PHONE_2A_CALIBRATION("A142" to "2612031127"),
     GALAXY_S22_ULTRA_ROUND_TRIP("SM-S908E" to "S908EXXSEGZH4", retryDiagnosticPing = true,
         tryOtherCalibrationModeOnMissingUplink = true),
     GALAXY_S22_ULTRA_SILENT_UPLINK("SM-S908E" to "S908EXXSEGZK5", prioritizeTx = true),
+    XIAOMI_MI_10T_PRO_AUDIO("M2007J3SG" to "5b283f610a", prioritizeTx = true,
+        compareCalibrationModesPerTransport = true),
+    // Normal capture reached the iPhone. Redirect stalled or produced little audio on this build.
+    GALAXY_A52S_AUDIO("SM-A528B" to "A528BXXSBGYI3", prioritizeTx = true, deferRedirect = true),
+    GALAXY_A73_AUDIO("SM-A736B" to "A736BXXSCGZL5", prioritizeTx = true, deferRedirect = true),
+    GALAXY_A14_AUDIO("SM-A145P" to "A145PXXSFDZK1", prioritizeTx = true),
     SAMSUNG_PSTN_INTERCEPTION_CHECK(
         "SM-A217F" to "8566166a23", "SM-A325F" to "A325FXXSCDYB2", "SM-A515F" to "A515FXXU8HWI1",
         "SM-A037F" to "A037FXXS8CYE2", "SM-A042F" to "A042FXXSIEZK6", "SM-N770F" to "N770FXXS9HXA3",
@@ -46,6 +54,25 @@ internal enum class SenderFirmware(
         "SM-S918B" to "S918BXXUAGZIF", "SM-A566B" to "A566BXXSFDZK1", "SM-A736B" to "A736BXXSCGZH1",
         "SM-F926B" to "F926BXXSJJZH3", "23129RAA4G" to "OS2.0.213.0.VNGMIXM",
         tryOtherCalibrationModeOnMissingUplink = true);
+
+    // Both guided CoC offers lost the link before receiver readiness. Ordinary CoC calls started.
+    fun calibrationMedia(preference: CallMediaPreference, paths: List<CallMedia>, guided: Boolean): CallMedia? {
+        if (this == NOTHING_PHONE_2A_CALIBRATION && guided && preference == CallMediaPreference.HYBRID &&
+            CallMedia.GATT in paths) return CallMedia.GATT
+        return preference.select(CallMedia.COC in paths, CallMedia.GATT in paths, CallMedia.WIFI in paths)
+    }
+
+    val supportsLiveTest get() = this == NOTHING_PHONE_2A_CALIBRATION || this == NOTHING_PHONE_2A_BLE ||
+        this == GALAXY_A73_AUDIO || this == GALAXY_A14_AUDIO || this == XIAOMI_MI_10T_PRO_AUDIO
+
+    val supportsLiveMicTrial get() = this == NOTHING_PHONE_2A_CALIBRATION || this == XIAOMI_MI_10T_PRO_AUDIO
+
+    // Keep the 48 kHz system route available. The RX-only choice pairs direct capture
+    // with 16 kHz system injection, including when reopening a saved calibration.
+    fun systemUplinkRates(sim: SimPath) =
+        if ((this == XIAOMI_MI_10T_PRO_AUDIO || this == NOTHING_PHONE_2A_CALIBRATION) && sim == SimPath.RX)
+            TelephonyPcm.portRates(null)
+        else TelephonyPcm.rates
 
     fun allowsBulkSync(audioActive: Boolean, audioPeer: Boolean) =
         !audioActive || !(audioPeer || deferOtherPeerSyncDuringAudio)

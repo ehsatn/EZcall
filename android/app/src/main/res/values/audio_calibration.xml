@@ -1,4 +1,19 @@
 <resources>
+    <string name="s_live_low">Live test at minimum volume</string>
+    <string name="s_live_low_warning">The Sender microphone stays muted. People nearby may hear the call at minimum volume. Test in a private room. Saving this method also enables audible playback for future calls on this route.</string>
+    <string name="s_live_mic">Live test with Sender microphone open</string>
+    <string name="s_live_mic_warning">For one test of up to 35 seconds, the app leaves the Sender microphone unmuted unless already muted by you. The caller may hear people near the Sender. Use a private room and a trusted caller. This method cannot be saved.</string>
+    <string name="s_live_mic_active">Keep the Sender away from both people. Take turns talking on the Receiver and the third phone. This test lasts up to 35 seconds and cannot be saved.</string>
+    <string name="s_live_conversation">Test live two-way audio</string>
+    <string name="s_live_hint">Talk to the caller and save the method that works. No number recognition is used.</string>
+    <string name="s_live_wait">Call this SIM from a third phone and answer on the Receiver. Leave the Sender in a separate room with this screen open.</string>
+    <string name="s_live_speak">Take turns speaking on the Receiver and the third phone. Save this method if you can both hear each other.</string>
+    <string name="s_live_next">Next method</string>
+    <string name="s_save_current_method">Save this method</string>
+    <string name="s_method_saved_manually">Saved this method for this Receiver. The test has ended.</string>
+    <string name="s_method_changed">This method is no longer active. Nothing was saved.</string>
+    <string name="s_test_open_mic">Test once with Sender microphone open</string>
+    <string name="s_test_open_mic_warning">If the caller heard nothing, try the number test once without muting the Sender microphone. The caller may hear people near the Sender. Use a private room and a trusted caller. This test will not save a call setting.</string>
     <string name="s_calibration_choose_receiver">Choose the receiving phone to test</string>
     <string name="s_calibration_waiting_call">Waiting for your call</string>
     <string name="s_calibration_call_steps">Call this SIM from a third phone. Answer in ezcall on the Receiver. Ask the caller to repeat both Persian digits in order. Enter them on the Receiver’s call keypad, even if an older app asks you to speak. A new pair plays on each retry. Up to two minutes.</string>

@@ -510,6 +510,7 @@ internal class ReceiverService : Service() {
     }
     @Volatile private var recovery: ReceiverCallRecovery? = null
     private var resumeSupported = false
+    private var supportsEndStatus = false
     private var persistentCallSupported = false
     private var ringPresentationSupported = false
     private var presentedRing: String? = null
@@ -764,6 +765,7 @@ internal class ReceiverService : Service() {
                     senderSupportsHotspot = false
                     RelayConnectionService.unregister(this)
                     enrolling = false
+                    getSharedPreferences("receiver_call_settings", MODE_PRIVATE).edit().remove("call_line").remove("sms_line").apply()
                     state.paired = false
                     ConnectionCheck.reset(this)
                     diagnosticPreferences.edit().clear().apply()
@@ -1188,7 +1190,8 @@ internal class ReceiverService : Service() {
     }
 
     fun sendSms(number: String, body: String, sim: Int? = null, decliningCall: String? = null): Boolean {
-        if (!state.connected || !state.canSendSms || pendingSmsID != null) return false
+        if (!state.connected || !state.canSendSms || pendingSmsID != null || state.awaitingCallSimStatus ||
+            sim != null && state.simRoutes?.available(false)?.none { it.id == sim } != false) return false
         val address = smsRecipient(number)
         if (address == null || !Wire.validSmsBody(body)) {
             show("Enter a phone number and a message of up to 1,024 UTF-8 bytes.")
@@ -1357,6 +1360,7 @@ internal class ReceiverService : Service() {
     }
 
     fun scheduleSms(address: String, body: String, at: Long, sim: Int?): Boolean {
+        if (state.awaitingCallSimStatus || sim != null && state.simRoutes?.available(false)?.none { it.id == sim } != false) return false
         val number = smsRecipient(address) ?: return false
         if (!Wire.validSmsBody(body)) return false
         if (conversationKey(number, state.data.country) in state.data.smsLocal.blocked) return false
@@ -1575,6 +1579,7 @@ internal class ReceiverService : Service() {
                 supportsAudioRoute = message.optBoolean("audio_route")
                 supportsAudioRouteV2 = message.optBoolean("audio_route_v2")
                 resumeSupported = message.optBoolean("resume_call")
+                supportsEndStatus = message.optBoolean("end_status")
                 persistentCallSupported = message.optBoolean("persistent_call")
                 ringPresentationSupported = message.optBoolean("ring_presented")
                 if (firstCapabilities) {
@@ -1697,7 +1702,8 @@ internal class ReceiverService : Service() {
                 state.simRoutes = routes
                 state.senderBattery = (message.opt("battery") as? Int)?.let(SenderNetwork::batteryPercent)
                 state.senderBattery?.let { level ->
-                    val tier = senderBatteryTier(level)
+                    val tier = batteryAlertStep(level,
+                        getSharedPreferences("receiver_call_settings", MODE_PRIVATE).getInt("battery_threshold", 0))
                     if (tier > batteryTier) healthAlert(BATTERY_ALERT, ezcallContext().getString(R.string.health_low, level))
                     if (tier == 0) alerts.cancel(BATTERY_ALERT)
                     batteryTier = tier
@@ -1745,6 +1751,20 @@ internal class ReceiverService : Service() {
             }
             "phone_tools_result" -> if (phoneRequest?.id == id) finishPhoneTool(message)
             "call" -> message.call()?.let(::receiveCall)
+            "call_end_confirmed" -> if (pendingCall?.let { it.id == id && it.command == "call_end" } == true ||
+                recovery?.let { it.id == id && it.ending } == true) {
+                val current = state.call(id) ?: state.data.calls.firstOrNull { it.id == id }
+                if (current != null) receiveCall(current.copy(state = "ended"))
+                else {
+                    if (pendingCallID == id) {
+                        pendingCall = null
+                        state.pendingCall = false
+                    }
+                    if (recovery?.id == id) finishRecovery("Call ended.")
+                    updateCallPriority()
+                    show("Call ended.")
+                }
+            }
             "call_error" -> if (id == pendingCallID || state.call(id) != null || id == recovery?.id) {
                 if (state.call(id)?.state == "ringing") {
                     locallyAnswered.remove(id)
@@ -1920,6 +1940,7 @@ internal class ReceiverService : Service() {
                             localHotspot?.onSenderDisconnected()
                             senderSupportsHotspot = false
                             runCatching { RelayConnectionService.unregister(this) }
+                            getSharedPreferences("receiver_call_settings", MODE_PRIVATE).edit().remove("call_line").remove("sms_line").apply()
                             state.paired = false
                             runCatching { ConnectionCheck.reset(this) }
                             diagnosticPreferences.edit().clear().apply()
@@ -2725,6 +2746,10 @@ internal class ReceiverService : Service() {
         state.pendingCall = true
         updateCallPriority()
         show(detail)
+        // Query the authenticated end receipt. Never send a second disconnect.
+        if (command == "call_end") handler.postDelayed({
+            if (pendingCall === action && supportsEndStatus && state.connected) send("call_end_status", id)
+        }, 8_000)
         handler.postDelayed({
             if (pendingCall === action) {
                 pendingCall = null
@@ -3465,6 +3490,7 @@ internal class ReceiverService : Service() {
         state.callControls = false
         resumeSupported = false
         persistentCallSupported = false
+        supportsEndStatus = false
         ringPresentationSupported = false
         presentedRing = null
         state.perSimAccounts = false
