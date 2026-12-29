@@ -585,7 +585,7 @@ html:has(.guide-dialog[open]) { overflow: hidden; }
   .wrap { width: calc(100% - 3rem); }
 }
 
-@media (48rem < width <= 58rem) {
+@media (58rem < width <= 68rem) {
   .header { gap: .55rem; }
   .header nav { font-size: .88rem; }
   .header nav a { padding-inline: .35rem; }
@@ -604,7 +604,7 @@ html:has(.guide-dialog[open]) { overflow: hidden; }
   .guide-layout { grid-template-columns: minmax(0, 1fr); }
 }
 
-@media (max-width: 48rem) {
+@media (max-width: 58rem) {
   .header {
     grid-template-columns: minmax(0, 1fr) auto auto;
     min-height: auto;
