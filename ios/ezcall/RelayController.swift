@@ -1621,6 +1621,7 @@ final class RelayController: NSObject, ObservableObject {
         SenderTunnel.shared.stop()
         guard vaultRead else { return }
         companion.forget()
+        for key in ["ezcall.callLine", "ezcall.smsLine"] { UserDefaults.standard.removeObject(forKey: key) }
         if id == nil { stopBluetooth() }
         drainPersistWrites()
         resetRecordingRequests(reason: .silent)
@@ -2097,7 +2098,7 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     /// Places a call on Android's SIM through the iOS call interface.
-    func dial(_ number: String, sim: Int? = nil, prefersSystemUI: Bool = false, sceneID: String? = nil) {
+    func dial(_ number: String, sim: Int? = nil, usePreferredLine: Bool = true, prefersSystemUI: Bool = false, sceneID: String? = nil) {
         let trimmed = number.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, phoneCall == nil, !requestingOutgoingMicrophone,
               dialSIMChoice == nil, handsetDial == nil else { return }
@@ -2111,6 +2112,10 @@ final class RelayController: NSObject, ObservableObject {
             return
         }
         guard !awaitingSIMStatus else { report("Waiting for your Android to connect"); return }
+        let preferred = UserDefaults.standard.object(forKey: "ezcall.callLine") as? Int
+        let ask = UserDefaults.standard.bool(forKey: SimRoutes.alwaysAskPreference)
+        // Do not substitute the carrier default when the preferred subscription disappears.
+        let sim = sim ?? (ask || !usePreferredLine ? nil : preferred.flatMap { $0 >= 0 ? $0 : nil })
         if sim == nil && requestDialSIMIfNeeded(trimmed, systemUI: prefersSystemUI, sceneID: sceneID) { return }
         submitDial(trimmed, sim: sim, prefersSystemUI: prefersSystemUI, sceneID: sceneID)
     }
@@ -2256,13 +2261,13 @@ final class RelayController: NSObject, ObservableObject {
     func sendReaction(_ reaction: SMSReaction, to messageID: String, in address: String) -> Bool {
         guard let message = data.messages.first(where: { $0.id == messageID && data.threadKey($0.address) == data.threadKey(address) })
         else { return false }
-        return sendSMS(to: address, body: reaction.message(quoting: message.body), reactionTargetID: message.id) != nil
+        return sendSMS(to: address, body: reaction.message(quoting: message.body), sim: message.sim, reactionTargetID: message.id) != nil
     }
 
     func sendSMS(to address: String, body: String, sim: Int? = nil, decliningCall: String? = nil,
                  reactionTargetID: String? = nil,
                  completion: ((Bool, String) -> Void)? = nil) -> String? {
-        guard status == .connected, canSendSMS, smsRequest == nil,
+        guard status == .connected, !awaitingSIMStatus, canSendSMS, smsRequest == nil,
               let destination = smsDestination(address),
               data.smsLocal?.isBlocked(destination) != true,
               !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -3330,7 +3335,7 @@ final class RelayController: NSObject, ObservableObject {
 
     /// The synced contact name for a phone number, or nil when the number isn't a contact.
     func contactName(for address: String) -> String? {
-        guard let name = contact(for: address)?.name, !name.isEmpty else { return nil }
+        guard let name = contact(for: address)?.name.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return nil }
         return name
     }
 
@@ -4171,7 +4176,7 @@ final class RelayController: NSObject, ObservableObject {
         let now = Date()
         rejected = rejected.filter { $0.value > now }
         guard saved || rejected.count < 32 else { return }
-        let expiry = now.addingTimeInterval(8)
+        let expiry = now.addingTimeInterval(verificationFailed && !saved && !isPairing ? 600 : 8)
         rejected[id] = expiry
         if saved {
             _ = after(8.1) { relay in
@@ -4656,7 +4661,9 @@ final class RelayController: NSObject, ObservableObject {
                     }
                 }
                 if let level = update.batteryPercent {
-                    let tier = level <= 10 ? 2 : (level <= 20 ? 1 : 0)
+                    let threshold = UserDefaults.standard.integer(forKey: "ezcall.batteryThreshold")
+                    let tier = threshold == 0 ? (level <= 10 ? 2 : (level <= 20 ? 1 : 0)) :
+                        (level <= threshold ? 1 + (threshold - level) / 5 : 0)
                     if tier > batteryTier {
                         healthAlert("health-battery", senderHealthText("Sender battery is at %lld%%.", Int64(level)))
                     } else if tier == 0 && batteryTier > 0 {
@@ -4723,6 +4730,11 @@ final class RelayController: NSObject, ObservableObject {
             }
             // Older Senders can still offer a simulated test call. It is no longer supported, so it is ignored.
             if call.simulated == true { return }
+            // Ignore stale progress while Android is processing our end request.
+            // End, error, and timeout still resolve through the normal confirmation path.
+            if let id = UUID(uuidString: call.id), hangUpConfirmations[id] != nil,
+               pendingPushDecline?.id != id, pendingHangUp?.id != id,
+               call.state == .dialing || (call.state == .active && call.managed == true && !call.owned && !calls.has(id)) { return }
             defer { applyIncomingAudioOffer(for: call) }
             if preparedLanAudio?.call.uuidString.lowercased() == call.id.lowercased(),
                call.state == .ended || call.state == .held ||
@@ -6200,7 +6212,7 @@ final class RelayController: NSObject, ObservableObject {
         case "relay-sms-read": markSMS([sms.id], read: true)
         case "relay-sms-reply":
             if let reply, !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, reply.utf8.count <= 1_024,
-               sendSMS(to: sms.address, body: reply) != nil {
+               sendSMS(to: sms.address, body: reply, sim: sms.sim) != nil {
                 markSMS([sms.id], read: true)
             } else {
                 feedback = "Quick reply was not sent. Open Messages and try again when Android is connected."

@@ -117,6 +117,7 @@ final class CallAudio: @unchecked Sendable {
     private var resampler: AVAudioConverter?
     private var lastMicrophoneTap: ContinuousClock.Instant?
     private var lastDownlinkSequence: UInt32?
+    private var rawHistory: (sequence: UInt32, samples: [Float])?
     private var pending = [Float]()
     private var attached = false
     private var running = false
@@ -279,6 +280,7 @@ final class CallAudio: @unchecked Sendable {
     func stop() {
         tones.withLockUnchecked { $0 = [] }
         lastDownlinkSequence = nil
+        rawHistory = nil
         guard running else { return }
         running = false
         if let observer { NotificationCenter.default.removeObserver(observer) }
@@ -311,14 +313,24 @@ final class CallAudio: @unchecked Sendable {
                 (UInt32(bytes[3]) << 8) | UInt32(bytes[4])
         }
         if raw {
-            guard let samples = LANPCM.decode(payload) else { return nil }
+            guard var samples = LANPCM.decode(payload) else { return nil }
             lastDownlinkSequence = nil
+            // Synthesize at most one lost 10 ms frame, outside the render lock.
+            let previous = rawHistory
+            rawHistory = (sequence, samples)
+            var repairedNext = samples
+            let repair = previous.flatMap { sequence == ($0.sequence &+ 2) ? LANPCM.bridge($0.samples, into: &repairedNext) : nil }
             playback.withLockUnchecked { buffer in
                 buffer.setLowLatency(true)
+                if let repair, buffer.canRepairPCM {
+                    repair.withUnsafeBufferPointer { buffer.push($0, recovered: true) }
+                    samples = repairedNext
+                }
                 samples.withUnsafeBufferPointer { buffer.push($0) }
             }
             return sequence
         }
+        rawHistory = nil
         let missing = lastDownlinkSequence.map { last in
             sequence > last ? Int(min(sequence - last - 1, 2)) : 0
         } ?? 0
@@ -540,6 +552,35 @@ final class CallAudio: @unchecked Sendable {
 enum LANPCM {
     static let frameSamples = CallAudio.frameLength / 2
     static let frameBytes = frameSamples * 2
+    static func bridge(_ previous: [Float], into next: inout [Float]) -> [Float]? {
+        guard previous.count == frameSamples, next.count == frameSamples else { return nil }
+        var best: Float = 0.75
+        var period = 0
+        for lag in stride(from: 120, through: frameSamples - 144, by: 2) {
+            var xy: Float = 0, xx: Float = 0, yy: Float = 0
+            for index in stride(from: frameSamples - 144, to: frameSamples, by: 4) {
+                let x = previous[index], y = previous[index - lag]
+                xy += x * y
+                xx += x * x
+                yy += y * y
+            }
+            guard xy > 0, min(xx, yy) > 0.001 else { continue }
+            let score = xy * xy / (xx * yy)
+            if score > best { best = score; period = lag }
+        }
+        guard period > 0 else { return nil }
+        let start = frameSamples - period
+        var output = [Float](repeating: 0, count: frameSamples)
+        for index in output.indices {
+            output[index] = previous[start + index % period] * (1 - 0.35 * Float(index) / Float(frameSamples))
+        }
+        for index in 0..<96 {
+            let blend = Float(index + 1) / 96
+            next[index] = next[index] * blend + previous[start + (frameSamples + index) % period] * 0.65 * (1 - blend)
+        }
+        return output
+    }
+
     static func decode(_ data: Data) -> [Float]? {
         guard data.count == frameBytes else { return nil }
         return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
@@ -757,6 +798,7 @@ struct Jitter {
     }
 
     private var count: Int { samples.count - head }
+    var canRepairPCM: Bool { lowLatency && count > 0 && count + 2 * frameLength <= limit }
     private var frameLength: Int { lowLatency ? LANPCM.frameSamples : CallAudio.frameLength }
     // Wi-Fi power saving delivers 10 ms PCM frames in bursts of up to about 100 ms; a 60 ms ceiling dropped audio
     // several times a minute on a real call (underruns and trims), so Wi-Fi keeps up to 120 ms.
@@ -815,7 +857,9 @@ struct Jitter {
 
     mutating func pull(_ output: UnsafeMutablePointer<Float>, _ frames: Int) {
         guard frames > 0 else { return }
-        let playing = primed || count >= start
+        // Reserve an extra packet on a jittery link only while priming.
+        let reserve = !lowLatency && jitterMs > 12 ? min(maximum, start + frameLength) : start
+        let playing = primed || count >= reserve
         var written = 0
         if playing {
             if !primed || needsFade { beginFade() }

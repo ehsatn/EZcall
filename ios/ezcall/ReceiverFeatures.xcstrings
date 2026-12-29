@@ -1,6 +1,17 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "SIM for calls": {"extractionState":"manual","localizations":{"fa":{"stringUnit":{"state":"translated","value":"سیم‌کارت تماس"}}}},
+    "Phone default": {"extractionState":"manual","localizations":{"fa":{"stringUnit":{"state":"translated","value":"پیش‌فرض گوشی"}}}},
+    "SIM for new messages": {"extractionState":"manual","localizations":{"fa":{"stringUnit":{"state":"translated","value":"سیم‌کارت پیامک جدید"}}}},
+    "Sender battery alert": {"extractionState":"manual","localizations":{"fa":{"stringUnit":{"state":"translated","value":"هشدار باتری فرستنده"}}}},
+    "Custom alerts repeat every five percentage points.": {"extractionState":"manual","localizations":{"fa":{"stringUnit":{"state":"translated","value":"پس از رسیدن به حد انتخابی، با هر ۵ درصد کاهش باتری دوباره هشدار می‌گیرید."}}}},
+    "Test your first call": {"extractionState":"manual","localizations":{"fa":{"stringUnit":{"state":"translated","value":"آزمایش اولین تماس"}}}},
+    "1. Check that call audio is ready.": {"extractionState":"manual","localizations":{"fa":{"stringUnit":{"state":"translated","value":"۱. آمادگی صدای تماس را بررسی کنید."}}}},
+    "2. Lock this iPhone and call the Sender SIM from another phone.": {"extractionState":"manual","localizations":{"fa":{"stringUnit":{"state":"translated","value":"۲. آیفون را قفل کنید و از خط دیگری به سیم‌کارت فرستنده زنگ بزنید."}}}},
+    "3. Answer here and test speech in both directions.": {"extractionState":"manual","localizations":{"fa":{"stringUnit":{"state":"translated","value":"۳. اینجا پاسخ دهید و صدا را در هر دو جهت بررسی کنید."}}}},
+    "4. Hang up and check that both phones end the call.": {"extractionState":"manual","localizations":{"fa":{"stringUnit":{"state":"translated","value":"۴. تماس را قطع کنید و پایان تماس را روی هر دو گوشی بررسی کنید."}}}},
+    "Show older messages": {"extractionState":"manual","localizations":{"fa":{"stringUnit":{"state":"translated","value":"نمایش پیام‌های قدیمی‌تر"}}}},
     "Internet only": {"localizations":{"fa":{"stringUnit":{"state":"translated","value":"فقط اینترنت"}}}},
     "Calls and messages require Internet. Bluetooth is still used for pairing.": {"localizations":{"fa":{"stringUnit":{"state":"translated","value":"تماس و پیامک به اینترنت نیاز دارند. جفت‌سازی همچنان با بلوتوث انجام می‌شود."}}}},
     "Join the sender’s hotspot in Settings → Wi-Fi. Its VPN may not cover connected devices.": {"extractionState":"manual","localizations":{"fa":{"stringUnit":{"state":"translated","value":"در تنظیمات وای‌فای به هات‌اسپات فرستنده وصل شوید. ممکن است دستگاه‌های متصل از VPN فرستنده استفاده نکنند."}}}},

@@ -51,7 +51,6 @@
         57D000000000000000000028 /* sms-digital-pulse.wav in Resources */ = {isa = PBXBuildFile; fileRef = 57D000000000000000000029 /* sms-digital-pulse.wav */; };
         AA00000000000000000000E7 /* DialLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA00000000000000000000E8 /* DialLink.swift */; };
         AA0000000000000000000008 /* CallBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000019 /* CallBridge.swift */; };
-        CA2A00000000000000000001 /* CarPlaySceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA2A00000000000000000002 /* CarPlaySceneDelegate.swift */; };
         AA0000000000000000000009 /* CallAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000001A /* CallAudio.swift */; };
         FEA200000000000000000001 /* InternetLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEA200000000000000000002 /* InternetLink.swift */; };
         C71000000000000000000001 /* LanAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = C71000000000000000000002 /* LanAudio.swift */; };
@@ -164,7 +163,6 @@
         AA0000000000000000000018 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
         AA00000000000000000000E8 /* DialLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DialLink.swift; sourceTree = "<group>"; };
         AA0000000000000000000019 /* CallBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallBridge.swift; sourceTree = "<group>"; };
-        CA2A00000000000000000002 /* CarPlaySceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CarPlaySceneDelegate.swift; sourceTree = "<group>"; };
         AA000000000000000000001A /* CallAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CallAudio.swift; sourceTree = "<group>"; };
         FEA200000000000000000002 /* InternetLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InternetLink.swift; sourceTree = "<group>"; };
         C71000000000000000000002 /* LanAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LanAudio.swift; sourceTree = "<group>"; };
@@ -271,7 +269,6 @@
                 AA0000000000000000000014 /* LocalData.swift */,
                 AA0000000000000000000015 /* ScannerSheet.swift */,
                 AA0000000000000000000019 /* CallBridge.swift */,
-                CA2A00000000000000000002 /* CarPlaySceneDelegate.swift */,
                 AA00000000000000000000E8 /* DialLink.swift */,
                 AA000000000000000000001A /* CallAudio.swift */,
                 FEA200000000000000000002 /* InternetLink.swift */,
@@ -528,7 +525,6 @@
                 AA0000000000000000000004 /* LocalData.swift in Sources */,
                 AA0000000000000000000005 /* ScannerSheet.swift in Sources */,
                 AA0000000000000000000008 /* CallBridge.swift in Sources */,
-                CA2A00000000000000000001 /* CarPlaySceneDelegate.swift in Sources */,
                 AA00000000000000000000E7 /* DialLink.swift in Sources */,
                 AA0000000000000000000009 /* CallAudio.swift in Sources */,
                 FEA200000000000000000001 /* InternetLink.swift in Sources */,
@@ -670,7 +666,7 @@
                 CLANG_ENABLE_MODULES = YES;
                 DEBUG_INFORMATION_FORMAT = dwarf;
                 ENABLE_TESTABILITY = YES;
-                CURRENT_PROJECT_VERSION = 190;
+                CURRENT_PROJECT_VERSION = 191;
                 EZCALL_BUNDLE_IDENTIFIER = app.xcall.relay;
                 MARKETING_VERSION = 1.0.6;
                 SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -683,7 +679,7 @@
             buildSettings = {
                 CLANG_ENABLE_MODULES = YES;
                 DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-                CURRENT_PROJECT_VERSION = 190;
+                CURRENT_PROJECT_VERSION = 191;
                 EZCALL_BUNDLE_IDENTIFIER = app.xcall.relay;
                 MARKETING_VERSION = 1.0.6;
                 SWIFT_COMPILATION_MODE = wholemodule;

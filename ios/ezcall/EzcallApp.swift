@@ -1774,7 +1774,13 @@ private struct KeypadView: View {
     @State private var contactRevision = 0
     @State private var number = ""
     @State private var lastDialed = ""
-    @State private var sim: Int?
+    @AppStorage("ezcall.callLine") private var preferredLine = -1
+    @State private var pickedLine: Int?
+    @State private var pickedExplicitly = false
+    private var sim: Int? {
+        if pickedExplicitly { return pickedLine }
+        return preferredLine >= 0 && relay.senderStatus?.sim_routes != nil ? preferredLine : nil
+    }
     @AppStorage(RelaySIMRoutes.alwaysAskPreference) private var alwaysAskSIM = false
     @State private var tones = KeypadTones()
     @State private var keypadHaptics = UISelectionFeedbackGenerator()
@@ -1789,6 +1795,36 @@ private struct KeypadView: View {
         let id: String
         let name: String
         let number: String
+        let rank: Int
+        let favorite: Bool
+        let highlight: Range<String.Index>?
+
+        var title: Text {
+            guard let highlight else { return Text(verbatim: name) }
+            return Text(verbatim: String(name[..<highlight.lowerBound])) +
+                Text(verbatim: String(name[highlight])).bold() +
+                Text(verbatim: String(name[highlight.upperBound...]))
+        }
+    }
+
+    private static let persianKeys = ["", "بپتث", "ا", "سشصض", "دذرزژ", "جچحخ", "نوهی", "فقکگلم", "طظعغ", "", "+", ""]
+    private static let letterDigits: [Character: Character] = {
+        var table: [Character: Character] = [:]
+        for (index, group) in ["abcبپتث", "defاآإأ", "ghiسشصض", "jklدذرزژ", "mnoجچحخ",
+                               "pqrsنوهیيئؤ", "tuvفقکگلمك", "wxyzطظعغ"].enumerated() {
+            for letter in group { table[letter] = Character(String(index + 2)) }
+        }
+        return table
+    }()
+
+    private static func spelled(_ digits: String, in name: String) -> (Int, Range<String.Index>)? {
+        for (offset, word) in name.split(whereSeparator: { !$0.isLetter }).enumerated() {
+            let prefix = word.prefix(digits.count)
+            if prefix.count == digits.count && zip(prefix.lowercased(), digits).allSatisfy({ letterDigits[$0.0] == $0.1 }) {
+                return (offset == 0 ? 1 : 2, prefix.startIndex..<prefix.endIndex)
+            }
+        }
+        return nil
     }
 
     private let keys = [("1", ""), ("2", "ABC"), ("3", "DEF"), ("4", "GHI"), ("5", "JKL"), ("6", "MNO"),
@@ -1854,6 +1890,9 @@ private struct KeypadView: View {
             }
             .ezcallContentBounce()
         }
+        .onChange(of: relay.isPaired) { paired in
+            if !paired { pickedExplicitly = false; pickedLine = nil; carrierSIM = nil }
+        }
         .onChange(of: relay.phoneCall?.id) { _ in
             if relay.phoneCall != nil { number = "" }
         }
@@ -1890,8 +1929,8 @@ private struct KeypadView: View {
                         HStack(spacing: 12) {
                             Avatar(name: match.name, size: 36)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(match.name).foregroundStyle(.primary)
-                            phoneNumberText(match.number).font(.subheadline).foregroundStyle(.secondary)
+                                match.title.foregroundStyle(.primary)
+                                phoneNumberText(match.number).font(.subheadline).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -1915,7 +1954,7 @@ private struct KeypadView: View {
                 GridRow {
                     ForEach(0..<3, id: \.self) { column in
                         let (digit, letters) = keys[row * 3 + column]
-                        digitKey(digit, letters: letters, size: size)
+                        digitKey(digit, letters: EzcallLanguage.current == .fa ? Self.persianKeys[row * 3 + column] : letters, size: size)
                     }
                 }
             }
@@ -1938,7 +1977,7 @@ private struct KeypadView: View {
 
     @ViewBuilder private var lineSelector: some View {
         if !isCarrierMode {
-            if !alwaysAskSIM { SimLinePicker(routes: relay.senderStatus?.sim_routes, calls: true, selected: $sim) }
+            if !alwaysAskSIM { SimLinePicker(routes: relay.senderStatus?.sim_routes, calls: true, selected: Binding(get: { sim }, set: { pickedLine = $0; pickedExplicitly = true })) }
             if let routes = relay.senderStatus?.sim_routes, !routes.canUseCallDefault, routes.available(calls: true).isEmpty {
                 Text("Set the default calling SIM in Settings on the sending Android phone.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -2038,7 +2077,7 @@ private struct KeypadView: View {
                     Button { select(first) } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "person.crop.circle.fill")
-                            Text(first.name).foregroundStyle(.primary).lineLimit(1)
+                            first.title.foregroundStyle(.primary).lineLimit(1)
                             Spacer(minLength: 4)
                             phoneNumberText(first.number).foregroundStyle(.secondary).lineLimit(1)
                                 .layoutPriority(1)
@@ -2058,24 +2097,27 @@ private struct KeypadView: View {
                 .font(.subheadline)
                 .buttonStyle(.plain)
                 .padding(.horizontal, 14)
-                .frame(maxWidth: 320)
+                .frame(maxWidth: 320, minHeight: 89)
                 .background(.thinMaterial, in: .rect(cornerRadius: 20))
                 .padding(.horizontal, 24)
             } else {
-                Color.clear.frame(height: 24).accessibilityHidden(true)
+                Color.clear.frame(height: 89).accessibilityHidden(true)
             }
         }
     }
 
     private var matches: [Match] {
         let typed = Self.digits(in: number)
-        guard !isCarrierMode, typed.count >= 4, !number.contains("*"), !number.contains("#") else { return [] }
+        guard !isCarrierMode, typed.count >= 2, !number.contains("*"), !number.contains("#") else { return [] }
         let international = number.hasPrefix("+") || typed.hasPrefix("00")
         let prefix = typed.hasPrefix("00") ? String(typed.dropFirst(2)) : typed
+        guard prefix.count >= 2 else { return [] }
         let localPrefix = !international && typed.hasPrefix("0") ? String(typed.dropFirst()) : nil
         var seen = Set<String>()
-        return relay.data.contactsIncludingDeviceSuggestions(phoneContacts).flatMap { contact in
-            Set(contact.numbers).sorted().compactMap { address in
+        let results: [Match] = relay.data.contactsIncludingDeviceSuggestions(phoneContacts).flatMap { contact -> [Match] in
+            let spelled = international ? nil : Self.spelled(prefix, in: contact.name)
+            let favorite = !contact.id.hasPrefix("iphone:") && relay.data.isFavorite(contact)
+            return Set(contact.numbers).sorted().compactMap { address -> Match? in
                 let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
                 let body = trimmed.hasPrefix("+") ? trimmed.dropFirst() : trimmed[...]
                 guard body.allSatisfy({ $0.isNumber || $0.isWhitespace || "-().".contains($0) }) else { return nil }
@@ -2086,12 +2128,20 @@ private struct KeypadView: View {
                 let matchesLocal = localPrefix.map { local in
                     formattedInternational && (1...3).contains { normalized.dropFirst($0).hasPrefix(local) }
                 } ?? false
-                guard normalized.hasPrefix(prefix) || matchesLocal else { return nil }
-                guard seen.insert(normalized).inserted else { return nil }
+                let iranian = prefix.hasPrefix("98") && prefix.count > 2 && normalized.hasPrefix("0" + String(prefix.dropFirst(2)))
+                guard spelled != nil || normalized.contains(prefix) || matchesLocal || iranian else { return nil }
+                let rank = normalized == prefix ? 0 : (spelled?.0 ?? (normalized.hasPrefix(prefix) || matchesLocal || iranian ? 3 : 4))
                 let name = contact.name.isEmpty ? ezText("No Name") : contact.name
-                return Match(id: contact.id + "|" + address, name: name, number: address)
+                return Match(id: contact.id + "|" + address, name: name, number: address,
+                             rank: rank, favorite: favorite, highlight: spelled?.1)
             }
         }
+        let sorted = results.sorted {
+            if $0.rank != $1.rank { return $0.rank < $1.rank }
+            if $0.favorite != $1.favorite { return $0.favorite }
+            return $0.name < $1.name
+        }
+        return Array(sorted.lazy.filter { seen.insert(Self.digits(in: $0.number)).inserted }.prefix(21))
     }
 
     private func loadPhoneContacts() async {
@@ -2217,6 +2267,10 @@ private struct KeypadView: View {
         .disabled(number.isEmpty)
         .accessibilityLabel("Delete")
         .accessibilityIdentifier("keypad.delete")
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.65).onEnded { _ in
+            number = ""
+            carrierProblem = nil
+        })
         if #available(iOS 17, *) {
             key.buttonStyle(KeypadKeyStyle(size: size)).buttonRepeatBehavior(.enabled)
         } else {
@@ -2235,7 +2289,7 @@ private struct KeypadView: View {
             return
         }
         lastDialed = number
-        relay.dial(number, sim: alwaysAskSIM ? nil : sim, sceneID: sceneID)
+        relay.dial(number, sim: alwaysAskSIM ? nil : sim, usePreferredLine: !pickedExplicitly, sceneID: sceneID)
     }
 
     private func applyPasted(_ value: String) {
@@ -2679,6 +2733,9 @@ private struct PezhvakHealth: View {
 }
 
 private struct RelaySettings: View {
+    @AppStorage("ezcall.batteryThreshold") private var batteryThreshold = 0
+    @AppStorage("ezcall.callLine") private var callLine = -1
+    @AppStorage("ezcall.smsLine") private var smsLine = -1
     @ObservedObject var relay: RelayController
     @Binding var phoneToolDestination: PhoneToolDestination?
     @AppStorage(SMSAlertTone.preference) private var smsAlertTone = SMSAlertTone.system
@@ -2984,8 +3041,39 @@ private struct RelaySettings: View {
             }
             Section {
                 Toggle("Always Ask for SIM", isOn: $alwaysAskSIM)
+                if let routes = relay.senderStatus?.sim_routes, routes.lines.count > 1 {
+                    if !alwaysAskSIM {
+                        Picker(receiverText("SIM for calls"), selection: $callLine) {
+                            Text(receiverText("Phone default")).tag(-1)
+                            ForEach(routes.available(calls: true)) { Text($0.label).tag($0.id) }
+                        }
+                    }
+                    Picker(receiverText("SIM for new messages"), selection: $smsLine) {
+                        Text(receiverText("Phone default")).tag(-1)
+                        ForEach(routes.lines) { Text($0.label).tag($0.id) }
+                    }
+                }
             } footer: {
                 Text("Choose a SIM for each call when more than one line can place calls.")
+            }
+            Section {
+                Picker(receiverText("Sender battery alert"), selection: $batteryThreshold) {
+                    Text("20% / 10%").tag(0)
+                    Text("Off").tag(-1)
+                    ForEach([10, 15, 20, 25, 30, 40, 50], id: \.self) { value in
+                        Text(verbatim: "\(value)%").tag(value)
+                    }
+                }
+            } footer: {
+                Text(receiverText("Custom alerts repeat every five percentage points."))
+            }
+            Section {
+                DisclosureGroup(receiverText("Test your first call")) {
+                    Text(receiverText("1. Check that call audio is ready."))
+                    Text(receiverText("2. Lock this iPhone and call the Sender SIM from another phone."))
+                    Text(receiverText("3. Answer here and test speech in both directions."))
+                    Text(receiverText("4. Hang up and check that both phones end the call."))
+                }
             }
             Section {
                 NavigationLink {

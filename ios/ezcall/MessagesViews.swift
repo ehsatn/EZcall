@@ -106,31 +106,22 @@ struct MessagesView: View {
         let rows = page.prefix(limit)
         let expandAfter = page.count > limit ? rows.last?.id : nil
 
-        List(rows) { thread in
+        // Native multi-selection supports the system two-finger selection gesture.
+        List(rows, selection: $selectedThreads) { thread in
             Group {
-                if selectingThreads {
-                    Button {
-                        if selectedThreads.remove(thread.id) == nil { selectedThreads.insert(thread.id) }
-                    } label: {
-                        HStack {
-                            Image(systemName: selectedThreads.contains(thread.id) ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(Color.accentColor)
-                            row(thread)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(selectedThreads.contains(thread.id) ? .isSelected : [])
-                } else {
-                    threadRow(thread)
-                }
+                if selectingThreads { row(thread).contentShape(Rectangle()) }
+                else { threadRow(thread) }
             }
+            .tag(thread.id)
             .onAppear {
                 if thread.id == expandAfter && visibleLimit == limit {
                     visibleLimit += Self.pageSize
                 }
             }
         }
+        .environment(\.editMode, Binding(
+            get: { selectingThreads ? .active : .inactive },
+            set: { selectingThreads = $0.isEditing }))
         .listStyle(.plain)
         .overlay {
             if relay.data.messages.isEmpty {
@@ -161,7 +152,7 @@ struct MessagesView: View {
             Text(LocalizedStringKey(relay.retainedSMSOnly(ids) ? "Delete the selected messages from this iPhone?" :
                     "Permanently delete the selected SMS from this iPhone and the sending Android?"))
         }
-        .onChange(of: selectingThreads) { _ in selectedThreads.removeAll() }
+        .onChange(of: selectingThreads) { active in if !active { selectedThreads.removeAll() } }
         .onChange(of: search) { _ in visibleLimit = Self.pageSize }
         .onChange(of: filter) { _ in visibleLimit = Self.pageSize }
         .task(id: request) {
@@ -353,6 +344,7 @@ struct ConversationView: View {
     @State private var reactionMessageID: String?
     @Environment(\.openSMSForward) private var openSMSForward
     @State private var scrollPosition: String?
+    @State private var messageLimit = 150
 
     init(relay: RelayController, address: String, messageID: String? = nil) {
         self.relay = relay
@@ -406,6 +398,10 @@ struct ConversationView: View {
 
     private func bubbleList(_ rows: [Row]) -> some View {
         LazyVStack(spacing: 0) {
+            if messageID == nil && conversation.rows.count > messageLimit {
+                Button(receiverText("Show older messages")) { messageLimit += 150 }
+                    .frame(minHeight: 44)
+            }
             ForEach(rows) { row in
                 VStack(spacing: 0) {
                     if row.separator { separator(row.date, first: row.id == rows.first?.id) }
@@ -500,7 +496,7 @@ struct ConversationView: View {
 
     var body: some View {
         let snapshot = conversation
-        let visibleRows = snapshot.rows
+        let visibleRows = messageID == nil ? Array(snapshot.rows.suffix(messageLimit)) : snapshot.rows
         let threadIDs = snapshot.ids
         return conversationScroll(visibleRows)
             .scrollDismissesKeyboard(.interactively)
@@ -1218,7 +1214,20 @@ private struct SMSComposer: View {
     @State private var text = ""
     @State private var requestID: String?
     @State private var problem: String?
-    @State private var sim: Int?
+    @State private var chosenLine: Int?
+    @State private var lineChosen = false
+    @AppStorage("ezcall.smsLine") private var preferredLine = -1
+
+    private var sim: Int? {
+        if lineChosen { return chosenLine }
+        guard relay.senderStatus != nil else { return nil }
+        let key = relay.data.threadKey(address)
+        let thread = relay.smsInbox?.messages(for: key, in: relay.data) ??
+            relay.data.messages.filter { relay.data.threadKey($0.address) == key }
+        let incoming = thread.lazy.filter { $0.direction == "in" }.max { $0.date < $1.date }
+        // An unavailable saved line stays visible until the person chooses a replacement.
+        return incoming?.sim ?? (preferredLine >= 0 ? preferredLine : nil)
+    }
     @State private var unconfirmedSend = false
     @State private var confirmResend = false
     @State private var showingSchedule = false
@@ -1238,7 +1247,7 @@ private struct SMSComposer: View {
     private var waiting: Bool { relay.sendingSMS && requestID != nil && isNewMessage }
     private var hasText: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var ready: Bool {
-        relay.status == .connected && relay.canSendSMS && (isNewMessage || smsDestination(address) != nil) &&
+        relay.status == .connected && !relay.awaitingSIMStatus && relay.canSendSMS && (isNewMessage || smsDestination(address) != nil) &&
             SimLinePicker.canUse(relay.senderStatus?.sim_routes, calls: false, selected: sim)
     }
 
@@ -1251,7 +1260,8 @@ private struct SMSComposer: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if relay.canSendSMS {
-                SimLinePicker(routes: relay.senderStatus?.sim_routes, calls: false, selected: $sim)
+                SimLinePicker(routes: relay.senderStatus?.sim_routes, calls: false, selected: Binding(
+                    get: { sim }, set: { chosenLine = $0; lineChosen = true }))
                     .frame(maxWidth: 240, alignment: .leading)
                     .disabled(waiting)
             }
@@ -1260,6 +1270,7 @@ private struct SMSComposer: View {
         .padding(.horizontal, 12)
         .padding(.top, 6)
         .padding(.bottom, 8)
+        .onChange(of: address) { _ in lineChosen = false; chosenLine = nil }
         .onChange(of: relay.smsStatus?.id) { _ in
             guard let result = relay.smsStatus, result.id == requestID, isNewMessage else { return }
             requestID = nil

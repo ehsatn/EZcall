@@ -66,7 +66,9 @@ final class SettingsPreviewTests: XCTestCase {
         app.buttons["settings.android"].tap()
         XCTAssertTrue(app.navigationBars["Android"].waitForExistence(timeout: 5))
         capture("Android-settings", in: app)
-        app.buttons["Forget Android"].tap()
+        let forget = app.buttons["Forget Android"]
+        revealSetting(forget, in: app)
+        forget.tap()
         XCTAssertTrue(app.buttons["Forget and Keep Data"].waitForExistence(timeout: 5))
         app.buttons["Forget and Keep Data"].tap()
 
@@ -93,8 +95,21 @@ final class SettingsPreviewTests: XCTestCase {
         let button = persian.buttons["تنظیمات"].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 10))
         button.tap()
-        XCTAssertTrue(persian.buttons["settings.android"].waitForExistence(timeout: 5))
+        XCTAssertTrue(persian.navigationBars["تنظیمات"].waitForExistence(timeout: 10))
+        revealSetting(persian.buttons["settings.android"], in: persian)
         capture("Settings-persian-accessibility", in: persian)
+    }
+
+    // Form creates rows lazily. Check actual accessibility on compact simulators
+    // and at larger text sizes, including actions farther down the screen.
+    @MainActor
+    private func revealSetting(_ button: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<5 {
+            if button.exists && button.isHittable { return }
+            app.swipeUp()
+        }
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        XCTAssertTrue(button.isHittable)
     }
 
     @MainActor
