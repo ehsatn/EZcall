@@ -21,6 +21,13 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 class CallAudioTest {
+    @Test fun incallMusicRequiresADeclaredOutput() {
+        val port = "<mixPort name=\"incall_music_uplink\" flags=\"AUDIO_OUTPUT_FLAG_INCALL_MUSIC\"/>"
+        assertTrue(declaresIncallMusic("<mixPorts>$port</mixPorts>"))
+        assertFalse(declaresIncallMusic("<mixPorts><!--\n$port\n--></mixPorts>"))
+        assertFalse(declaresIncallMusic("<mixPorts/>"))
+    }
+
     @Test fun onlyTheVerifiedHanoferFirmwareEnablesTheModemMixer() {
         val rom = "alps/full_k37mv1_64_bsp/k37mv1_64_bsp:12/O11019/1721448493:user/test-keys"
         assertTrue(HanoferAudio.matchesFirmware(27, "hanofer 5300 4G", rom))

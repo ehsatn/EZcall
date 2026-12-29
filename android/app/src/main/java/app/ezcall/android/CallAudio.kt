@@ -25,6 +25,21 @@ import kotlin.concurrent.thread
 
 internal fun supportsPstnCallAudio(sdk: Int = Build.VERSION.SDK_INT) =
     sdk >= Build.VERSION_CODES.TIRAMISU || (sdk == 27 && HanoferAudio.matchesDevice())
+
+internal fun declaresIncallMusic(policy: String) =
+    "AUDIO_OUTPUT_FLAG_INCALL_MUSIC" in policy.replace(Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL), "")
+
+/** Phones without a readable XML audio policy keep the system injection track. */
+internal val hasIncallMusicOutput by lazy {
+    listOf("/odm/etc", "/vendor/etc/audio", "/vendor/etc").any { root ->
+        runCatching {
+            File(root).walkTopDown().maxDepth(2)
+                .filter { it.name.startsWith("audio_policy_configuration") && it.extension == "xml" }
+                .any { file -> runCatching { declaresIncallMusic(file.readText()) }.getOrDefault(false) }
+        }.getOrDefault(false)
+    }
+}
+
 internal fun supportsHandsetAudioIsolation(sdk: Int = Build.VERSION.SDK_INT) = sdk > Build.VERSION_CODES.TIRAMISU
 
 /** True only when call recording is both allowed and actively attached to [callId]. */

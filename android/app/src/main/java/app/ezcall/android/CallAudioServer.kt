@@ -1296,8 +1296,13 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             return prefer(input, { input.setPreferredDevice(port) }, input::release)
         }
 
-        private fun portTrack(format: AudioFormat): AudioTrack? {
-            val port = txPort ?: return null
+        // Android only selects the in-call music output for a speech track pinned to the telephony port.
+        private fun incallMusicTrack(format: AudioFormat): AudioTrack? =
+            if (allowRedirect || !hasIncallMusicOutput) null
+            else runCatching { portTrack(format, uniqueTelephonyPort(AudioManager.GET_DEVICES_OUTPUTS)) }.getOrNull()
+
+        private fun portTrack(format: AudioFormat, port: AudioDeviceInfo?): AudioTrack? {
+            if (port == null) return null
             val rate = format.sampleRate
             val minimum = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
             if (minimum <= 0) return null
@@ -1333,8 +1338,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 .setChannelMask(AudioFormat.CHANNEL_OUT_MONO).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
             val candidate = runCatching {
                 if (hanofer != null) checkNotNull(hanofer).output()
-                else if (sim.tx) portTrack(format)
-                else hidden("getCallUplinkInjectionAudioTrack", format) as? AudioTrack
+                else if (sim.tx) portTrack(format, txPort)
+                else incallMusicTrack(format) ?: hidden("getCallUplinkInjectionAudioTrack", format) as? AudioTrack
             }.getOrElse { error ->
                 openError = openErrorCode(error)
                 return
