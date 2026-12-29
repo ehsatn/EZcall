@@ -3208,7 +3208,8 @@ internal class RelayService : Service() {
                 redirect = supportsHandsetAudioIsolation() && !firmware.automaticNormalOnly,
                 compareModesPerTransport = firmware.compareCalibrationModesPerTransport
             ) else emptyList()
-            calibration.bind(id, candidates, testPorts = supportsHandsetAudioIsolation(), internet = channel.internetAudio())
+            calibration.bind(id, candidates, testPorts = supportsHandsetAudioIsolation(), internet = channel.internetAudio(),
+                prioritizeTx = firmware.prioritizeTx)
             if (!calibration.running) {
                 refreshTestOffer()
                 stopReceiverAudio(id)

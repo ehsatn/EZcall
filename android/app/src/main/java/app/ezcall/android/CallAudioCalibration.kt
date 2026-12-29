@@ -282,7 +282,8 @@ internal class CallAudioCalibration {
         reset(Phase.UPDATE_RECEIVER)
     }
 
-    fun bind(id: String, candidates: List<Route>, testPorts: Boolean = false, internet: Boolean = false) {
+    fun bind(id: String, candidates: List<Route>, testPorts: Boolean = false, internet: Boolean = false,
+             prioritizeTx: Boolean = false) {
         if (phase != Phase.WAITING) return
         callId = id
         guidedCall = if (guidedNumber) GuidedCall() else null
@@ -303,6 +304,12 @@ internal class CallAudioCalibration {
                 group.map { it.copy(method = HandsetMethod.MUTE) } + portTrials(group) +
                     group.filter { !tonesOnly && it.normal }.flatMap { listOf(it.copy(method = HandsetMethod.LOW),
                         it.copy(method = HandsetMethod.GAIN)) }
+            }
+            guidedNumber && prioritizeTx && testPorts -> {
+                // Try another SIM output before spending the guided call on transport changes.
+                val ports = portTrials(routes)
+                val first = ports.filter { it.sim.tx }.take(2)
+                first + routes + (ports - first.toSet())
             }
             else -> routes + portTrials(routes)
         })

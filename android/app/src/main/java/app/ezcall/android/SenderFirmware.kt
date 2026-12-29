@@ -15,7 +15,8 @@ internal enum class SenderFirmware(
     val checkPstnInterceptionInCall: Boolean = false,
     private val bulkIndicationGapMs: Long = 0,
     val compareCalibrationModesPerTransport: Boolean = false,
-    val tryOtherCalibrationModeOnMissingUplink: Boolean = false
+    val tryOtherCalibrationModeOnMissingUplink: Boolean = false,
+    val prioritizeTx: Boolean = false
 ) {
     STANDARD,
     GALAXY_A05_NORMAL_AUDIO("SM-A055F" to "A055FXXUJDZJ1", automaticNormalOnly = true,
@@ -28,6 +29,7 @@ internal enum class SenderFirmware(
     NOTHING_PHONE_2A_BLE("A142" to "2611121938", requestFasterPhy = false, deferOtherPeerSyncDuringAudio = true),
     GALAXY_S22_ULTRA_ROUND_TRIP("SM-S908E" to "S908EXXSEGZH4", retryDiagnosticPing = true,
         tryOtherCalibrationModeOnMissingUplink = true),
+    GALAXY_S22_ULTRA_SILENT_UPLINK("SM-S908E" to "S908EXXSEGZK5", prioritizeTx = true),
     SAMSUNG_PSTN_INTERCEPTION_CHECK(
         "SM-A217F" to "8566166a23", "SM-A325F" to "A325FXXSCDYB2", "SM-A515F" to "A515FXXU8HWI1",
         "SM-A037F" to "A037FXXS8CYE2", "SM-A042F" to "A042FXXSIEZK6", "SM-N770F" to "N770FXXS9HXA3",

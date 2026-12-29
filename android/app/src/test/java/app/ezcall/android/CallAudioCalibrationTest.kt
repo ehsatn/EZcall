@@ -7,6 +7,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CallAudioCalibrationTest {
+    @Test fun silentS22TriesDirectTransmitBeforeTransportChangesWithSystemFallback() {
+        val firmware = SenderFirmware.profile("SM-S908E", "S908EXXSEGZK5")
+        assertEquals(SenderFirmware.GALAXY_S22_ULTRA_SILENT_UPLINK, firmware)
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("SM-S908B", "S908EXXSEGZK5"))
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("SM-S908E", "S908EXXSEGZK6"))
+        val routes = CallAudioCalibration.candidates(listOf(CallMedia.COC, CallMedia.GATT), true, true)
+        val test = CallAudioCalibration()
+        test.arm("receiver", guidedNumber = true)
+        test.bind("call", routes, testPorts = true, prioritizeTx = firmware.prioritizeTx)
+        for (port in listOf(SimPath.TX, SimPath.BOTH)) {
+            assertEquals(routes.first().copy(method = HandsetMethod.MUTE, sim = port), test.route)
+            test.advance()
+        }
+        assertEquals(routes.first(), test.route)
+        test.arm("receiver", guidedNumber = true)
+        test.bind("call", routes, prioritizeTx = firmware.prioritizeTx)
+        assertEquals(routes.first(), test.route)
+    }
+
     @Test fun microphoneTrialIsLimitedToOneNormalAttemptAndRequiresFreshConsent() {
         val test = CallAudioCalibration()
         val normal = CallAudioCalibration.Route(true, CallMedia.COC)
