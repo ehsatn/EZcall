@@ -97,7 +97,7 @@ internal object ConnectionJournal {
             .takeLast(LIMIT).mapNotNull(::decode)
     }
 
-    fun reportEvents(entries: List<Entry>, since: Long?): List<Map<String, Any>> {
+    fun reportEvents(entries: List<Entry>, since: Long?, localFile: Boolean = false): List<Map<String, Any>> {
         val recent = entries.takeLast(40)
         val start = since ?: return emptyList()
         var elapsed = 0L
@@ -152,6 +152,8 @@ internal object ConnectionJournal {
                 choice("media", setOf("wifi", "gatt", "coc"), "media")
                 choice("direct", AudioDiagnostics.directValues, "direct")
                 choice("direction", setOf("uplink_received", "downlink_sent"), "direction")
+                if (localFile && entry.code == Code.AUDIO_ATTEMPT)
+                    choice("call_direction", setOf("in", "out"), "call_dir")
                 choice("result", setOf("both", "receiver_only", "third_phone_only", "neither", "unavailable", "reached", "unknown"), "result")
                 flag("guided")
                 flag("route_failed", "routeFailed")

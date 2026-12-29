@@ -9,6 +9,43 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CocFallbackRegressionTest {
+    @Test fun a14KeepsSavedMinimumWhenGattReturnsBeforeCocOnTheNextCall() {
+        val fw = SenderFirmware.profile("SM-A145P", "A145PXXSFDZK1")
+        val plan = CallAudioRoute.initial("next", false, "SM-A145P", "A145PXXSFDZK1", manualNormal = true)
+        val saved = CallAudioCalibration.Route(true, CallMedia.COC, HandsetMethod.LOW)
+        val next = RelayService.CoCGattRecovery.selectForAttempt(CallMediaPreference.HYBRID, null,
+            coc = false, gattPayloadLimit = 96, wifi = true, allowHybridRecovery = true, preferred = saved.media)
+        assertEquals(CallMedia.GATT, next)
+        assertEquals(HandsetMethod.LOW, plan.handsetMethod(fw, saved, next!!, false, false))
+        assertEquals(HandsetMethod.LOW, plan.handsetMethod(fw, saved.copy(media = next), CallMedia.COC, false, false))
+        assertTrue(fw.sharesBluetoothMinimum(saved, false, false))
+        val packets = CallAudio.DownlinkPackets(BleAudioChannel.PAYLOAD_LIMIT,
+            fw.allowsPairedDownlink(CallMedia.COC), CallMedia.COC)
+        assertFalse(packets.paired)
+        assertTrue(packets.maximumPayload <= 96)
+    }
+
+    @Test fun a14BluetoothMinimumDoesNotLeakAcrossModesNetworksOrFirmware() {
+        val fw = SenderFirmware.GALAXY_A14_AUDIO
+        val plan = CallAudioRoute("next", normal = true, canSwitch = true, canRemember = false)
+        val saved = CallAudioCalibration.Route(true, CallMedia.COC, HandsetMethod.LOW)
+        fun method(route: CallAudioCalibration.Route? = saved, firmware: SenderFirmware = fw,
+                   media: CallMedia = CallMedia.GATT, internet: Boolean = false, testing: Boolean = false,
+                   current: CallAudioRoute = plan) = current.handsetMethod(firmware, route, media, internet, testing)
+        assertEquals(HandsetMethod.DEFAULT, method(null))
+        assertEquals(HandsetMethod.DEFAULT, method(saved.copy(method = HandsetMethod.GAIN)))
+        assertEquals(HandsetMethod.DEFAULT, method(saved.copy(method = HandsetMethod.MUTE)))
+        assertEquals(HandsetMethod.DEFAULT, method(saved.copy(media = CallMedia.WIFI)))
+        assertEquals(HandsetMethod.DEFAULT, method(saved.copy(media = CallMedia.GATT, internet = true)))
+        assertEquals(HandsetMethod.DEFAULT, method(media = CallMedia.WIFI))
+        assertEquals(HandsetMethod.DEFAULT, method(internet = true))
+        assertEquals(HandsetMethod.DEFAULT, method(testing = true))
+        assertEquals(HandsetMethod.DEFAULT, method(current = plan.alternate()!!))
+        assertEquals(HandsetMethod.DEFAULT, method(current = plan.copy(usingBackup = true)))
+        assertEquals(HandsetMethod.DEFAULT, method(firmware = SenderFirmware.profile("SM-A145P", "A145PXXSFDZK2")))
+        assertEquals(HandsetMethod.DEFAULT, method(firmware = SenderFirmware.NOTHING_PHONE_2A_CALIBRATION))
+    }
+
     @Test fun a25KeepsItsVerifiedSystemCocRouteWhenLanIsReady() {
         val firmware = SenderFirmware.profile("SM-A256E", "A256EXXSEFZK5")
         val saved = CallAudioCalibration.Route(true, CallMedia.COC)

@@ -17,7 +17,7 @@ internal object AudioBridge {
     val VERSION = when {
         HanoferAudio.matchesDevice() -> 69
         else -> when (SenderFirmware.profile(android.os.Build.MODEL.orEmpty(), android.os.Build.VERSION.INCREMENTAL.orEmpty())) {
-            SenderFirmware.GALAXY_A14_AUDIO -> 72
+            SenderFirmware.GALAXY_A14_AUDIO -> 74
             SenderFirmware.NOTHING_PHONE_2A_CALIBRATION -> 71
             // Earlier helpers must restart to open capture after minimum volume is applied.
             else -> 73
