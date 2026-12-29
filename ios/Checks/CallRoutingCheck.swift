@@ -376,7 +376,8 @@ precondition(!messages.contains("toolbar(.hidden, for: .tabBar)"))
 let inbox = messages.components(separatedBy: "struct MessagesView: View")[1]
 let inboxBody = method(inbox, "var body: some View")
 expectOrder(inboxBody, ".safeAreaInset(edge: .bottom", "threadSelectionActions")
-expectOrder(inboxBody, ".prefix(limit + 1)", "List(rows)")
+expectOrder(inboxBody, ".prefix(limit + 1)", "let rows = page.prefix(limit)")
+expectOrder(inboxBody, "let rows = page.prefix(limit)", "List(rows, selection: $selectedThreads)")
 expectOrder(inboxBody, ".onAppear", "visibleLimit += Self.pageSize")
 expectOrder(inboxBody, ".task(id: request)", "relay.searchSMSInbox(inbox, query: request.query)")
 let connectionTest = method(siri, "struct CheckAndroidConnectionIntent: AppIntent")
@@ -523,18 +524,6 @@ expectOrder(method(app, "private func sendCarrierEntry()"), "entry.command(for: 
 let carrierCommand = method(phoneTools, "func command(for input:")
 expectOrder(carrierCommand, "guard text.range(of: pattern", #""ussd_send" : "ussd_reply""#)
 
-let carPlay = try read("CarPlaySceneDelegate")
-let carPlayDial = method(carPlay, "private func placeCall(")
-expectOrder(carPlayDial, "if let issue = callIssue", "relay.dial(number, sim: sim, prefersSystemUI: true)")
-expect(carPlayDial, "routes.requiresCallChoice(alwaysAsk: alwaysAsk)")
-expect(carPlayDial, "guard routes.canUseCallDefault")
-expectOrder(carPlayDial, "SIM unavailable", "relay.dial(number")
-expect(method(carPlay, "private func handleCallActivity("), "relay.receivedCapabilities")
-expect(method(carPlay, "private func currentContent()"), "DialLink.addressKey(number, country: country)")
-expect(method(carPlay, "private var callIssue:"), "RelayMicrophonePermission.current != .granted")
-expect(method(carPlay, "private func currentContent()"), "call.state == .ended && call.simulated != true")
-expect(method(carPlay, "private func handleCallActivity("), "intent.destinationType != .emergency")
-
 func plist(_ file: String) throws -> [String: Any] {
     let data = try Data(contentsOf: URL(fileURLWithPath: "ios/\(file)"))
     return try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
@@ -543,13 +532,10 @@ func plist(_ file: String) throws -> [String: Any] {
 let appInfo = try plist("ezcall/Info.plist")
 let scenes = appInfo["UIApplicationSceneManifest"] as! [String: Any]
 let configs = scenes["UISceneConfigurations"] as! [String: [[String: String]]]
-let carPlayScene = configs["CPTemplateApplicationSceneSessionRoleApplication"]?.first
-precondition(carPlayScene?["UISceneClassName"] == "CPTemplateApplicationScene")
-precondition(carPlayScene?["UISceneDelegateClassName"] == "$(PRODUCT_MODULE_NAME).CarPlaySceneDelegate")
-let carPlayGrant = "com.apple.developer.carplay-communication"
-var carPlayEntitlements = try plist("EzcallCarPlay.entitlements")
-precondition(carPlayEntitlements.removeValue(forKey: carPlayGrant) as? Bool == true)
+precondition(configs["CPTemplateApplicationSceneSessionRoleApplication"] == nil)
 let releaseEntitlements = try plist("EzcallDefaultCalling.entitlements")
-precondition(NSDictionary(dictionary: carPlayEntitlements).isEqual(to: releaseEntitlements))
+precondition(releaseEntitlements["com.apple.developer.carplay-communication"] == nil)
+precondition(releaseEntitlements["com.apple.developer.calling-app"] as? Bool == true)
+precondition(releaseEntitlements["com.apple.developer.messaging-app"] as? Bool == true)
 
 print("Call routing checks passed.")

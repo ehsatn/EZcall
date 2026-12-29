@@ -28,9 +28,9 @@
 - Follow the [Android build instructions](android/README.md). Copy each APK before the next build overwrites it. Verify the native libraries, size and signing certificate of each deliverable. Keep WebRTC and call features intact.
 - Include x86 and x86_64 in standalone distribution APKs only when explicitly requested. Preserve emulator support in debug builds and the existing Google Play bundle configuration.
 
-## Next iOS release
+## iOS capabilities
 
-- The owner approved publishing 1.0.5 without CarPlay. The next iOS publication after 1.0.5 requires CarPlay Communication. Follow the [CarPlay release checklist](ios/README.md#carplay) before signing and publishing. Verify Apple approval, the refreshed distribution profile and the entitlements in the actual signed app. Report a pending approval to the owner before publication.
+The owner removed CarPlay support on 27 December 2026 after the communication entitlement was not granted. Keep it out of the app, scene manifest and signing profiles unless the owner explicitly restores it. Preserve CallKit, Siri and default calling and messaging.
 
 ## Release integration
 

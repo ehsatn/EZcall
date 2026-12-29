@@ -284,7 +284,10 @@ internal class ReceiverAudio(
                         } else {
                             counters.decodedFrame()
                             if (!tick.raw && onCalibrationSpeech == null && pending >= Opus.FRAME_SAMPLES / 2 &&
-                                buffer.trimQuiet(real, now)) continue
+                                buffer.trimQuiet(real, now)) {
+                                concealment.trimmed()
+                                continue
+                            }
                             decodedAudio = true
                             concealment.audio(real)
                         }

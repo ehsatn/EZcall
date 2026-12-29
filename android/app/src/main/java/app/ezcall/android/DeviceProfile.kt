@@ -90,9 +90,15 @@ internal object DeviceProfile {
     }
 
     /** The cloud report uses diagnostic fields and event codes without raw log lines or local timestamps. */
-    fun cloudReport(context: Context, test: JSONObject? = null, receiverReports: List<JSONObject> = emptyList()): Payload {
+    fun cloudReport(context: Context, test: JSONObject? = null, receiverReports: List<JSONObject> = emptyList(),
+                    localFile: Boolean = false): Payload {
         val allEntries = ConnectionJournal.entries(context)
-        val entries = allEntries.filter { it.code != ConnectionJournal.Code.AUDIO_EVIDENCE && it.code != ConnectionJournal.Code.AUDIO_CALIBRATION }
+        // Disconnect events are local diagnostics only. The upload schema rejects unknown codes.
+        val (ends, timeline) = allEntries.partition {
+            it.code == ConnectionJournal.Code.CELLULAR_ENDED || it.code == ConnectionJournal.Code.RECEIVER_END_REQUEST
+        }
+        val entries = timeline.filter { it.code != ConnectionJournal.Code.AUDIO_EVIDENCE &&
+            it.code != ConnectionJournal.Code.AUDIO_CALIBRATION && it.code != ConnectionJournal.Code.LIVE_TEST_ACTION }
         val component = runCatching { CallAudio.Setup.diagnostics(context) }.getOrNull()
         val relay = RelayState.current
         val receivers = runCatching { PairedReceivers(context).records() }.getOrNull()
@@ -114,9 +120,14 @@ internal object DeviceProfile {
             "event_details" to events,
             "audio_details" to audio
         )
+        if (localFile && ends.isNotEmpty()) report["call_end_events"] = ConnectionJournal.reportEvents(ends.takeLast(6), since)
         report["audio_setup"] = AudioSetupDiagnostics.collect(context, component)
         AudioDiagnostics.component(component)?.let { report["audio_component"] = it }
-        val attempts = ConnectionJournal.reportAudioAttempts(allEntries, since)
+        val actions = if (localFile) timeline.filter { it.code == ConnectionJournal.Code.LIVE_TEST_ACTION } else emptyList()
+        if (actions.isNotEmpty()) report["live_test_actions"] = ConnectionJournal.reportEvents(actions.takeLast(20), since)
+        val attempts = if (localFile && actions.isNotEmpty()) ConnectionJournal.reportAudioAttempts(allEntries, since, limit = 16)
+            else if (localFile) ConnectionJournal.reportAudioAttempts(allEntries, since)
+            else ConnectionJournal.reportAudioAttempts(allEntries, since).map { it - AudioDiagnostics.localLevels }
         if (attempts.isNotEmpty()) report["audio_attempts"] = attempts
         val probes = ConnectionJournal.reportCalibration(allEntries)
         if (probes.isNotEmpty()) report["audio_tests"] = probes
@@ -129,6 +140,11 @@ internal object DeviceProfile {
                     observed.optJSONObject(it)?.optString("diagnostic_id") == latest
                 }
             }.map(::boundedTest)
+        }
+        if (localFile && actions.isNotEmpty()) {
+            // A saved file need not discard early test methods to meet the cloud upload limit.
+            val data = json(report).toByteArray(Charsets.UTF_8)
+            return Payload(data, null) { data }
         }
         return payload(report, events, audio, attempts)
     }

@@ -148,7 +148,7 @@ internal class CallAudio(private val context: Context, private val events: Event
 
     fun begin(callId: String, attempt: Int, payloadLimit: Int, media: CallMedia, supportsPairs: Boolean, normal: Boolean,
               lanPcm: Boolean,
-              calibration: Boolean = false, micTrial: Boolean = false, acoustic: Boolean = false,
+              calibration: Boolean = false, monitorRate: Boolean = false, micTrial: Boolean = false, acoustic: Boolean = false,
               digital: Boolean = false, guidedCall: GuidedCall? = null,
               isolateHandset: Boolean = false, directOpus: Boolean = false,
               method: HandsetMethod = HandsetMethod.DEFAULT, sim: SimPath = SimPath.SYSTEM,
@@ -178,7 +178,7 @@ internal class CallAudio(private val context: Context, private val events: Event
             }
         try {
             val mode = if (normal) AudioBridge.MODE_IN_CALL else AudioBridge.MODE_REDIRECT
-            val payload = AudioBridge.CallStart(mode, fastCapture, isolateHandset, micTrial, method, sim).encode()
+            val payload = AudioBridge.CallStart(mode, fastCapture, isolateHandset, micTrial, method, sim, monitorRate).encode()
             val command = when {
                 calibration && digital -> AudioBridge.START_DIGITAL
                 calibration && acoustic -> AudioBridge.START_ACOUSTIC

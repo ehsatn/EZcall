@@ -166,6 +166,8 @@ open class ReceiverActivity : AppCompatActivity() {
     private lateinit var settingsRecovery: SettingRow
     private lateinit var pairedSettings: LinearLayout
     private lateinit var forgetSettings: View
+    private lateinit var lineSettings: LinearLayout
+    private var displayedRoutes: app.ezcall.android.SimRoutes? = null
     private lateinit var syncSetting: SettingRow
     private lateinit var routeSetting: SettingRow
     private lateinit var testSetting: SettingRow
@@ -2245,7 +2247,13 @@ open class ReceiverActivity : AppCompatActivity() {
         addView(settingsGroup {
                     addView(SettingRow(R.drawable.ic_call, getString(R.string.r_phone_account), opensPage = true, click = ::openPhoneAccounts)
                         .apply { updateDetail(getString(R.string.r_phone_account_detail)) })
-                    addView(callSimSetting())
+                    lineSettings = column()
+                    addView(lineSettings, fullWidth())
+                    addView(batterySetting())
+                    addView(SettingRow(R.drawable.ic_call, getString(R.string.first_call_check), opensPage = true) {
+                        ModalSheetBuilder(this@ReceiverActivity).setTitle(R.string.first_call_check)
+                            .setMessage(getString(R.string.first_call_steps)).setPositiveButton(android.R.string.ok, null).show()
+                    })
                     microphoneSetting = SettingRow(R.drawable.receiver_mic, getString(R.string.r_settings_microphone), opensPage = true) {
                         if (microphoneAllowed() || microphoneDenied && !shouldShowRequestPermissionRationale(permission.RECORD_AUDIO)) {
                             openAppSettings()
@@ -2263,18 +2271,44 @@ open class ReceiverActivity : AppCompatActivity() {
     private val callSimPreferences get() = getSharedPreferences("receiver_call_settings", MODE_PRIVATE)
     private val alwaysAskForCallSim get() = callSimPreferences.getBoolean("always_ask_sim", false)
 
-    private fun callSimSetting(): SettingRow {
-        val options = intArrayOf(R.string.ez_sim_default, R.string.r_sim_always_ask)
+    private fun lineSetting(calls: Boolean): SettingRow {
+        val key = if (calls) "call_line" else "sms_line"
+        val title = if (calls) R.string.r_call_sim else R.string.sms_line_preference
+        val choices = state.simRoutes?.available(calls).orEmpty()
+        val ids = listOf(-1) + (if (calls) listOf(-2) else emptyList()) + choices.map { it.id }
+        val labels = listOf(getString(R.string.ez_sim_default)) +
+            (if (calls) listOf(getString(R.string.r_sim_always_ask)) else emptyList()) + choices.map { it.label }
+        val current = if (calls && alwaysAskForCallSim) -2 else callSimPreferences.getInt(key, -1)
+        return preferenceRow(title, labels, ids.indexOf(current).coerceAtLeast(0)) { index ->
+            val editor = callSimPreferences.edit().putInt(key, ids[index])
+            if (calls) editor.putBoolean("always_ask_sim", ids[index] == -2)
+            editor.apply()
+        }
+    }
+
+    private fun batterySetting(): SettingRow {
+        val values = listOf(0, -1, 10, 15, 20, 25, 30, 40, 50)
+        val labels = listOf("20% / 10%", getString(R.string.battery_disabled)) + values.drop(2).map { "$it%" }
+        return preferenceRow(R.string.battery_level_setting, labels,
+            values.indexOf(callSimPreferences.getInt("battery_threshold", 0)).coerceAtLeast(0)) {
+            callSimPreferences.edit().putInt("battery_threshold", values[it]).apply()
+        }
+    }
+
+    private fun preferenceRow(title: Int, labels: List<String>, initial: Int, save: (Int) -> Unit): SettingRow {
+        var selected = initial
         lateinit var row: SettingRow
-        row = SettingRow(R.drawable.tools_sim, getString(R.string.r_call_sim), opensPage = true) {
-            ModalSheetBuilder(this).setTitle(R.string.r_call_sim)
-                .setSingleChoiceItems(options.map(::getString).toTypedArray(), if (alwaysAskForCallSim) 1 else 0) { dialog, index ->
-                    callSimPreferences.edit().putBoolean("always_ask_sim", index == 1).apply()
-                    row.updateDetail(getString(options[index]))
+        row = SettingRow(if (title == R.string.battery_level_setting) R.drawable.ic_settings else R.drawable.tools_sim,
+            getString(title), opensPage = true) {
+            ModalSheetBuilder(this).setTitle(title)
+                .setSingleChoiceItems(labels.toTypedArray(), selected) { dialog, index ->
+                    save(index)
+                    selected = index
+                    row.updateDetail(labels[index])
                     dialog.dismiss()
                 }.setNegativeButton(android.R.string.cancel, null).show()
         }
-        row.updateDetail(getString(options[if (alwaysAskForCallSim) 1 else 0]))
+        row.updateDetail(labels[selected])
         return row
     }
 
@@ -2334,6 +2368,12 @@ open class ReceiverActivity : AppCompatActivity() {
     }
 
     private fun renderSettings(paired: Boolean) {
+        if (displayedRoutes != state.simRoutes || lineSettings.childCount == 0) {
+            displayedRoutes = state.simRoutes
+            lineSettings.removeAllViews()
+            lineSettings.addView(lineSetting(true))
+            lineSettings.addView(lineSetting(false))
+        }
         if (!paired) alertsOpen = false
         settingsContent.isVisible = !alertsOpen
         alertsContent.isVisible = alertsOpen
@@ -3009,7 +3049,16 @@ open class ReceiverActivity : AppCompatActivity() {
             addView(erase, LinearLayout.LayoutParams(dp(48), dp(48)))
         }, fullWidth(bottom = 12))
 
-        val legends = listOf("", "ABC", "DEF", "GHI", "JKL", "MNO", "PQRS", "TUV", "WXYZ", "", "+", "")
+        val suggestions = app.ezcall.android.DialSuggestions(input, R.string.dial_more_count, R.string.dial_more_accessibility)
+        pad.addView(suggestions, fullWidth())
+        val directory = state.data
+        kotlin.concurrent.thread(name = "dial-directory") {
+            val items = directory.directory.flatMap { entry ->
+                entry.numbers.map { app.ezcall.android.DialEntry(entry.name, it, directory.isFavorite(entry)) }
+            }
+            runOnUiThread { if (input.isAttachedToWindow && !isDestroyed) suggestions.load(items) }
+        }
+        val legends = app.ezcall.android.DialEntry.labels(resources.configuration.locales[0].language == "fa")
         "123456789*0#".chunked(3).forEachIndexed { index, keys ->
             val keyRow = row().apply {
                 layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -3057,7 +3106,8 @@ open class ReceiverActivity : AppCompatActivity() {
         }
         lateinit var updateActions: () -> Unit
         val simPicker = SimPicker(this, calls = true) { updateActions() }.apply {
-            selected = saved?.getInt("sim", -1)?.takeIf { it >= 0 }
+            selected = if (saved != null) saved.getInt("sim", -1).takeIf { it >= 0 }
+                else callSimPreferences.getInt("call_line", -1).takeIf { it >= 0 }
             setIconResource(R.drawable.tools_sim)
             iconGravity = MaterialButton.ICON_GRAVITY_TEXT_START
         }
@@ -3110,7 +3160,8 @@ open class ReceiverActivity : AppCompatActivity() {
                         .setNegativeButton(android.R.string.cancel, null).show()
                 } else submit(sim)
             }
-            if (callSimChoiceRequired(state.simRoutes, alwaysAskForCallSim)) {
+            if (callSimChoiceRequired(state.simRoutes, alwaysAskForCallSim) &&
+                (alwaysAskForCallSim || simPicker.request == null)) {
                 val lines = state.simRoutes?.available(calls = true).orEmpty()
                 if (lines.isNotEmpty()) ModalSheetBuilder(this).setTitle(R.string.ez_sim_choose)
                     .setItems(lines.map { it.label }.toTypedArray()) { _, index -> confirmCall(lines[index].id) }
@@ -3129,7 +3180,8 @@ open class ReceiverActivity : AppCompatActivity() {
             val typed = input.text?.toString().orEmpty()
             val carrier = PhoneToolsActivity.isCarrierCode(typed)
             val valid = carrier || receiverDialNumber(typed) != null
-            val mustChooseSim = !carrier && callSimChoiceRequired(state.simRoutes, alwaysAskForCallSim)
+            val mustChooseSim = !carrier && callSimChoiceRequired(state.simRoutes, alwaysAskForCallSim) &&
+                (alwaysAskForCallSim || simPicker.request == null)
             val canChooseSim = state.simRoutes?.available(calls = true)?.isNotEmpty() == true
             call.setText(if (carrier) R.string.ez_tools_ussd else R.string.r_call)
             val contactTitle = contact?.takeIf { typed == initial }.orEmpty()

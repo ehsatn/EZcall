@@ -8,6 +8,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BleSubscriptionTest {
+    @Test fun onlyGuidedHybridOnReportedNothingBuildPrefersAvailableGatt() {
+        val device = SenderFirmware.profile("A142", "2612031127")
+        val paths = listOf(CallMedia.COC, CallMedia.GATT, CallMedia.WIFI)
+        val hybrid = CallMediaPreference.HYBRID
+        assertEquals(CallMedia.GATT, device.calibrationMedia(hybrid, paths, guided = true))
+        assertEquals(CallMedia.COC, device.calibrationMedia(hybrid, paths - CallMedia.GATT, guided = true))
+        assertEquals(CallMedia.COC, device.calibrationMedia(hybrid, paths, guided = false))
+        assertEquals(CallMedia.COC, device.calibrationMedia(CallMediaPreference.COC, paths, guided = true))
+        assertEquals(CallMedia.WIFI, device.calibrationMedia(CallMediaPreference.WIFI, paths, guided = true))
+        for (other in listOf(SenderFirmware.profile("A142", "2611121938"), SenderFirmware.profile("A142", "2612031128"),
+            SenderFirmware.profile("other", "2612031127"))) {
+            assertEquals(CallMedia.COC, other.calibrationMedia(hybrid, paths, guided = true))
+        }
+    }
+
     @Test fun onlyValidatedA17FirmwareStartsWithEarlyIphoneLinkProtection() {
         assertEquals(400L, SenderFirmware.profile("SM-A175F", "A175FXXU7DZJ7").initialIphoneLinkDelayMs)
         assertEquals(6_000L, SenderFirmware.profile("SM-A175F", "other").initialIphoneLinkDelayMs)
@@ -53,12 +68,17 @@ class BleSubscriptionTest {
         assertTrue(SenderFirmware.STANDARD.requestsFasterPhy(null))
     }
 
-    @Test fun onlyTheReportedNothingBuildDefersOtherPeersAndSkipsThePhyRequest() {
-        val affected = SenderFirmware.profile("A142", "2611121938")
-        val otherBuild = SenderFirmware.profile("A142", "2612031127")
-        assertFalse(affected.requestsFasterPhy("android_receiver"))
-        assertFalse(affected.allowsBulkSync(audioActive = true, audioPeer = false))
-        assertTrue(affected.allowsBulkSync(audioActive = false, audioPeer = false))
+    @Test fun bothReportedNothingBuildsDeferOtherPeersAndSkipThePhyRequest() {
+        for (build in listOf("2611121938", "2612031127")) {
+            val affected = SenderFirmware.profile("A142", build)
+            assertFalse(affected.requestsFasterPhy("android_receiver"))
+            assertFalse(affected.allowsBulkSync(audioActive = true, audioPeer = false))
+            assertTrue(affected.allowsBulkSync(audioActive = false, audioPeer = false))
+        }
+        val device = SenderFirmware.profile("A142", "2612031127")
+        assertEquals(15L, device.bulkIndicationDelayMs(1080, 180, false))
+        assertEquals(0L, device.bulkIndicationDelayMs(1080, 180, true))
+        val otherBuild = SenderFirmware.profile("A142", "2612031128")
         assertTrue(otherBuild.requestsFasterPhy("android_receiver"))
         assertTrue(otherBuild.allowsBulkSync(audioActive = true, audioPeer = false))
         assertFalse(otherBuild.allowsBulkSync(audioActive = true, audioPeer = true))

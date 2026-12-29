@@ -98,6 +98,8 @@
     <string name="s_relay_advertising">فرستندگی بلوتوث کم‌مصرف در دسترس نیست.</string>
     <string name="s_relay_wait_bt">در انتظار روشن شدن بلوتوث.</string>
     <string name="s_turn_on_bluetooth">روشن کردن بلوتوث</string>
+    <string name="s_bluetooth_local_reconnect">بلوتوث خاموش است. برای اتصال از نزدیک آن را روشن کنید. تلاش برای اتصال اینترنتی ادامه دارد.</string>
+    <string name="s_wireless_resume">به وای‌فای مطمئن وصل شوید و در گزینه‌های توسعه‌دهنده «اشکال‌زدایی بی‌سیم» را روشن کنید. سپس به برنامه برگردید تا صدای تماس دوباره راه‌اندازی شود.</string>
     <string name="s_relay_start_bt">در حال راه‌اندازی بلوتوث</string>
     <string name="s_relay_retry_bt">در حال تلاش دوباره برای پیدا کردن دستگاه.</string>
     <string name="s_relay_channel">انتقال بلوتوث</string>

@@ -98,6 +98,8 @@
     <string name="s_relay_advertising">Bluetooth LE advertising is unavailable.</string>
     <string name="s_relay_wait_bt">Waiting for Bluetooth to turn on.</string>
     <string name="s_turn_on_bluetooth">Turn on Bluetooth</string>
+    <string name="s_bluetooth_local_reconnect">Bluetooth is off. Turn it on to reconnect nearby. Internet reconnection will continue.</string>
+    <string name="s_wireless_resume">Connect to a trusted Wi-Fi network, turn on Wireless debugging in Developer options, then return here to restart call audio.</string>
     <string name="s_relay_start_bt">Starting Bluetooth</string>
     <string name="s_relay_retry_bt">Retrying Bluetooth discovery.</string>
     <string name="s_relay_channel">Bluetooth relay</string>

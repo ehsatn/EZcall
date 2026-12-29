@@ -31,7 +31,8 @@ internal object ConnectionJournal {
         BLE_ADVERTISE_FAILED, BLE_UNSUPPORTED, BLE_SERVER_RESTART,
         BLE_CONNECTED, BLE_AUTHENTICATED, BLE_HANDSHAKE_TIMEOUT, BLE_DROPPED, BLE_LINK_ENDED,
         AUDIO_COMPONENT, AUDIO_OFFERED, AUDIO_ACTIVE, AUDIO_FAILED, AUDIO_ROUTE_SWITCH, AUDIO_ENDED, UPLINK_CHECK,
-        AUDIO_ATTEMPT, AUDIO_TRANSPORT, AUDIO_GUIDED_RESULT, AUDIO_INPUT, AUDIO_EVIDENCE, AUDIO_CALIBRATION
+        AUDIO_ATTEMPT, AUDIO_TRANSPORT, AUDIO_GUIDED_RESULT, AUDIO_INPUT, AUDIO_EVIDENCE, AUDIO_CALIBRATION,
+        RECEIVER_END_REQUEST, CELLULAR_ENDED, LIVE_TEST_ACTION
     }
 
     data class Entry(val at: Long, val code: Code, val detail: String = "")
@@ -115,6 +116,13 @@ internal object ConnectionJournal {
                 values[key]?.toBooleanStrictOrNull()?.let { fields[field] = it }
             }
             when (entry.code) {
+                Code.CELLULAR_ENDED -> values["disconnect_code"]?.toIntOrNull()?.takeIf { it in 0..255 }
+                    ?.let { fields["disconnect_code"] = it }
+                Code.LIVE_TEST_ACTION -> {
+                    choice("action", setOf("next", "saved", "cancelled", "timeout", "failed", "ended"), "action")
+                    values["attempt"]?.toIntOrNull()?.takeIf { it > 0 }?.let { fields["attempt"] = it }
+                    choice("media", setOf("gatt", "coc", "wifi"), "media")
+                }
                 Code.BLE_DROPPED, Code.BLE_LINK_ENDED -> {
                     val reason = dropReason(entry.detail)
                     fields["reason"] = reason
@@ -164,12 +172,12 @@ internal object ConnectionJournal {
         }
     }
 
-    fun reportAudioAttempts(entries: List<Entry>, since: Long?): List<Map<String, Any>> {
+    fun reportAudioAttempts(entries: List<Entry>, since: Long?, limit: Int = AudioDiagnostics.RECENT_ATTEMPTS): List<Map<String, Any>> {
         val start = since ?: return emptyList()
         var elapsed = 0L
         return entries.filter { it.code == Code.AUDIO_EVIDENCE }
             .mapNotNull { entry -> AudioDiagnostics.attempt(entry.detail)?.let { entry.at to it } }
-            .takeLast(AudioDiagnostics.RECENT_ATTEMPTS)
+            .takeLast(limit)
             .map { (at, evidence) ->
                 elapsed = (at - start).coerceAtLeast(elapsed)
                 evidence + ("elapsed_ms" to elapsed)

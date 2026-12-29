@@ -65,7 +65,7 @@ To add the shortcut widget, edit the iPhone Home Screen, tap **Add Widget**, sea
 
 ## Sender VPN and missed calls
 
-Enable Network Extensions with Packet Tunnel Provider for the app and its `.tunnel` extension, then refresh both provisioning profiles. Check the signed app and `ezcallTunnel.appex` for `com.apple.developer.networking.networkextension` with `packet-tunnel-provider`. Preserve the existing capabilities, including the CarPlay requirement below. Run the [hotspot and VPN device checks](../android/README.md#share-the-sender-vpn) from Phone Tools. The VPN session requires a fresh authenticated offer from the paired sender.
+Enable Network Extensions with Packet Tunnel Provider for the app and its `.tunnel` extension, then refresh both provisioning profiles. Check the signed app and `ezcallTunnel.appex` for `com.apple.developer.networking.networkextension` with `packet-tunnel-provider`. Preserve the existing capabilities. Run the [hotspot and VPN device checks](../android/README.md#share-the-sender-vpn) from Phone Tools. The VPN session requires a fresh authenticated offer from the paired sender.
 
 In Calls, use the All Calls and Missed Calls filter. A bell beside a missed number opens the local reminder date and time. Open the bell again to change or cancel it. Verify notification permission, lock-screen delivery, navigation to missed calls and cancellation after deleting a call.
 
@@ -86,25 +86,6 @@ Downloaded recordings can be played on iPhone by tapping **Play**. Playback decr
 The local network prompt uses `NSLocalNetworkUsageDescription` in `ezcall/Info.plist` (already declared and localized in `InfoPlist.xcstrings`). No new entitlements are required. The Sender advertises the `recordings` capability; the Receiver advertises no extra capability beyond existing protocol fields.
 
 Limitations: recording capture is Sender-only; transfers require both phones on the same private/link-local Wi-Fi or hotspot with the app active on both phones (no background or cellular/VPN transfers), and only mono 48 kHz Ogg/Opus streams in the Sender's format are supported. The demuxer bounds page/packet sizes and applies OpusHead pre-skip, but it does not validate Ogg granule positions or trim the final packet to an EOS granule: playback plays the full decoded packets, which matches the Sender's fixed-frame output but may add trailing padding for other encoders. Playback has no scrubber, export or AirDrop/share action. Plaintext exists only in memory as described above, and deletion is not secure erasure.
-
-## CarPlay
-
-### Next release checklist
-
-- [ ] Complete the [Apple CarPlay request](https://developer.apple.com/contact/request/carplay/) under Investimore AB for EasyCall, bundle ID `app.xcall.relay`, [App Store listing](https://apps.apple.com/app/id6839342016). Select Communication. An authorized team representative must accept the CarPlay Entitlement Addendum. Apple Developer showed No Requests for Communication on 2026-12-22 UTC. The owner approved shipping 1.0.5 without CarPlay.
-- [ ] Record the request confirmation and Apple's decision. After approval, enable Communication on the App ID and regenerate the distribution provisioning profile.
-- [ ] Build with `EZCALL_CALLING_APP_ENTITLEMENTS=EzcallCarPlay.entitlements`. Inspect the exported app using `security cms -D -i "$app/embedded.mobileprovision"` and `codesign -d --entitlements :- "$app"` on macOS. Verify `com.apple.developer.carplay-communication` is true in both, verify the application identifier, and retain the other Release capabilities.
-- [ ] Test Favorites, Recents, Siri calls, SIM selection, incoming and outgoing CallKit audio, disconnection and reconnection on a CarPlay system. Disclose CarPlay API use in the App Review notes.
-
-Suggested description for Apple
-
-> EasyCall lets an iPhone user make and receive voice calls through a paired Android phone that holds their SIM. The iPhone handles call audio and controls through CallKit. The CarPlay interface offers Favorites, Recents and SIM selection using system list templates. Users can also initiate calls with Siri. Pairing and permission setup take place on the phones before driving.
-
-EasyCall on CarPlay offers calls from Favorites and Recents through the paired Android. The car displays the system CallKit interface for the call. When the Android or EasyCall settings require a SIM choice, choose the SIM on the CarPlay display. Complete pairing, enable two-way Call Audio on Android, and grant the iPhone microphone permission before driving. Siri calling uses the existing `INStartCallIntent` support.
-
-Enable [Apple’s CarPlay Communication entitlement](https://developer.apple.com/documentation/carplay/preparing-your-ios-app-for-carplay-development) for the app ID and regenerate its provisioning profile. Then set `EZCALL_CALLING_APP_ENTITLEMENTS=EzcallCarPlay.entitlements` on the ezcall target or pass the setting to `xcodebuild`. Use the existing Release entitlements for profiles awaiting approval.
-
-After signing with the entitlement, test calling from Favorites and Recents, Siri, incoming-call controls, SIM selection, and two-way vehicle audio. Disconnect the Sender while viewing the list and confirm dialing becomes unavailable.
 
 ## Device checks
 

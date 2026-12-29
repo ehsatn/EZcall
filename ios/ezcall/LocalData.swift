@@ -16,6 +16,7 @@ struct RelaySMS: Codable, Identifiable, Hashable, Sendable {
     var delivered: Bool? = nil
     var alerted: Bool? = nil
     var reactionTargetID: String? = nil
+    var sim: Int? = nil
 
     var timestamp: Date { Date(timeIntervalSince1970: date / 1_000) }
 
@@ -537,6 +538,7 @@ struct RelayData: Codable, Sendable {
                        smsLocal?.pending.contains(message.id) != true {
                         smsLocal?.overrides.removeValue(forKey: message.id)
                     }
+                    message.sim = message.sim ?? previous?.sim
                     message.deliveryRequest = previous?.deliveryRequest
                     message.delivered = message.delivered ?? previous?.delivered
                     message.confirmedSend = previous?.confirmedSend

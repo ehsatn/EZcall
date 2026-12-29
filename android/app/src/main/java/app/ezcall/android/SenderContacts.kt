@@ -56,6 +56,16 @@ internal class SenderContacts(private val context: Context) {
         val revision get() = digest(JSONArray(listOf(identity, lookup, name, numbers.sorted(), photoStamp)).toString())
     }
 
+    fun dialEntries(): List<DialEntry> = buildList {
+        resolver.query(Phone.CONTENT_URI, arrayOf(Phone.DISPLAY_NAME_PRIMARY, Phone.NUMBER, Phone.STARRED),
+            null, null, null)?.use { rows ->
+            while (rows.moveToNext()) {
+                val number = rows.getString(1)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+                add(DialEntry(rows.getString(0).orEmpty(), number, rows.getInt(2) != 0))
+            }
+        }
+    }
+
     fun snapshot(photos: Boolean = false): List<JSONObject> = read().map { (id, contact) ->
         JSONObject().put("id", id).put("name", contact.name).put("numbers", JSONArray(contact.numbers.sorted()))
             .put("contactKey", contact.identity).put("revision", contact.revision)

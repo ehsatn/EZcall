@@ -172,6 +172,14 @@ struct WireCheck {
         let stale = RelayCall(id: "past", address: "1", date: 1, state: .active, simulated: nil)
         let current = RelayCall(id: "current", address: "2", date: 2, state: .active, simulated: nil)
         let message = RelaySMS(id: "sms", address: "1", body: "test", date: 1, direction: "in")
+        var withLine = message
+        withLine.sim = 43
+        let restoredLine = try JSONDecoder().decode(RelaySMS.self, from: JSONEncoder().encode(withLine))
+        try check(restoredLine.sim == 43, "Incoming SMS retains the sender subscription")
+        var lineHistory = RelayData()
+        _ = lineHistory.mergeSMS([restoredLine], cursor: nil, more: false)
+        _ = lineHistory.mergeSMS([message], cursor: nil, more: false)
+        try check(lineHistory.messages.first?.sim == 43, "A legacy SMS copy preserves the known line")
         let contact = RelayContact(id: "contact", name: "Test", numbers: ["1"])
         var data = RelayData(messages: [message], calls: [current, stale], contacts: [contact])
         try check(data.endCalls(except: current.id) && data.calls.map(\.state) == [.active, .ended], "Only the current call remains active")

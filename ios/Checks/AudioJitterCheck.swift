@@ -39,6 +39,12 @@ struct AudioJitterCheck {
         precondition(raw.count == 960 && raw.count <= AudioSeal.maxPayload)
         precondition(LANPCM.decode(raw)?.prefix(6).map { $0 } == [-1, -0.5, 0, 0.5, Float(32_767) / 32_768, 0])
         precondition(LANPCM.decode(raw.dropLast()) == nil)
+        let cycle = (0..<LANPCM.frameSamples).map { Float(sin(Double($0) * Double.pi / 100)) }
+        var resumed = Array(repeating: Float.zero, count: LANPCM.frameSamples)
+        let silence = resumed
+        precondition(LANPCM.bridge(silence, into: &resumed) == nil)
+        let repaired = LANPCM.bridge(cycle, into: &resumed)
+        precondition(repaired?.count == cycle.count && resumed[96] == 0)
         var wifi = Jitter()
         push(&wifi, frames: 2, level: -0.5)
         wifi.setLowLatency(true)

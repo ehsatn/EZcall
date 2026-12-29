@@ -3,7 +3,9 @@ package app.ezcall.android
 /** The helper and the report exchange only these technical fields, never audio or raw log text. */
 internal object AudioDiagnostics {
     const val COMPONENT_PREFIX = "Audio report component: "
-    const val MAX_DETAIL = 896
+    const val MAX_DETAIL = 1152
+    val localLevels = setOf("downlink_voiced_ms", "rx_raw_peak_rms", "rx_sent_peak_rms",
+        "tx_input_peak_rms", "tx_output_peak_rms", "echo_suppressed_ms")
     const val RECENT_ATTEMPTS = 8
 
     enum class Stage {
@@ -15,7 +17,7 @@ internal object AudioDiagnostics {
     val extendedFields = setOf("rx_channels", "sim_path", "playback", "rx_hz", "tx_hz", "handset_method", "direct",
         "telephony_rx", "telephony_tx", "interceptable", "mic_trial", "uplink_check",
         "tap_hz", "tap_state", "tap_score", "reply_score", "stall")
-    private val stalls = setOf("playback_head", "capture_worker", "write_worker", "stale_capture", "write_zero")
+    private val stalls = setOf("playback_head", "capture_worker", "write_worker", "stale_capture", "write_zero", "slow_output")
     private val tapStates = setOf("pending", "reading", "unavailable", "no_data", "silent", "weak", "unmatched",
         "matched", "capture_silenced", "tap_silenced", "read_error")
     val directValues = DirectCallPaths.entries.map { it.name.lowercase() }.toSet()
@@ -51,6 +53,7 @@ internal object AudioDiagnostics {
             "mic_trial" -> value.toBooleanStrictOrNull()
             "written_receiver_bytes" -> value.toLongOrNull()?.takeIf { it in 0..9_007_199_254_740_991L }
             "read_error", "write_error" -> value.toIntOrNull()?.takeIf { it in -65_535..-1 }
+            in localLevels -> value.toIntOrNull()?.takeIf { it >= 0 && (!key.endsWith("_rms") || it <= 32768) }
             in attemptNumbers -> value.toIntOrNull()?.takeIf { it >= 0 }
             else -> null
         }

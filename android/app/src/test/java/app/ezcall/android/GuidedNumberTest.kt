@@ -55,7 +55,7 @@ class GuidedNumberTest {
         assertEquals(GuidedNumber.Answer.IGNORED, late.key('1', GuidedNumber.TIMEOUT_MS))
     }
 
-    @Test fun minimumVolumeNeedsConsentAndVerifiedSpeechOnTheExactRoute() {
+    @Test fun dedicatedMinimumVolumeNeedsVerifiedSpeechOnTheExactRoute() {
         val c = CallAudioCalibration()
         val routes = CallAudioCalibration.candidates(listOf(CallMedia.COC, CallMedia.GATT), false, true)
         c.arm("receiver", guidedNumber = true, minimumVolume = true)
@@ -78,7 +78,30 @@ class GuidedNumberTest {
         assertEquals(HandsetMethod.DEFAULT, c.route!!.method)
     }
 
-    @Test fun internetAndBluetoothCannotShareMinimumVolumeConsent() {
+    @Test fun verifiedSpeechStopsAtFirstSuccessIncludingAutomaticMinimum() {
+        val route = CallAudioCalibration.Route(true, CallMedia.COC)
+        for (failFirst in listOf(false, true)) {
+            val c = CallAudioCalibration()
+            c.arm("receiver", guidedNumber = true)
+            c.bind("call", listOf(route), testPorts = true, autoMinimum = true)
+            if (failFirst) {
+                c.active("call", 0, emit(19))
+                c.retryNumberOnce()
+                c.advance()
+            }
+            val probe = emit(32)
+            c.active("call", 0, probe)
+            c.played("call", 8200)
+            c.answerNumber("call", probe, '3', 9300)
+            c.answerNumber("call", probe, '2', 9400)
+            assertEquals(GuidedNumber.Answer.CORRECT, c.spokenNumber("call", probe, 32, true, 13000))
+            assertEquals(if (failFirst) route.copy(method = HandsetMethod.LOW) else route, c.confirm())
+            assertFalse(c.running)
+            assertFalse(c.minimumNext)
+        }
+    }
+
+    @Test fun internetAndBluetoothCannotShareMinimumVolumeRoute() {
         val c = CallAudioCalibration()
         c.arm("receiver", guidedNumber = true, minimumVolume = true)
         c.bind("call", listOf(CallAudioCalibration.Route(true, CallMedia.GATT)), internet = true)
@@ -87,6 +110,46 @@ class GuidedNumberTest {
         assertEquals(HandsetMethod.DEFAULT, saved.methodFor(true, CallMedia.GATT))
         assertEquals(HandsetMethod.DEFAULT, saved.copy(internet = false).methodFor(true, CallMedia.GATT, true))
         assertNull(CallAudioCalibration.decode(saved.copy(media = CallMedia.COC).encode()))
+    }
+
+    @Test fun manualSaveKeepsFirstTxRouteAndStopsPendingGuidedRetries() {
+        val c = CallAudioCalibration()
+        c.arm("receiver", guidedNumber = true, requireMic = true)
+        c.bind("call", CallAudioCalibration.candidates(listOf(CallMedia.COC, CallMedia.GATT), true, true),
+            testPorts = true, prioritizeTx = true)
+        val first = CallAudioCalibration.Route(true, CallMedia.COC, HandsetMethod.MUTE, SimPath.TX)
+        val probe = emit(12)
+        assertNull(c.progress()?.manualProbe)
+        c.active("call", 0, probe)
+        c.retryNumberOnce()
+        assertSame(probe, c.progress()?.manualProbe)
+        assertEquals(first, c.saveManually(probe))
+        assertEquals(first, CallAudioCalibration.decode(c.route!!.encode()))
+        assertEquals(CallAudioCalibration.Phase.PASSED, c.phase)
+        assertEquals(CallAudioCalibration.Outcome.MANUAL, c.progress()!!.finished.single().outcome)
+        assertFalse(c.running || c.micPassed || c.directionsVerified)
+        assertNull(c.callId)
+        assertNull(c.saveManually(probe))
+        assertEquals(GuidedNumber.Answer.IGNORED, c.spokenNumber("call", probe, 12, true, 11000))
+    }
+
+    @Test fun manualSaveRejectsStalePromptsAndTemporaryMicrophoneOrVolumeModes() {
+        val c = guided()
+        val old = emit(42)
+        c.active("call", 0, old)
+        val current = emit(37)
+        c.active("call", 100, current)
+        assertNull(c.saveManually(old))
+        assertTrue(c.running)
+        c.cancel()
+        assertNull(c.saveManually(current))
+        for (mic in listOf(true, false)) {
+            c.arm("receiver", micTrial = mic, guidedNumber = true, minimumVolume = !mic)
+            c.bind("call", listOf(CallAudioCalibration.Route(true, CallMedia.COC)))
+            c.active("call", 0, current)
+            assertNull(c.progress()?.manualProbe)
+            assertNull(c.saveManually(current))
+        }
     }
 
     @Test fun onlyCurrentActivationCanSaveThePath() {

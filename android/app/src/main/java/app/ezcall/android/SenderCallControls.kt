@@ -19,7 +19,12 @@ internal class SenderCallControls(private val context: Context) {
         val live = SenderInCallService.calls()
         ending.entries.removeAll { (native, request) ->
             val ended = native.stateCompat == Call.STATE_DISCONNECTED || native !in live
-            if (ended) confirm(request.first, request.second)
+            if (ended) {
+                confirm(request.first, request.second)
+                // Only report the platform category for receiver-owned calls, never carrier text.
+                val cause = native.details.disconnectCause?.code ?: android.telecom.DisconnectCause.UNKNOWN
+                ConnectionJournal.record(context, ConnectionJournal.Code.CELLULAR_ENDED, "disconnect_code=$cause")
+            }
             ended
         }
     }

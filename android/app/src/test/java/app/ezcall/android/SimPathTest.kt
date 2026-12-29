@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SimPathTest {
+    @Test fun extendedPathsDoNotCollideWithRateMonitoringOrAcceptUnknownFlags() {
+        for (sim in listOf(SimPath.TX_48, SimPath.TX_8, SimPath.CALL_RX, SimPath.TX_16)) {
+            val request = AudioBridge.CallStart(AudioBridge.MODE_IN_CALL, false, true,
+                method = HandsetMethod.MUTE, sim = sim, monitorRate = true)
+            assertEquals(3, request.encode().size)
+            assertEquals(request, AudioBridge.CallStart.decode(request.encode()))
+            assertNull(AudioBridge.CallStart.decode(request.encode().also { it[2] = 0 }))
+            assertNull(AudioBridge.CallStart.decode(request.encode().also { it[2] = 2 }))
+        }
+        assertEquals(2, AudioBridge.CallStart(AudioBridge.MODE_IN_CALL, false, true,
+            method = HandsetMethod.MUTE, sim = SimPath.TX).encode().size)
+    }
+
     private val base = CallAudioCalibration.Route(true, CallMedia.COC, HandsetMethod.MUTE)
 
     @Test fun onlyIndependentEndpointsCanOperateWithoutTheInterceptionApi() {
@@ -20,6 +33,9 @@ class SimPathTest {
     }
 
     @Test fun portMustMatchTheSelectedModemAndType() {
+        assertFalse(SimPath.SYSTEM.acceptsOutput(0, null, null, false, requireReportedOutput = true))
+        assertTrue(SimPath.SYSTEM.acceptsOutput(1, null, 18, true, requireReportedOutput = true))
+        assertFalse(SimPath.SYSTEM.acceptsOutput(1, null, 2, false, requireReportedOutput = true))
         assertTrue(SimPath.RX.matchesPort(9, 9, true))
         assertFalse(SimPath.RX.matchesPort(9, 10, true))
         assertFalse(SimPath.TX.matchesPort(9, null, false))

@@ -13,6 +13,20 @@ import java.nio.ByteOrder
 class AdaptiveSpeechPlaybackTest {
     private val payload = byteArrayOf(1)
 
+    @Test fun jitteryPairedPacketsDoNotWaitForAnOverflow() {
+        val paired = AdaptiveSpeechPlayback(true)
+        for (start in listOf(0L, 6L)) {
+            val now = 1000L + start * 20L
+            repeat(4) { index ->
+                assertFalse(paired.offer(payload, start + index, if (index < 2) now else now + 55))
+            }
+            repeat(4) { assertEquals(start + it, number(paired.next(now = now + 55))) }
+            repeat(2) { assertSame(SpeechTick.Missing, paired.next(now = now + 55)) }
+            assertNull(paired.next(now = now + 55))
+        }
+        assertTrue(paired.report().contains("trimmed=0"))
+    }
+
     @Test fun singleAndPairedPacketsPrimeAtDifferentDepths() {
         val single = AdaptiveSpeechPlayback(paired = false)
         val paired = AdaptiveSpeechPlayback(paired = true)
@@ -237,6 +251,27 @@ class AdaptiveSpeechPlaybackTest {
         assertTrue(sample(resumed, 0) < sample(resumed, 200))
         concealment.reset()
         assertNull(concealment.gap())
+    }
+
+    @Test fun reserveOnlyGrowsOnVariableDelivery() {
+        val stream = AdaptiveSpeechPlayback(false)
+        listOf(10L, 30L, 70L).forEachIndexed { index, at -> stream.offer(payload, index.toLong(), at) }
+        val fresh = AdaptiveSpeechPlayback(false)
+        listOf(10L, 15L, 35L).forEachIndexed { index, at -> fresh.offer(payload, index.toLong(), at) }
+        assertEquals(0L, number(stream.next(now = 70)))
+        assertNull(fresh.next(now = 35))
+        fresh.offer(payload, 3L, 55)
+        assertEquals(0L, number(fresh.next(now = 55)))
+    }
+
+    @Test fun pitchContinuesAcrossAnUnrecoveredGap() {
+        val audio = SpeechConcealment()
+        val frame = ByteBuffer.allocate(Opus.FRAME_BYTES).order(ByteOrder.LITTLE_ENDIAN)
+        repeat(Opus.FRAME_SAMPLES) { frame.putShort((10000 * kotlin.math.sin(it * Math.PI / 100)).toInt().toShort()) }
+        audio.audio(frame.array())
+        val gap = checkNotNull(audio.gap())
+        assertTrue(sample(gap, 290) > 9500)
+        assertTrue(sample(gap, 390) < -9500)
     }
 
     private fun number(tick: SpeechTick?) = (tick as SpeechTick.Frame).number

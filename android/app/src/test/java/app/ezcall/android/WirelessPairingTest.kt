@@ -7,6 +7,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WirelessPairingTest {
+    @Test fun returningFromSettingsOnlyResumesAnIdlePairedWirelessSetup() {
+        val wireless = CallAudio.Setup.Method.WIRELESS
+        assertTrue(canResumeWirelessAudio(true, true, wireless, null, false))
+        assertFalse(canResumeWirelessAudio(false, true, wireless, null, false))
+        assertFalse(canResumeWirelessAudio(true, false, wireless, null, false))
+        assertFalse(canResumeWirelessAudio(true, true, wireless, null, true))
+        assertFalse(canResumeWirelessAudio(true, true, wireless, CallAudio.Status.TWO_WAY, false))
+        assertFalse(canResumeWirelessAudio(true, true, CallAudio.Setup.Method.USB, null, false))
+    }
+
     @Test fun manualEntryAcceptsLocalizedDigitsAndOnlyAPairingPort() {
         assertEquals("012345" to 37811, WirelessPairing.manualEntry("۰۱۲۳۴۵", "۳۷۸۱۱"))
         assertEquals("012345" to null, WirelessPairing.manualEntry("٠١٢٣٤٥", ""))

@@ -218,6 +218,8 @@ internal class Peripheral(
         var libOpusDownlink = false
         var supportsPinnedMedia = false
         var cocListener: BluetoothServerSocket? = null
+        var cocFailures = 0
+        var retryRevision = 0
         var coc: BleAudioChannel? = null
         var cocOfferID: String? = null
         var cocBound = false
@@ -1074,6 +1076,7 @@ internal class Peripheral(
             if (!connection.cocBound && connection.coc != null && !connection.closing &&
                 message.optString("id") == connection.cocOfferID) {
                 connection.cocBound = true
+                connection.cocFailures = 0
                 connection.liveGatt = message.optString(BleAudioChannel.SWITCH) == "1"
                 trace("L2CAP audio channel bound")
                 if (connection.coc?.ready == true) connection.link?.let(onAudioAvailabilityChanged)
@@ -1106,7 +1109,8 @@ internal class Peripheral(
         val link = connection.link ?: return
         if (SystemClock.elapsedRealtime() < link.cocRetryAfter) return
         // QR pairs the apps without an OS bond. CoC authenticates with the GATT-issued key instead.
-        val listener = runCatching { manager.adapter?.listenUsingInsecureL2capChannel() }.getOrNull() ?: return
+        val listener = runCatching { manager.adapter?.listenUsingInsecureL2capChannel() }.getOrNull() ?: return deferCoC(connection)
+        connection.retryRevision++
         connection.cocListener = listener
         val offerID = UUID.randomUUID().toString()
         connection.cocOfferID = offerID
@@ -1116,6 +1120,7 @@ internal class Peripheral(
         if (!sendTo(link.id, offer)) {
             connection.cocListener = null
             connection.cocOfferID = null
+            deferCoC(connection)
             runCatching { listener.close() }
             token.fill(0)
             return
@@ -1149,7 +1154,7 @@ internal class Peripheral(
                         val wasBound = connection.cocBound
                         connection.lastClosedOffer = connection.cocOfferID
                         recordChannelClose(channel.failure, "sender")
-                        if (!wasBound) deferCoC(connection)
+                        if (!connection.closing) deferCoC(connection)
                         connection.coc = null
                         connection.cocOfferID = null
                         connection.cocBound = false
@@ -1163,6 +1168,7 @@ internal class Peripheral(
     }
 
     private fun closeCoC(connection: Peer) {
+        connection.retryRevision++
         runCatching { connection.cocListener?.close() }
         connection.cocListener = null
         val channel = connection.coc
@@ -1174,7 +1180,20 @@ internal class Peripheral(
 
     private fun deferCoC(connection: Peer) {
         // A failed offer on the old GATT link must not delay audio on a new authenticated link.
-        connection.link?.cocRetryAfter = SystemClock.elapsedRealtime() + 60_000L
+        val link = connection.link ?: return
+        val revision = ++connection.retryRevision
+        val wait = cocDelay(connection.cocFailures)
+        connection.cocFailures = minOf(5, connection.cocFailures + 1)
+        link.cocRetryAfter = SystemClock.elapsedRealtime() + wait
+        handler.postDelayed(object : Runnable {
+            override fun run() {
+                if (connection.retryRevision != revision || connection.link !== link ||
+                    peers[connection.device] !== connection || connection.closing || !connection.ready ||
+                    !UplinkHealth.mediaPreference(appContext, link.id).usesCoC) return
+                // Never renegotiate a working GATT call in the background.
+                if (audioActive) handler.postDelayed(this, 5_000) else offerCoC(connection)
+            }
+        }, wait)
     }
 
     private fun canAdmit(): Boolean {
@@ -1618,4 +1637,13 @@ internal class Peripheral(
         // After iOS's own post-discovery update (1-4 s after connecting), which would replace an earlier request.
         const val CARRIED_LINK_MS = 1_000L
     }
+}
+
+internal fun cocDelay(failures: Int): Long = when (failures) {
+    0 -> 1000L
+    1 -> 2000L
+    2 -> 5000L
+    3 -> 10000L
+    4 -> 30000L
+    else -> 60000L
 }

@@ -19,15 +19,27 @@ internal data class CallAudioRoute(val callId: String, val normal: Boolean, val 
 
     fun alternate(): CallAudioRoute? = if (canSwitch) copy(normal = !normal, canSwitch = false) else null
 
+    fun handsetMethod(firmware: SenderFirmware, selected: CallAudioCalibration.Route?, media: CallMedia,
+                      internet: Boolean, testing: Boolean): HandsetMethod {
+        if (selected != null) return selected.methodFor(normal, media, internet)
+        if (normal && !testing && !usingBackup && !useSystem && firmware.minimumVolumeByDefault)
+            return HandsetMethod.LOW
+        return HandsetMethod.DEFAULT
+    }
+
     companion object {
         fun initial(callId: String, normalOnly: Boolean, model: String, build: String,
                     rememberedNormal: Boolean? = null, calibratedNormal: Boolean? = null,
                     manualNormal: Boolean? = null): CallAudioRoute {
-            val lockedNormal = normalOnly || (manualNormal == null && SenderFirmware.profile(model, build).automaticNormalOnly)
+            val firmware = SenderFirmware.profile(model, build)
+            val lockedNormal = normalOnly || (manualNormal == null && firmware.automaticNormalOnly)
             val automatic = !lockedNormal && manualNormal == null
             val normal = when {
                 lockedNormal -> true
-                else -> manualNormal ?: calibratedNormal ?: rememberedNormal ?: true
+                manualNormal != null -> manualNormal
+                calibratedNormal != null -> calibratedNormal
+                firmware.minimumVolumeByDefault -> true
+                else -> rememberedNormal ?: true
             }
             return CallAudioRoute(callId, normal, canSwitch = automatic, canRemember = automatic && calibratedNormal == null)
         }

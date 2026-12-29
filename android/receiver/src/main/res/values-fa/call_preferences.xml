@@ -1,0 +1,7 @@
+<resources>
+    <string name="sms_line_preference">سیم‌کارت پیامک جدید</string>
+    <string name="battery_level_setting">هشدار باتری فرستنده، هر ۵ درصد</string>
+    <string name="battery_disabled">خاموش</string>
+    <string name="first_call_check">آزمایش اولین تماس</string>
+    <string name="first_call_steps">۱. دو گوشی را وصل کنید و آمادگی صدای تماس را بررسی کنید.\n۲. این گوشی را قفل کنید و از خط دیگری به سیم‌کارت فرستنده زنگ بزنید.\n۳. اینجا پاسخ دهید و صدا را در هر دو جهت بررسی کنید.\n۴. تماس را قطع کنید و پایان تماس را روی هر دو گوشی بررسی کنید.</string>
+</resources>
