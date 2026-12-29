@@ -55,7 +55,7 @@ class GuidedNumberTest {
         assertEquals(GuidedNumber.Answer.IGNORED, late.key('1', GuidedNumber.TIMEOUT_MS))
     }
 
-    @Test fun minimumVolumeNeedsConsentAndVerifiedSpeechOnTheExactRoute() {
+    @Test fun dedicatedMinimumVolumeNeedsVerifiedSpeechOnTheExactRoute() {
         val c = CallAudioCalibration()
         val routes = CallAudioCalibration.candidates(listOf(CallMedia.COC, CallMedia.GATT), false, true)
         c.arm("receiver", guidedNumber = true, minimumVolume = true)
@@ -78,7 +78,30 @@ class GuidedNumberTest {
         assertEquals(HandsetMethod.DEFAULT, c.route!!.method)
     }
 
-    @Test fun internetAndBluetoothCannotShareMinimumVolumeConsent() {
+    @Test fun verifiedSpeechStopsAtFirstSuccessIncludingAutomaticMinimum() {
+        val route = CallAudioCalibration.Route(true, CallMedia.COC)
+        for (failFirst in listOf(false, true)) {
+            val c = CallAudioCalibration()
+            c.arm("receiver", guidedNumber = true)
+            c.bind("call", listOf(route), testPorts = true, autoMinimum = true)
+            if (failFirst) {
+                c.active("call", 0, emit(19))
+                c.retryNumberOnce()
+                c.advance()
+            }
+            val probe = emit(32)
+            c.active("call", 0, probe)
+            c.played("call", 8200)
+            c.answerNumber("call", probe, '3', 9300)
+            c.answerNumber("call", probe, '2', 9400)
+            assertEquals(GuidedNumber.Answer.CORRECT, c.spokenNumber("call", probe, 32, true, 13000))
+            assertEquals(if (failFirst) route.copy(method = HandsetMethod.LOW) else route, c.confirm())
+            assertFalse(c.running)
+            assertFalse(c.minimumNext)
+        }
+    }
+
+    @Test fun internetAndBluetoothCannotShareMinimumVolumeRoute() {
         val c = CallAudioCalibration()
         c.arm("receiver", guidedNumber = true, minimumVolume = true)
         c.bind("call", listOf(CallAudioCalibration.Route(true, CallMedia.GATT)), internet = true)

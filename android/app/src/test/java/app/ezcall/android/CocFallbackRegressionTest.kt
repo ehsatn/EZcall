@@ -9,6 +9,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CocFallbackRegressionTest {
+    @Test fun a25KeepsItsVerifiedSystemCocRouteWhenLanIsReady() {
+        val firmware = SenderFirmware.profile("SM-A256E", "A256EXXSEFZK5")
+        val saved = CallAudioCalibration.Route(true, CallMedia.COC)
+        val hybrid = CallMediaPreference.HYBRID
+        val select = RelayService.CoCGattRecovery.Companion
+        val pref = select.attemptPreference(hybrid, saved, null, true, firmware)
+        assertEquals(CallMediaPreference.COC, pref)
+        assertFalse(select.switchesToWifi(pref, "call", null, null, true, true))
+        assertEquals(CallMedia.COC, select.selectForAttempt(pref, null, true, 96, true, true,
+            preferred = CallMedia.WIFI, wifiReady = true, prepareWifi = true))
+        assertEquals(hybrid, select.attemptPreference(hybrid, saved, null, false, firmware))
+        assertEquals(hybrid, select.attemptPreference(hybrid, saved, CallMedia.GATT, true, firmware))
+        assertEquals(hybrid, select.attemptPreference(hybrid, saved.copy(normal = false), null, true, firmware))
+        assertEquals(CallMediaPreference.WIFI, select.attemptPreference(CallMediaPreference.WIFI, saved, null, true, firmware))
+        assertEquals(SenderFirmware.STANDARD, SenderFirmware.profile("SM-A256E", "A256EXXSEFZK6"))
+        assertEquals(AdaptiveLinkTiming.FAST_MS, firmware.initialIphoneLinkDelayMs)
+    }
+
     @Test fun liveSwitchRequiresAnExactBoundPeerSessionAndReadiness() {
         val peer = ReceiverLink("iphone")
         val recovery = RelayService.CoCGattRecovery("call", peer, 5, 464_000L)

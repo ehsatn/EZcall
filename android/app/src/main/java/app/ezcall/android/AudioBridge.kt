@@ -17,9 +17,10 @@ internal object AudioBridge {
     val VERSION = when {
         HanoferAudio.matchesDevice() -> 69
         else -> when (SenderFirmware.profile(android.os.Build.MODEL.orEmpty(), android.os.Build.VERSION.INCREMENTAL.orEmpty())) {
-            SenderFirmware.NOTHING_PHONE_2A_CALIBRATION -> 65
-            SenderFirmware.XIAOMI_MI_10T_PRO_AUDIO -> 64
-            else -> 63
+            SenderFirmware.GALAXY_A14_AUDIO -> 72
+            SenderFirmware.NOTHING_PHONE_2A_CALIBRATION -> 71
+            // Earlier helpers must restart to open capture after minimum volume is applied.
+            else -> 73
         }
     }
     const val HANDSET_ISOLATION_FAILED = "Android couldn't keep audio off the sending phone."
@@ -136,17 +137,21 @@ internal object AudioBridge {
 
         fun encode(): ByteArray {
             val flags = (if (fastCapture) 1 else 0) or (if (isolateHandset) 2 else 0) or (if (micTrial) 4 else 0) or
-                (method.wire shl 3) or (sim.wire shl 5) or (if (monitorRate) 128 else 0)
+                (method.wire shl 3) or ((sim.wire and 3) shl 5) or (if (monitorRate) 128 else 0)
+            // The original two bits are full. Keep bit 7 reserved for the rate monitor.
+            if (sim.wire >= 4) return byteArrayOf(mode.toByte(), flags.toByte(), (sim.wire ushr 2).toByte())
             return if (flags == 0) byteArrayOf(mode.toByte()) else byteArrayOf(mode.toByte(), flags.toByte())
         }
 
         companion object {
             fun decode(payload: ByteArray): CallStart? {
-                if (payload.size !in 1..2) return null
+                if (payload.size !in 1..3) return null
                 val mode = payload[0].toInt()
                 if (mode != MODE_IN_CALL && mode != MODE_REDIRECT) return null
                 val flags = payload.getOrNull(1)?.toInt() ?: 0
-                val sim = SimPath.entries.firstOrNull { it.wire == (flags ushr 5 and 3) } ?: return null
+                val high = if (payload.size == 3) payload[2].toInt().takeIf { it == 1 } ?: return null else 0
+                val wire = (high shl 2) or (flags ushr 5 and 3)
+                val sim = SimPath.entries.firstOrNull { it.wire == wire } ?: return null
                 val method = HandsetMethod.entries.firstOrNull { it.wire == (flags ushr 3 and 3) } ?: return null
                 if (!sim.allowed(mode == MODE_IN_CALL, method)) return null
                 val isolate = flags and 2 != 0

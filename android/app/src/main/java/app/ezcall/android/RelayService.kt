@@ -53,9 +53,11 @@ internal data class RelayState(
     val tested: Boolean = false,
     val pairingExpiresAt: Long? = null,
     val receivers: List<ReceiverDevice> = emptyList(),
-    val localHotspot: LocalHotspotSnapshot = LocalHotspotSnapshot()
+    val localHotspot: LocalHotspotSnapshot = LocalHotspotSnapshot(),
+    val bluetoothOff: Boolean = false
 ) {
-    val waitingForBluetooth get() = detail == "Waiting for Bluetooth to turn on."
+    val waitingForBluetooth get() = detail == "Waiting for Bluetooth to turn on." ||
+        (running && bluetoothOff && !connected && receivers.any { !it.paused })
     val reconnectingReceiver get() =
         running && !connected && qr == null && !waitingForBluetooth && receivers.any { !it.paused }
 
@@ -198,6 +200,7 @@ internal class RelayService : Service() {
     // Keep cleanup callbacks alive even when onDestroy removes the service handler's messages.
     private val keyResults = Handler(Looper.getMainLooper())
     private var advertised = false
+    private var bluetoothOff = false
     private val owner = ReceiverCallOwner()
     private val liveLinks = java.util.concurrent.ConcurrentHashMap.newKeySet<ReceiverLink>()
     private var pairingExpiresAt = 0L
@@ -689,8 +692,13 @@ internal class RelayService : Service() {
                         startAudio(callId)
                         return@post
                     }
+                    // A fixed volume or a pre-existing mute can prevent LOW. Only continue
+                    // to another method when the helper will recheck handset isolation.
+                    val retryIsolated = calibration.minimumNext || (calibration.route?.method == HandsetMethod.LOW &&
+                        (supportsHandsetAudioIsolation() || SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL)
+                            .supportsAndroid13Tx(Build.VERSION.SDK_INT)))
                     if (calibrationCallActive(callId) && calibration.waitingFor == owner.claim?.receiver &&
-                        (calibration.comparing || reason != AudioBridge.HANDSET_ISOLATION_FAILED) &&
+                        (calibration.comparing || retryIsolated || reason != AudioBridge.HANDSET_ISOLATION_FAILED) &&
                         recoveringCall == null && !audioUnavailable) {
                         calibration.advance()
                         if (calibration.running) {
@@ -1154,11 +1162,12 @@ internal class RelayService : Service() {
             peripheral.selectAudioReceiver(owner.claim?.receiver)
             peripheral.setPairingVisible(enrollment != null)
             val adapter = getSystemService(BluetoothManager::class.java).adapter
+            bluetoothOff = adapter?.isEnabled == false
             if (adapter == null) {
                 peripheral.internetCredentials(credentials, urgent = true)
                 return bluetoothUnavailable()
             }
-            if (!adapter.isEnabled) {
+            if (bluetoothOff) {
                 advertiserRetries = 0
                 if (peripheral.bluetoothRunning) {
                     ConnectionJournal.record(this, ConnectionJournal.Code.BLUETOOTH_OFF)
@@ -1748,7 +1757,7 @@ internal class RelayService : Service() {
             qr = enrollment?.takeIf { advertised }?.key?.let { PairKey.qr(it) }, detail = detail,
             tested = connected.isNotEmpty() && RelayState.current.tested,
             pairingExpiresAt = pairingExpiresAt.takeIf { enrollment != null }, receivers = receivers,
-            localHotspot = localHotspot?.snapshot() ?: RelayState.current.localHotspot))
+            localHotspot = localHotspot?.snapshot() ?: RelayState.current.localHotspot, bluetoothOff = bluetoothOff))
     }
 
     private fun disconnected(link: ReceiverLink) {
@@ -3200,13 +3209,8 @@ internal class RelayService : Service() {
                 CallMedia.GATT.takeIf { mediaPayloadLimit(channel, it) > 0 },
                 CallMedia.WIFI.takeIf { wifiMediaSupported(channel) }
             )
-            val preferred = firmware.calibrationMedia(configured, paths, calibration.guidedNumber || calibration.liveConversation)
-            val orderedPaths = listOfNotNull(preferred) + paths
-            // Avoid five consecutive waits for the same unavailable LAN peer during a Bluetooth test.
-            val bluetoothTest = calibration.liveConversation && firmware == SenderFirmware.NOTHING_PHONE_2A_CALIBRATION &&
-                configured == CallMediaPreference.HYBRID && paths.any { it != CallMedia.WIFI }
             val candidates = if (channel.supportsAudioRouteV2()) CallAudioCalibration.candidates(
-                if (bluetoothTest) orderedPaths - CallMedia.WIFI else orderedPaths,
+                firmware.calibrationPaths(configured, paths, calibration.liveConversation, calibration.guidedNumber),
                 normalFirst = CallAudio.Setup.normalCallMode(this) ||
                     UplinkHealth.preferredAutomaticRouteIsNormal(this, peer.id) != false,
                 redirect = supportsHandsetAudioIsolation() && !firmware.automaticNormalOnly,
@@ -3214,7 +3218,11 @@ internal class RelayService : Service() {
             ) else emptyList()
             calibration.bind(id, candidates, testPorts = supportsHandsetAudioIsolation(), internet = channel.internetAudio(),
                 prioritizeTx = firmware.prioritizeTx, deferRedirect = firmware.deferRedirect,
-                earlyRx = firmware == SenderFirmware.XIAOMI_MI_10T_PRO_AUDIO)
+                earlyRx = firmware == SenderFirmware.XIAOMI_MI_10T_PRO_AUDIO,
+                android13Tx = firmware.supportsAndroid13Tx(Build.VERSION.SDK_INT),
+                liveCallSource = firmware.supportsPath(SimPath.CALL_RX, Build.VERSION.SDK_INT),
+                autoMinimum = Build.VERSION.SDK_INT >= 33,
+                redmiTx = firmware.supportsPath(SimPath.TX_16, Build.VERSION.SDK_INT))
             if (!calibration.running) {
                 refreshTestOffer()
                 stopReceiverAudio(id)
@@ -3288,7 +3296,7 @@ internal class RelayService : Service() {
         val fixed = if (testing) calibration.route else peer?.let { UplinkHealth.calibration(this, it.id) }
         val currentPin = pinnedMedia?.takeIf { it.first == id }?.second
         val preference = if (testing || channel.internetAudio()) configured else
-            CoCGattRecovery.attemptPreference(configured, fixed, currentPin, mediaPayloadLimit(channel, fixed?.media) > 0)
+            CoCGattRecovery.attemptPreference(configured, fixed, currentPin, mediaPayloadLimit(channel, fixed?.media) > 0, firmware)
         val probing = wifiPreparations[peer]?.call == id
         val recoveringBluetooth = bluetoothDroppedCall == id
         val bluetoothReady = channel.coCReady() || mediaPayloadLimit(channel, CallMedia.GATT) > 0
@@ -3400,9 +3408,10 @@ internal class RelayService : Service() {
         val selected = if (plan.usingBackup) {
             if (fixed != null && peer != null && !testing) UplinkHealth.backup(this, peer.id, fixed) else null
         } else fixed
-        val method = selected?.methodFor(plan.normal, media, channel.internetAudio()) ?: HandsetMethod.DEFAULT
+        val method = plan.handsetMethod(firmware, selected, media, channel.internetAudio(), testing)
         activeSimPath = if (plan.useSystem) SimPath.SYSTEM else selected?.simFor(plan.normal, media) ?: SimPath.SYSTEM
-        val isolate = isolationSupported || fixed != null && fixed.method != HandsetMethod.DEFAULT
+        val isolate = isolationSupported || firmware.supportsAndroid13Tx(Build.VERSION.SDK_INT) ||
+            fixed != null && fixed.method != HandsetMethod.DEFAULT
         if (isolate) silentRecoveryCall = id
         audio.begin(id, audioAttempt, payloadLimit, media, supportsPairs = pairedDownlink,
             normal = plan.normal, lanPcm = media == CallMedia.WIFI && !tryPreparedWifi && channel.supportsLanPcm(),
@@ -3461,9 +3470,13 @@ internal class RelayService : Service() {
             // A direct SIM port is valid only on its tested transport. Apply the choice before
             // both Wi-Fi history and late LAN preparation, without changing the saved preference.
             fun attemptPreference(configured: CallMediaPreference, saved: CallAudioCalibration.Route?,
-                                  pinned: CallMedia?, available: Boolean): CallMediaPreference {
+                                  pinned: CallMedia?, available: Boolean,
+                                  firmware: SenderFirmware = SenderFirmware.STANDARD): CallMediaPreference {
+                // Both LAN offers timed out on this A25. Its verified CoC route used system SIM ports.
+                val keepSystem = firmware == SenderFirmware.GALAXY_A25_AUDIO &&
+                    saved?.normal == true && saved.media == CallMedia.COC
                 if (configured != CallMediaPreference.HYBRID || saved == null || !available ||
-                    saved.sim == SimPath.SYSTEM || saved.media == CallMedia.WIFI ||
+                    (saved.sim == SimPath.SYSTEM && !keepSystem) || saved.media == CallMedia.WIFI ||
                     (pinned != null && pinned != saved.media)) return configured
                 return CallMediaPreference.only(saved.media)
             }
@@ -3828,6 +3841,10 @@ internal class RelayService : Service() {
                 else -> "activating cellular audio"
             }
             reportAudioSetup("Call audio timed out while $stage")
+            if (audioPublished && audioReadiness == 0 && pinnedMedia == (id to CallMedia.WIFI) &&
+                SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL) == SenderFirmware.NOTHING_PHONE_2A_CALIBRATION) {
+                calibration.skipUnreadyWifi(id)
+            }
             if (retryWifiOnBluetooth(id)) return@Runnable
             val media = pinnedMedia?.second
             stopAudio(restart = canRetryAudio(id), reason = unavailableMedia(media, CallAudio.Setup.mediaPreference(this)))
@@ -3912,7 +3929,11 @@ internal class RelayService : Service() {
             return finish(Pezhvak.BUSY)
         if (link == null) {
             if (RelayState.current.receivers.any { it.id == run.receiver && it.paused }) return finish(Pezhvak.PAUSED)
-            if (!hasBluetoothPermissions(this) || RelayState.current.waitingForBluetooth) return finish(Pezhvak.BT)
+            if (!hasBluetoothPermissions(this)) return finish(Pezhvak.BT)
+            if (RelayState.current.waitingForBluetooth) {
+                channel?.internetRestored()
+                return finish(Pezhvak.BT)
+            }
             if (!run.searched) {
                 run.searched = true
                 if (!RelayState.current.connected) channel?.internetRestored()
@@ -5370,9 +5391,10 @@ internal class RelayService : Service() {
                 return
             }
             val firmware = SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL)
-            if (liveConversation && (!supportsHandsetAudioIsolation() || !firmware.supportsLiveTest ||
+            if (liveConversation && (!(supportsHandsetAudioIsolation() || firmware.supportsAndroid13Tx(Build.VERSION.SDK_INT)) ||
+                    !firmware.supportsLiveTest ||
                     (micTrial && !firmware.supportsLiveMicTrial) ||
-                    (minimumVolume && firmware != SenderFirmware.NOTHING_PHONE_2A_CALIBRATION))) return
+                    (minimumVolume && !firmware.supportsLiveMinimumVolume))) return
             if (micTrial && (!supportsHandsetAudioIsolation() || compare ||
                     (!liveConversation && firmware != SenderFirmware.GALAXY_S22_ULTRA_SILENT_UPLINK))) return
             if ((digital || acoustic || minimumVolume) && (!supportsHandsetAudioIsolation() || micTrial)) return
@@ -5507,7 +5529,10 @@ internal class RelayService : Service() {
         }
 
         fun retryConnectionTest() {
-            if (!RelayState.current.connected) instance?.listen()
+            if (!RelayState.current.connected) instance?.let {
+                it.listen()
+                if (it.transport?.bluetoothRunning != true) it.openTransport()
+            }
         }
 
         fun notifySmsSchedules() {

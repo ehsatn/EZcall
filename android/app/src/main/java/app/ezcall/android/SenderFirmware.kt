@@ -28,7 +28,8 @@ internal enum class SenderFirmware(
         initialIphoneLinkDelayMs = AdaptiveLinkTiming.FAST_MS, pairCocDownlink = false),
     // shortcut: reduce optional BLE activity on the reported panic build until Nothing validates a firmware fix.
     NOTHING_PHONE_2A_BLE("A142" to "2611121938", requestFasterPhy = false, deferOtherPeerSyncDuringAudio = true),
-    NOTHING_PHONE_2A_CALIBRATION("A142" to "2612031127"),
+    NOTHING_PHONE_2A_CALIBRATION("A142" to "2612031127", requestFasterPhy = false,
+        deferOtherPeerSyncDuringAudio = true, bulkIndicationGapMs = 15),
     GALAXY_S22_ULTRA_ROUND_TRIP("SM-S908E" to "S908EXXSEGZH4", retryDiagnosticPing = true,
         tryOtherCalibrationModeOnMissingUplink = true),
     GALAXY_S22_ULTRA_SILENT_UPLINK("SM-S908E" to "S908EXXSEGZK5", prioritizeTx = true),
@@ -38,6 +39,12 @@ internal enum class SenderFirmware(
     GALAXY_A52S_AUDIO("SM-A528B" to "A528BXXSBGYI3", prioritizeTx = true, deferRedirect = true),
     GALAXY_A73_AUDIO("SM-A736B" to "A736BXXSCGZL5", prioritizeTx = true, deferRedirect = true),
     GALAXY_A14_AUDIO("SM-A145P" to "A145PXXSFDZK1", prioritizeTx = true),
+    // The A71 accepted 48 kHz writes on all transports, but the caller heard no prompt.
+    GALAXY_A71_AUDIO("SM-A715F" to "A715FXXSBDXB1", pairCocDownlink = false),
+    // Short reconnects and bursty return audio on the otherwise verified normal CoC path.
+    GALAXY_A25_AUDIO("SM-A256E" to "A256EXXSEFZK5",
+        initialIphoneLinkDelayMs = AdaptiveLinkTiming.FAST_MS, normalUplinkExtraFrames = 3),
+    REDMI_OCEAN_AUDIO("2303CRA44A" to "OS2.0.215.0.VHZMIXM"),
     SAMSUNG_PSTN_INTERCEPTION_CHECK(
         "SM-A217F" to "8566166a23", "SM-A325F" to "A325FXXSCDYB2", "SM-A515F" to "A515FXXU8HWI1",
         "SM-A037F" to "A037FXXS8CYE2", "SM-A042F" to "A042FXXSIEZK6", "SM-N770F" to "N770FXXS9HXA3",
@@ -63,16 +70,44 @@ internal enum class SenderFirmware(
     }
 
     val supportsLiveTest get() = this == NOTHING_PHONE_2A_CALIBRATION || this == NOTHING_PHONE_2A_BLE ||
-        this == GALAXY_A73_AUDIO || this == GALAXY_A14_AUDIO || this == XIAOMI_MI_10T_PRO_AUDIO
+        this == GALAXY_A73_AUDIO || this == GALAXY_A14_AUDIO || this == XIAOMI_MI_10T_PRO_AUDIO ||
+        this == REDMI_OCEAN_AUDIO || this == GALAXY_A71_AUDIO
+
+    fun calibrationPaths(preference: CallMediaPreference, paths: List<CallMedia>, live: Boolean, guided: Boolean): List<CallMedia> {
+        val ordered = (listOfNotNull(calibrationMedia(preference, paths, live || guided)) + paths).distinct()
+        // Keep the limited test window for Bluetooth when the LAN offer never reached readiness.
+        val bluetoothTest = (this == NOTHING_PHONE_2A_CALIBRATION || this == REDMI_OCEAN_AUDIO) && (live || guided)
+        return if (bluetoothTest && preference == CallMediaPreference.HYBRID && paths.any { it != CallMedia.WIFI })
+            ordered - CallMedia.WIFI else ordered
+    }
+
+    // A142 / 2612031127 passed a live two-way call with Normal, SYSTEM and LOW.
+    val minimumVolumeByDefault get() = this == NOTHING_PHONE_2A_CALIBRATION
 
     val supportsLiveMicTrial get() = this == NOTHING_PHONE_2A_CALIBRATION || this == XIAOMI_MI_10T_PRO_AUDIO
+    val supportsLiveMinimumVolume get() = this == NOTHING_PHONE_2A_CALIBRATION || this == GALAXY_A14_AUDIO ||
+        this == REDMI_OCEAN_AUDIO
 
-    // Keep the 48 kHz system route available. The RX-only choice pairs direct capture
-    // with 16 kHz system injection, including when reopening a saved calibration.
-    fun systemUplinkRates(sim: SimPath) =
-        if ((this == XIAOMI_MI_10T_PRO_AUDIO || this == NOTHING_PHONE_2A_CALIBRATION) && sim == SimPath.RX)
+    // On Android 13 only this build may try a pinned output with full mute.
+    // Keep the system recorder and normal call mode on both paths.
+    fun supportsAndroid13Tx(sdk: Int) = this == GALAXY_A71_AUDIO && sdk == 33
+
+    fun supportsPath(sim: SimPath, sdk: Int): Boolean = when (sim) {
+        SimPath.TX_48 -> supportsAndroid13Tx(sdk)
+        SimPath.TX_8 -> supportsAndroid13Tx(sdk) || supportsPath(SimPath.TX_16, sdk)
+        SimPath.TX_16 -> this == REDMI_OCEAN_AUDIO && sdk >= 34
+        SimPath.CALL_RX -> (this == NOTHING_PHONE_2A_CALIBRATION || this == GALAXY_A14_AUDIO ||
+            this == REDMI_OCEAN_AUDIO) && sdk >= 34
+        else -> true
+    }
+
+    // Both 48 and 16 kHz system writes completed silently on DXB1.
+    fun systemUplinkRates(sim: SimPath) = when {
+        this == GALAXY_A71_AUDIO && sim == SimPath.SYSTEM -> listOf(8_000, 16_000, 48_000)
+        (this == XIAOMI_MI_10T_PRO_AUDIO || this == NOTHING_PHONE_2A_CALIBRATION) && sim == SimPath.RX ->
             TelephonyPcm.portRates(null)
-        else TelephonyPcm.rates
+        else -> TelephonyPcm.rates
+    }
 
     fun allowsBulkSync(audioActive: Boolean, audioPeer: Boolean) =
         !audioActive || !(audioPeer || deferOtherPeerSyncDuringAudio)

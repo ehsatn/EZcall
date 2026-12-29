@@ -68,12 +68,17 @@ class BleSubscriptionTest {
         assertTrue(SenderFirmware.STANDARD.requestsFasterPhy(null))
     }
 
-    @Test fun onlyTheReportedNothingBuildDefersOtherPeersAndSkipsThePhyRequest() {
-        val affected = SenderFirmware.profile("A142", "2611121938")
-        val otherBuild = SenderFirmware.profile("A142", "2612031127")
-        assertFalse(affected.requestsFasterPhy("android_receiver"))
-        assertFalse(affected.allowsBulkSync(audioActive = true, audioPeer = false))
-        assertTrue(affected.allowsBulkSync(audioActive = false, audioPeer = false))
+    @Test fun bothReportedNothingBuildsDeferOtherPeersAndSkipThePhyRequest() {
+        for (build in listOf("2611121938", "2612031127")) {
+            val affected = SenderFirmware.profile("A142", build)
+            assertFalse(affected.requestsFasterPhy("android_receiver"))
+            assertFalse(affected.allowsBulkSync(audioActive = true, audioPeer = false))
+            assertTrue(affected.allowsBulkSync(audioActive = false, audioPeer = false))
+        }
+        val device = SenderFirmware.profile("A142", "2612031127")
+        assertEquals(15L, device.bulkIndicationDelayMs(1080, 180, false))
+        assertEquals(0L, device.bulkIndicationDelayMs(1080, 180, true))
+        val otherBuild = SenderFirmware.profile("A142", "2612031128")
         assertTrue(otherBuild.requestsFasterPhy("android_receiver"))
         assertTrue(otherBuild.allowsBulkSync(audioActive = true, audioPeer = false))
         assertFalse(otherBuild.allowsBulkSync(audioActive = true, audioPeer = true))

@@ -1,5 +1,7 @@
 <resources>
+    <string name="s_live_mix_hint">VOICE_CALL can include both sides of the call. The Sender microphone stays muted. Save only if both people hear each other clearly without echo.</string>
     <string name="s_live_low">Live test at minimum volume</string>
+    <string name="s_default_low_notice">In Normal mode this Sender keeps its microphone muted and plays calls at minimum volume. People nearby may hear the call.</string>
     <string name="s_live_low_warning">The Sender microphone stays muted. People nearby may hear the call at minimum volume. Test in a private room. Saving this method also enables audible playback for future calls on this route.</string>
     <string name="s_live_mic">Live test with Sender microphone open</string>
     <string name="s_live_mic_warning">For one test of up to 35 seconds, the app leaves the Sender microphone unmuted unless already muted by you. The caller may hear people near the Sender. Use a private room and a trusted caller. This method cannot be saved.</string>
@@ -55,7 +57,7 @@
     <string name="s_test_hangup_on">Automatic hangup is on</string>
     <string name="s_test_start_manual">Start Pezhvak test</string>
     <string name="s_test_minimum_volume">Test at minimum call volume</string>
-    <string name="s_test_minimum_warning">Try this if you hear echo or loud speech on the Sender. The microphone stays muted, but people nearby may hear the call. If the test passes, future calls on this route will also use minimum volume. Run the standard test again to replace it.</string>
+    <string name="s_test_minimum_warning">If the first method fails, the next step automatically tries minimum call volume with the Sender microphone muted. Test in private. People nearby may hear this call and future calls if this method is saved.</string>
     <string name="s_test_privacy">Only answer an agreed test call. Keep this Sender in a private room.</string>
     <string name="s_test_auto_wait">Call this SIM from the test line or a third phone. Answer in ezcall on the Receiver. Both phones will play tones. Ignore speech prompts. No speakerphone or special placement needed.</string>
     <string name="s_test_results">Test results</string>

@@ -8,8 +8,10 @@ internal enum class HandsetMethod(val wire: Int) {
 }
 
 /** Independent SIM endpoints. The default retains the system interception API in both directions. */
-internal enum class SimPath(val wire: Int, val rx: Boolean, val tx: Boolean) {
-    SYSTEM(0, false, false), RX(1, true, false), TX(2, false, true), BOTH(3, true, true);
+internal enum class SimPath(val wire: Int, val rx: Boolean, val tx: Boolean, val fixedTxHz: Int? = null) {
+    SYSTEM(0, false, false), RX(1, true, false), TX(2, false, true), BOTH(3, true, true),
+    TX_48(4, false, true, 48_000), TX_8(5, false, true, 8_000), CALL_RX(6, true, false),
+    TX_16(7, false, true, 16_000);
 
     fun allowed(normal: Boolean, method: HandsetMethod) =
         this == SYSTEM || (normal && method == HandsetMethod.MUTE)
@@ -25,8 +27,9 @@ internal enum class SimPath(val wire: Int, val rx: Boolean, val tx: Boolean) {
     fun matchesPort(expected: Int?, actual: Int?, telephony: Boolean) =
         expected != null && actual == expected && telephony
 
-    fun acceptsOutput(count: Int, expected: Int?, actual: Int?, telephony: Boolean): Boolean = when {
-        count == 0 -> this == SYSTEM // Some system injection tracks expose no output.
+    fun acceptsOutput(count: Int, expected: Int?, actual: Int?, telephony: Boolean,
+                      requireReportedOutput: Boolean = false): Boolean = when {
+        count == 0 -> this == SYSTEM && !requireReportedOutput // Some system tracks expose no output.
         count != 1 -> false
         tx -> matchesPort(expected, actual, telephony)
         else -> telephony
@@ -76,7 +79,8 @@ internal class CallAudioCalibration {
 
     // The prompt identity changes on every activation, even when retrying the same route.
     val manualProbe get() = number?.takeIf {
-        guidedNumber && !micTrial && !minimumVolume && (phase == Phase.LISTENING || phase == Phase.SPEAKING)
+        guidedNumber && !micTrial && route?.method != HandsetMethod.LOW &&
+            (phase == Phase.LISTENING || phase == Phase.SPEAKING)
     }
 
     fun saveManually(probe: GuidedNumber): Route? {
@@ -198,8 +202,12 @@ internal class CallAudioCalibration {
     private var retryNumber = false
     private val retried = mutableSetOf<Route>()
 
+    val minimumNext get() = (guidedNumber || liveConversation) && !minimumVolume &&
+        remaining.firstOrNull()?.method == HandsetMethod.LOW
+
     fun retryNumberOnce() {
         val current = route ?: return
+        if (minimumNext) return
         if (guidedNumber && !micTrial && running && retried.add(current)) retryNumber = true
     }
 
@@ -304,6 +312,12 @@ internal class CallAudioCalibration {
 
     fun offersTestTo(receiver: String) = waitingFor == receiver && (phase == Phase.WAITING || running)
 
+    fun skipUnreadyWifi(id: String) {
+        if (callId != id || phase != Phase.CONNECTING || route?.media != CallMedia.WIFI) return
+        remaining.removeAll { it.media == CallMedia.WIFI }
+        total = finished.size + 1 + remaining.size
+    }
+
     // Returning to the mode picker must preserve a pending spoken-test retry.
     fun dismissResult() {
         if (running || phase == Phase.WAITING) return
@@ -321,7 +335,9 @@ internal class CallAudioCalibration {
     }
 
     fun bind(id: String, candidates: List<Route>, testPorts: Boolean = false, internet: Boolean = false,
-             prioritizeTx: Boolean = false, deferRedirect: Boolean = false, earlyRx: Boolean = false) {
+             prioritizeTx: Boolean = false, deferRedirect: Boolean = false, earlyRx: Boolean = false,
+             android13Tx: Boolean = false, liveCallSource: Boolean = false,
+             autoMinimum: Boolean = false, redmiTx: Boolean = false) {
         if (phase != Phase.WAITING) return
         callId = id
         guidedCall = if (guidedNumber) GuidedCall() else null
@@ -337,7 +353,7 @@ internal class CallAudioCalibration {
                 }
             }
         remaining = ArrayDeque(when {
-            // Only the explicit, consented test may replace full mute with audible playback.
+            // The dedicated minimum-volume test skips the silent attempt.
             minimumVolume -> routes.filter { it.normal && it.sim == SimPath.SYSTEM }
                 .map { it.copy(method = HandsetMethod.LOW, internet = internet) }
             micTrial -> routes.filter { it.normal && it.sim == SimPath.SYSTEM && it.method == HandsetMethod.DEFAULT }.take(1)
@@ -346,7 +362,18 @@ internal class CallAudioCalibration {
                     group.filter { !tonesOnly && it.normal }.flatMap { listOf(it.copy(method = HandsetMethod.LOW),
                         it.copy(method = HandsetMethod.GAIN)) }
             }
-            (guidedNumber || liveConversation) && prioritizeTx && testPorts -> {
+            (guidedNumber || liveConversation) && android13Tx && !testPorts -> {
+                // The system track and direct 16 kHz both failed on DXB1. Exercise
+                // each rate separately even if Android accepts the first format.
+                val normal = routes.filter { it.normal && it.sim == SimPath.SYSTEM }
+                normal.flatMap { base ->
+                    listOf(SimPath.TX_48, SimPath.TX_8, SimPath.SYSTEM).map {
+                        base.copy(method = HandsetMethod.MUTE, sim = it)
+                    }
+                }
+            }
+            // A14 callers heard the uplink, but the listener heard nothing on either RX source.
+            (guidedNumber || (liveConversation && !liveCallSource)) && prioritizeTx && testPorts -> {
                 // Try another SIM output before spending the call on transport changes.
                 val ports = portTrials(routes)
                 val first = if (earlyRx) ports.take(3).sortedBy { it.sim != SimPath.TX }
@@ -355,12 +382,33 @@ internal class CallAudioCalibration {
                 if (deferRedirect) ordered.sortedByDescending { it.normal } else ordered
             }
             liveConversation -> routes.groupBy { it.media }.values.flatMap { group ->
-                group.filter { it.normal } + portTrials(group) + group.filterNot { it.normal }
+                // Mixed audio can include our own prompts. Only offer it to human listeners.
+                val normal = group.filter { it.normal }
+                val mixed = if (liveCallSource && testPorts)
+                    normal.map { it.copy(method = HandsetMethod.MUTE, sim = SimPath.CALL_RX) } else emptyList()
+                mixed + normal + portTrials(group) + group.filterNot { it.normal }
             }
             else -> routes + portTrials(routes)
         })
         if (!micTrial && !tonesOnly) retry?.second?.let { if (remaining.remove(it)) remaining.addFirst(it) }
         retry = null
+        if ((guidedNumber || liveConversation) && !minimumVolume && !micTrial && autoMinimum) {
+            // Follow the first attempt on each transport, even when it uses redirect or a pinned port.
+            val normal = routes.filter { it.normal && it.sim == SimPath.SYSTEM }.associateBy { it.media }
+            val seen = mutableSetOf<CallMedia>()
+            val ordered = ArrayDeque<Route>()
+            for (attempt in remaining) {
+                ordered.add(attempt)
+                val base = normal[attempt.media] ?: continue
+                if (!seen.add(attempt.media)) continue
+                ordered.add(base.copy(method = HandsetMethod.LOW, internet = internet))
+                if (redmiTx && testPorts) {
+                    ordered.add(base.copy(method = HandsetMethod.MUTE, sim = SimPath.TX_16))
+                    ordered.add(base.copy(method = HandsetMethod.MUTE, sim = SimPath.TX_8))
+                }
+            }
+            remaining = ordered
+        }
         total = remaining.size
         advance()
     }
@@ -457,7 +505,11 @@ internal class CallAudioCalibration {
         resetDigitalEvidence()
         acousticConfirmed = false
         verified = false
-        val next = if (gap) remaining.firstOrNull { it.media != route?.media } else alternate()
+        val next = when {
+            minimumNext -> null
+            gap -> remaining.firstOrNull { it.media != route?.media }
+            else -> alternate()
+        }
         next?.let { remaining.remove(it); remaining.addFirst(it) }
         route = remaining.removeFirstOrNull()
         if (route == null && (guidedNumber || liveConversation)) {

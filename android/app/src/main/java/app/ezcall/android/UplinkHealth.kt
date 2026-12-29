@@ -36,6 +36,22 @@ internal class PlaybackProgress {
     }
 }
 
+/** A71 can block for more than 120 ms between successful writes. Count discarded
+ * 20 ms frames independently of the writer, scoped to one receiver activation. */
+internal class UplinkOverflowWatch(private var since: Long, private var previous: Int) {
+    private var strikes = 0
+
+    fun stalled(now: Long, overflow: Int): Boolean {
+        val elapsed = now - since
+        if (elapsed < 1_000) return false
+        val lostMs = (overflow - previous) * AudioBridge.FRAME_MS
+        strikes = if (lostMs * 3 >= elapsed) strikes + 1 else 0
+        previous = overflow
+        since = now
+        return strikes >= 2
+    }
+}
+
 /** Measure only continuous, back-pressured writes. Two slow windows avoid reacting to
  * a scheduling pause, track startup, or individual Bluetooth gaps. */
 internal class UplinkPace {

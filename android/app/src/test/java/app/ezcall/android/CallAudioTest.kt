@@ -21,6 +21,42 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 class CallAudioTest {
+    @Test fun nothingUsesTheVerifiedMethodWithoutOverridingSavedRoutesOrTests() {
+        val firmware = SenderFirmware.profile("A142", "2612031127")
+        val plan = CallAudioRoute.initial("call", false, "A142", "2612031127", rememberedNormal = false)
+        assertTrue(plan.normal)
+        for (media in CallMedia.entries) {
+            assertEquals(HandsetMethod.LOW, plan.handsetMethod(firmware, null, media, false, false))
+            assertEquals(HandsetMethod.DEFAULT, plan.handsetMethod(firmware, null, media, false, true))
+            val saved = CallAudioCalibration.Route(true, media, HandsetMethod.MUTE, SimPath.TX)
+            assertEquals(HandsetMethod.MUTE, plan.handsetMethod(firmware, saved, media, false, false))
+            assertEquals(HandsetMethod.DEFAULT, plan.alternate()!!.handsetMethod(firmware, null, media, false, false))
+        }
+        val internet = CallAudioCalibration.Route(true, CallMedia.GATT, HandsetMethod.LOW, internet = true)
+        assertEquals(HandsetMethod.DEFAULT, plan.handsetMethod(firmware, internet, CallMedia.GATT, false, false))
+        assertEquals(HandsetMethod.LOW, plan.handsetMethod(firmware, internet, CallMedia.GATT, true, false))
+        assertFalse(CallAudioRoute.initial("call", false, "A142", "2612031127", calibratedNormal = false).normal)
+        assertFalse(CallAudioRoute.initial("call", false, "A142", "2612031127", manualNormal = false).normal)
+        for (other in listOf(SenderFirmware.profile("A142", "2611121938"),
+            SenderFirmware.profile("other", "2612031127"), SenderFirmware.REDMI_OCEAN_AUDIO)) {
+            assertEquals(HandsetMethod.DEFAULT, plan.handsetMethod(other, null, CallMedia.COC, false, false))
+        }
+    }
+
+    @Test fun a25CanDrainSixBluetoothFramesPerBurstWithoutDroppingSpeech() {
+        val extra = SenderFirmware.profile("SM-A256E", "A256EXXSEFZK5").normalUplinkExtraFrames
+        val capacity = AudioBridge.uplinkQueueFrames(false, extra)
+        val queue = java.util.concurrent.ArrayBlockingQueue<AudioBridge.QueuedPcm>(capacity)
+        val voice = AudioBridge.UplinkPcm(extra)
+        repeat(10) { burst ->
+            val now = 120L * burst
+            repeat(6) { assertTrue(queue.offer(AudioBridge.QueuedPcm(byteArrayOf(it.toByte()), now))) }
+            repeat(6) { assertArrayEquals(byteArrayOf(it.toByte()), voice.poll(queue, now + 20L * it)) }
+        }
+        assertEquals(0, voice.expiredFrames)
+        assertEquals(9, AudioBridge.uplinkQueueFrames(true, extra))
+    }
+
     @Test fun onlyTheVerifiedHanoferFirmwareEnablesTheModemMixer() {
         val rom = "alps/full_k37mv1_64_bsp/k37mv1_64_bsp:12/O11019/1721448493:user/test-keys"
         assertTrue(HanoferAudio.matchesFirmware(27, "hanofer 5300 4G", rom))

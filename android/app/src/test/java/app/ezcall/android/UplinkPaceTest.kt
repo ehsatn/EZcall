@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UplinkPaceTest {
+    @Test fun a71DetectsSustainedOverflowEvenWhenTheWriterBlocksBetweenWindows() {
+        val watch = UplinkOverflowWatch(0, 15)
+        assertFalse(watch.stalled(500, 35))
+        assertFalse(watch.stalled(1000, 55))
+        assertFalse(watch.stalled(2000, 55))
+        assertFalse(watch.stalled(3000, 89))
+        assertTrue(watch.stalled(4000, 122))
+        val resumed = UplinkOverflowWatch(4000, 122)
+        assertFalse(resumed.stalled(5000, 122))
+        assertFalse(resumed.stalled(6000, 127))
+    }
+
     @Test fun boundedChannelRetry() {
         assertEquals(listOf(1L, 2L, 5L, 10L, 30L, 60L, 60L), (0..6).map { cocDelay(it) / 1000 })
     }
