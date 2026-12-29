@@ -3300,7 +3300,9 @@ internal class RelayService : Service() {
         val probing = wifiPreparations[peer]?.call == id
         val recoveringBluetooth = bluetoothDroppedCall == id
         val bluetoothReady = channel.coCReady() || mediaPayloadLimit(channel, CallMedia.GATT) > 0
-        val useWifi = CoCGattRecovery.switchesToWifi(preference, id, bluetoothDroppedCall, wifiFallbackCall,
+        val keepBluetooth = bluetoothReady && preference == CallMediaPreference.HYBRID &&
+            firmware.sharesBluetoothMinimum(fixed, channel.internetAudio(), testing)
+        val useWifi = !keepBluetooth && CoCGattRecovery.switchesToWifi(preference, id, bluetoothDroppedCall, wifiFallbackCall,
             peer?.id in wifiProvenReceivers, wifiMediaSupported(channel), probing, bluetoothReady)
         val pinned = currentPin?.takeUnless { useWifi }
         if (useWifi) Log.i("EzcallRelay", "Starting call audio on Wi-Fi")
@@ -3385,9 +3387,10 @@ internal class RelayService : Service() {
             learnedNormal != null -> "learned"
             else -> "automatic"
         }
+        val direction = call?.takeIf { it.id == id }?.let { if (it.fromReceiver) "out" else it.direction }
         ConnectionJournal.record(this, ConnectionJournal.Code.AUDIO_ATTEMPT,
             "route=${if (plan.normal) "normal" else "redirect"}, guided=${testing && !calibration.liveConversation}, attempt=$audioAttempt" +
-                ", selection=$selection")
+                ", selection=$selection" + (direction?.let { ", call_dir=$it" } ?: ""))
         calibrationDiagnosticId = if (testing) UUID.randomUUID().toString() else null
         calibrationDiagnosticId?.let { diagnosticId ->
             recordCalibration("started")
@@ -3419,6 +3422,7 @@ internal class RelayService : Service() {
             guidedCall = if (testing) calibration.guidedCall else null,
             micTrial = testing && calibration.micTrial && peer != null && calibration.waitingFor == peer.id,
             isolateHandset = isolate, method = method,
+            allowMinimumGatt = keepBluetooth && plan.normal && !plan.usingBackup && !plan.useSystem,
             sim = activeSimPath, monitorRate = !testing && manualMode == null && plan.canSwitch && plan.canRemember,
             directOpus = directOpus, preparedWifiReady = { preparation?.path?.ready() == true })
         startVisible(RelayState.current.connected)

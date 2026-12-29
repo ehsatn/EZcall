@@ -106,7 +106,7 @@ internal object DeviceProfile {
             listOf("since", "drop_reasons", "audio_failures")
         val since = allEntries.firstOrNull()?.at
         val events = ConnectionJournal.reportEvents(entries, since)
-        val audio = ConnectionJournal.reportEvents(entries.filter { it.code in ConnectionJournal.audioCodes }, since)
+        val audio = ConnectionJournal.reportEvents(entries.filter { it.code in ConnectionJournal.audioCodes }, since, localFile)
         val report = linkedMapOf(
             "schema" to SCHEMA,
             "profile" to (collect(context, component, forUpload = true) + ("relay" to linkedMapOf(

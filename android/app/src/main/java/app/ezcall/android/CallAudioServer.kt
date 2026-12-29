@@ -282,8 +282,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private val downlinkMs = AtomicInteger()
         private val downlinkVoicedMs = AtomicInteger()
         private val measureLevels = firmware == SenderFirmware.NOTHING_PHONE_2A_CALIBRATION ||
-            firmware == SenderFirmware.REDMI_OCEAN_AUDIO ||
-            (calibration && (firmware == SenderFirmware.GALAXY_A71_AUDIO || firmware == SenderFirmware.GALAXY_A14_AUDIO))
+            firmware == SenderFirmware.REDMI_OCEAN_AUDIO || firmware == SenderFirmware.GALAXY_A14_AUDIO ||
+            (calibration && firmware == SenderFirmware.GALAXY_A71_AUDIO)
         // Per-stream maxima only. No PCM or time series are retained for diagnostics.
         @Volatile private var rxRawPeak = 0
         @Volatile private var rxSentPeak = 0

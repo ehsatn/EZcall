@@ -21,6 +21,9 @@ internal data class CallAudioRoute(val callId: String, val normal: Boolean, val 
 
     fun handsetMethod(firmware: SenderFirmware, selected: CallAudioCalibration.Route?, media: CallMedia,
                       internet: Boolean, testing: Boolean): HandsetMethod {
+        if (normal && !usingBackup && !useSystem && media != CallMedia.WIFI &&
+            firmware.sharesBluetoothMinimum(selected, internet, testing))
+            return HandsetMethod.LOW
         if (selected != null) return selected.methodFor(normal, media, internet)
         if (normal && !testing && !usingBackup && !useSystem && firmware.minimumVolumeByDefault)
             return HandsetMethod.LOW

@@ -152,7 +152,8 @@ internal class CallAudio(private val context: Context, private val events: Event
               digital: Boolean = false, guidedCall: GuidedCall? = null,
               isolateHandset: Boolean = false, directOpus: Boolean = false,
               method: HandsetMethod = HandsetMethod.DEFAULT, sim: SimPath = SimPath.SYSTEM,
-              mailbox: Boolean = false, preparedWifiReady: () -> Boolean = { false }) = post {
+              mailbox: Boolean = false, allowMinimumGatt: Boolean = false,
+              preparedWifiReady: () -> Boolean = { false }) = post {
         endStream(null)
         val current = ensureLink(launch = true)
         if (current == null) {
@@ -171,8 +172,8 @@ internal class CallAudio(private val context: Context, private val events: Event
             directOpus, preparedWifiReady, mailbox = mailbox,
             // The two calibration handlers rewrite PCM or play prompts and must never reach a recording.
             recordable = !calibration && guidedCall == null && !digital && !acoustic,
-            // A reduced handset level or OEM SIM path was verified only on the calibrated transport.
-            liveGatt = media == CallMedia.COC && !calibration && !method.reduced && sim == SimPath.SYSTEM).also {
+            liveGatt = media == CallMedia.COC && !calibration && sim == SimPath.SYSTEM &&
+                (!method.reduced || (method == HandsetMethod.LOW && allowMinimumGatt))).also {
                 it.guidedCall = guidedCall
                 it.numberBank = bank
             }

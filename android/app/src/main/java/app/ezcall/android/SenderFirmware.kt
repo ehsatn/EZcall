@@ -38,7 +38,8 @@ internal enum class SenderFirmware(
     // Normal capture reached the iPhone. Redirect stalled or produced little audio on this build.
     GALAXY_A52S_AUDIO("SM-A528B" to "A528BXXSBGYI3", prioritizeTx = true, deferRedirect = true),
     GALAXY_A73_AUDIO("SM-A736B" to "A736BXXSCGZL5", prioritizeTx = true, deferRedirect = true),
-    GALAXY_A14_AUDIO("SM-A145P" to "A145PXXSFDZK1", prioritizeTx = true),
+    // Keep CoC packets small enough for a negotiated live switch to GATT.
+    GALAXY_A14_AUDIO("SM-A145P" to "A145PXXSFDZK1", prioritizeTx = true, pairCocDownlink = false),
     // The A71 accepted 48 kHz writes on all transports, but the caller heard no prompt.
     GALAXY_A71_AUDIO("SM-A715F" to "A715FXXSBDXB1", pairCocDownlink = false),
     // Short reconnects and bursty return audio on the otherwise verified normal CoC path.
@@ -83,6 +84,12 @@ internal enum class SenderFirmware(
 
     // A142 / 2612031127 passed a live two-way call with Normal, SYSTEM and LOW.
     val minimumVolumeByDefault get() = this == NOTHING_PHONE_2A_CALIBRATION
+
+    // Both Bluetooth carriers produced downlink signal with LOW on A14 DZK1.
+    // After reconnect GATT can be ready before the saved CoC socket.
+    fun sharesBluetoothMinimum(saved: CallAudioCalibration.Route?, internet: Boolean, testing: Boolean) =
+        this == GALAXY_A14_AUDIO && !internet && !testing && saved != null && saved.normal && !saved.internet &&
+            saved.media != CallMedia.WIFI && saved.sim == SimPath.SYSTEM && saved.method == HandsetMethod.LOW
 
     val supportsLiveMicTrial get() = this == NOTHING_PHONE_2A_CALIBRATION || this == XIAOMI_MI_10T_PRO_AUDIO
     val supportsLiveMinimumVolume get() = this == NOTHING_PHONE_2A_CALIBRATION || this == GALAXY_A14_AUDIO ||

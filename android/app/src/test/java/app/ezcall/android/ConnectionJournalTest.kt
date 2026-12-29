@@ -7,6 +7,15 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ConnectionJournalTest {
+    @Test fun callDirectionIsOnlyInLocalAttemptDetails() {
+        val entries = listOf("in", "out", "private").map {
+            Entry(12, Code.AUDIO_ATTEMPT, "route=normal, guided=false, attempt=4, selection=manual_normal, call_dir=$it")
+        }
+        val local = ConnectionJournal.reportEvents(entries, 10, localFile = true)
+        assertEquals(listOf("in", "out", null), local.map { it["call_direction"] })
+        assertEquals(listOf(null, null, null), ConnectionJournal.reportEvents(entries, 10).map { it["call_direction"] })
+    }
+
     @Test fun liveTestActionsAndLevelsKeepOnlyFixedValues() {
         val event = ConnectionJournal.reportEvents(listOf(Entry(10, Code.LIVE_TEST_ACTION,
             "attempt=7, action=next, media=gatt, extra=private")), 5).single()
