@@ -11,37 +11,37 @@ import java.io.File
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
-import java.util.zip.ZipInputStream
 
 /** No microphone permission or network input. Only the bounded SIM reply from an explicit test. */
 internal object PersianDigits {
-    private const val ORIGINAL = "vosk-model-small-fa-0.42"
-    private const val NAME = "vosk-fa-digits-0.42-v1"
     private const val GRAMMAR = """["صفر","یک","دو","سه","چهار","پنج","شش","هفت","هشت","نه","یه","[unk]"]"""
     private val worker = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
     private var release: ScheduledFuture<*>? = null
     private var model: Model? = null
 
-    private fun directory(context: Context): File {
-        val dir = File(context.noBackupFilesDir, NAME)
-        if (dir.isDirectory) return dir
-        val tmp = File(context.noBackupFilesDir, "$NAME.tmp")
-        try {
-            ZipInputStream(context.assets.open("$NAME.zip").buffered()).use { zip ->
-                while (true) {
-                    val entry = zip.nextEntry ?: break
-                    if (entry.isDirectory) continue
-                    require(entry.name.startsWith("$ORIGINAL/"))
-                    val file = File(tmp, entry.name.substringAfter('/'))
-                    require(file.canonicalPath.startsWith(tmp.canonicalPath + File.separator))
-                    file.parentFile?.mkdirs()
-                    file.outputStream().buffered().use { zip.copyTo(it) }
-                }
-            }
-            check(tmp.renameTo(dir))
-            return dir
-        } finally {
-            if (tmp.exists()) tmp.deleteRecursively()
+    fun hasFiles(context: Context) = DigitModelStore(context.noBackupFilesDir).hasFiles()
+    fun installed(context: Context) = DigitModelStore(context.noBackupFilesDir).ready()
+
+    fun install(context: Context, progress: (Int) -> Unit, cancelled: () -> Boolean, done: (Boolean) -> Unit) {
+        worker.execute {
+            val result = runCatching {
+                val store = DigitModelStore(context.noBackupFilesDir)
+                store.install(progress, cancelled)
+                if (!cancelled()) load(context)
+            }.onFailure(::report)
+            if (!cancelled()) done(result.isSuccess)
+        }
+    }
+
+    fun remove(context: Context, done: (Boolean) -> Unit) {
+        worker.execute {
+            val result = runCatching {
+                release?.cancel(false)
+                model?.close()
+                model = null
+                DigitModelStore(context.noBackupFilesDir).clear()
+            }.onFailure(::report)
+            done(result.isSuccess)
         }
     }
 
@@ -53,10 +53,12 @@ internal object PersianDigits {
         }, 60, TimeUnit.SECONDS)
         return model ?: run {
             LibVosk.setLogLevel(LogLevel.WARNINGS)
-            Model(directory(context).absolutePath).also {
+            val store = DigitModelStore(context.noBackupFilesDir)
+            check(store.ready())
+            Model(store.directory.absolutePath).also {
                 model = it
                 // Only retire the previous extracted model after its replacement opened successfully.
-                File(context.noBackupFilesDir, ORIGINAL).takeIf { old -> old.isDirectory }?.deleteRecursively()
+                File(context.noBackupFilesDir, DigitModelStore.ORIGINAL).takeIf { old -> old.isDirectory }?.deleteRecursively()
             }
         }
     }

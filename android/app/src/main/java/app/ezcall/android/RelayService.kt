@@ -3216,13 +3216,15 @@ internal class RelayService : Service() {
                 redirect = supportsHandsetAudioIsolation() && !firmware.automaticNormalOnly,
                 compareModesPerTransport = firmware.compareCalibrationModesPerTransport
             ) else emptyList()
-            calibration.bind(id, candidates, testPorts = supportsHandsetAudioIsolation(), internet = channel.internetAudio(),
+            calibration.bind(id, candidates, samsungRecorder = Samsung13Recorder.selected(this),
+                testPorts = supportsHandsetAudioIsolation(), internet = channel.internetAudio(),
                 prioritizeTx = firmware.prioritizeTx, deferRedirect = firmware.deferRedirect,
                 earlyRx = firmware == SenderFirmware.XIAOMI_MI_10T_PRO_AUDIO,
                 android13Tx = firmware.supportsAndroid13Tx(Build.VERSION.SDK_INT),
                 liveCallSource = firmware.supportsPath(SimPath.CALL_RX, Build.VERSION.SDK_INT),
                 autoMinimum = Build.VERSION.SDK_INT >= 33,
-                redmiTx = firmware.supportsPath(SimPath.TX_16, Build.VERSION.SDK_INT))
+                redmiTx = firmware == SenderFirmware.REDMI_OCEAN_AUDIO && firmware.supportsPath(SimPath.TX_16, Build.VERSION.SDK_INT),
+                android15Tx = firmware.supportsAndroid15Tx(Build.VERSION.SDK_INT))
             if (!calibration.running) {
                 refreshTestOffer()
                 stopReceiverAudio(id)
@@ -5395,8 +5397,9 @@ internal class RelayService : Service() {
                 return
             }
             val firmware = SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL)
-            if (liveConversation && (!(supportsHandsetAudioIsolation() || firmware.supportsAndroid13Tx(Build.VERSION.SDK_INT)) ||
-                    !firmware.supportsLiveTest ||
+            val liveSupported = Samsung13Recorder.selected(service) || (firmware.supportsLiveTest &&
+                (supportsHandsetAudioIsolation() || firmware.supportsAndroid13Tx(Build.VERSION.SDK_INT)))
+            if (liveConversation && (!liveSupported ||
                     (micTrial && !firmware.supportsLiveMicTrial) ||
                     (minimumVolume && !firmware.supportsLiveMinimumVolume))) return
             if (micTrial && (!supportsHandsetAudioIsolation() || compare ||

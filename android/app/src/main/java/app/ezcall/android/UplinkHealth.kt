@@ -155,7 +155,9 @@ internal object UplinkHealth {
 
     // A passing test on the root-only pair of ports cannot authorize the recorder path.
     private fun calibrationBuild(context: Context): String =
-        if (legacyRecorderSdk() && !(android12Audio() && CallAudio.Setup.method(context) == CallAudio.Setup.Method.ROOT))
+        if (A22CallAudio.selected(context)) "${Build.FINGERPRINT}:a22-shizuku"
+        else if (A32CallAudio.selected(context)) "${Build.FINGERPRINT}:a32-root"
+        else if (legacyRecorderSdk() && !(android12Audio() && CallAudio.Setup.method(context) == CallAudio.Setup.Method.ROOT))
             "${Build.FINGERPRINT}:recorder" else Build.FINGERPRINT
 
     fun calibration(context: Context, receiver: String): CallAudioCalibration.Route? {

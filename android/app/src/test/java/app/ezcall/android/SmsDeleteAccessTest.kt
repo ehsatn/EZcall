@@ -7,6 +7,16 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class SmsDeleteAccessTest {
+    @Test fun directRootRequiresActualWriteAccessAndSkipsExistingGrants() {
+        var granted = false
+        var calls = 0
+        val grant = { calls++; granted = true }
+        repeat(2) { assertEquals(SmsDeleteGrant.GRANTED, grantSmsRootAccess(grant) { granted }) }
+        assertEquals(1, calls)
+        assertEquals(SmsDeleteGrant.DENIED, grantSmsRootAccess({}) { false })
+        assertEquals(SmsDeleteGrant.DENIED, grantSmsRootAccess({ throw IOException() }) { false })
+    }
+
     @Test fun activeShizukuCanGrantAccessWithoutWirelessPairing() {
         var granted = false
         val result = grantSmsDeleteAccess(shizuku = { granted = true }, wireless = null, discoverPort = true) { granted }

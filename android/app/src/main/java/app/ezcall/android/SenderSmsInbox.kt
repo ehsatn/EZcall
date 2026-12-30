@@ -40,7 +40,11 @@ internal class SenderSmsInbox(private val context: Context) {
     fun canTryWirelessAccess() = WirelessPairing.isPaired(context) ||
         (LocalAdb.hasKey() && LocalAdb.hasVerifiedSetup(context))
 
-    fun requestWriteAccess(connectPort: Int? = null): SmsDeleteGrant {
+    fun requestWriteAccess(connectPort: Int? = null, root: Boolean = false): SmsDeleteGrant {
+        if (root) {
+            require(connectPort == null)
+            return grantSmsRootAccess({ CallAudio.Setup.grantSmsWrite(context) }, ::hasWriteAccess)
+        }
         val shizuku: (() -> Unit)? = if (connectPort == null && ShizukuAudioLauncher.authorized()) {
             { ShizukuAudioLauncher.grantSmsDeletion(context) }
         } else null
@@ -49,8 +53,6 @@ internal class SenderSmsInbox(private val context: Context) {
         } else null
         return grantSmsDeleteAccess(shizuku, wireless, connectPort == null, ::hasWriteAccess)
     }
-
-    fun requestDeleteAccess(connectPort: Int? = null) = requestWriteAccess(connectPort)
 
     private val deletionReceipts = context.getSharedPreferences("sms_deletion_receipts", Context.MODE_PRIVATE)
     private val identityPreferences by lazy { context.getSharedPreferences("sms_identities", Context.MODE_PRIVATE) }
@@ -377,6 +379,12 @@ internal fun smsSubscriptionID(legacyID: String, sim: Int, primarySim: Int): Str
         .digest("$legacyID:sim:$sim".toByteArray()).joinToString("") { "%02x".format(it) }
 
 internal enum class SmsDeleteGrant { GRANTED, NEEDS_CONNECT_PORT, WIRELESS_UNAVAILABLE, DENIED }
+
+// Never retry a declined root request through a different authorization method.
+internal fun grantSmsRootAccess(grant: () -> Unit, hasAccess: () -> Boolean): SmsDeleteGrant {
+    if (!hasAccess()) runCatching(grant)
+    return if (hasAccess()) SmsDeleteGrant.GRANTED else SmsDeleteGrant.DENIED
+}
 
 internal fun grantSmsDeleteAccess(shizuku: (() -> Unit)?, wireless: (() -> Unit)?, discoverPort: Boolean,
                                   hasAccess: () -> Boolean): SmsDeleteGrant {

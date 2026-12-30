@@ -83,7 +83,9 @@ if __name__ == "__main__":
     parser.add_argument("masters", type=Path)
     args = parser.parse_args()
     main = Path(__file__).resolve().parents[1] / "app/src/main"
-    model(args.masters / (MODEL + ".zip"), main / "assets/vosk-fa-digits-0.42-v1.zip")
+    models = Path(__file__).resolve().parents[1] / "models"
+    models.mkdir(exist_ok=True)
+    model(args.masters / (MODEL + ".zip"), models / "vosk-fa-digits-0.42-v1.zip")
     for clip, rate, frames in [("digits", 16000, 640), ("retry", 16000, 150),
                                ("success", 48000, 240), ("unclear", 48000, 110), ("wrong", 48000, 120)]:
         voice(args.masters / f"benji_{clip}.pcm", main / f"res/raw/benji_{clip}.bin", rate, frames)

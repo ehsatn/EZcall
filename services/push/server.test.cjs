@@ -50,6 +50,30 @@ async function fixture(t, deliver, database = new DatabaseSync(':memory:'), auth
     };
 }
 
+test('public model mirror serves the pinned ZIP and resumes without exposing other files', async t => {
+    const url = '/models/vosk-fa-digits-0.42-v1.zip';
+    const modelFile = path.join(__dirname, '../../android/models', path.basename(url));
+    const {request} = await fixture(t, async () => assert.fail(), undefined, undefined, undefined, {modelFile});
+    const head = await request(url, {method: 'HEAD'});
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get('content-length'), '30511641');
+    assert.equal(head.headers.get('accept-ranges'), 'bytes');
+    const hash = createHash('sha256');
+    for (const range of ['0-1023', '1024-']) {
+        const response = await request(url, {headers: {range: 'bytes=' + range}});
+        assert.equal(response.status, 206);
+        assert.equal(response.headers.get('content-range'), `bytes ${range === '0-1023' ? range : '1024-30511640'}/30511641`);
+        for await (const chunk of response.body) hash.update(chunk);
+    }
+    assert.equal(hash.digest('hex'), 'ee738296a864ad93f231782f94927b71a280024542d6d040f038fac1c52adac9');
+    for (const range of ['bytes=30511641-', 'bytes=9-3', 'bytes=1-2,3-4']) {
+        assert.equal((await request(url, {headers: {range}})).status, 416);
+    }
+    assert.equal((await request(url, {method: 'POST'})).status, 405);
+    assert.equal((await request('/models/push.sqlite')).status, 404);
+    assert.equal((await request('/health')).status, 200);
+});
+
 test('only an accepted delivery returns success for the same ring', async t => {
     let response = {status: 503};
     let sends = 0;

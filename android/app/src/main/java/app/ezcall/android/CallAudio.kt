@@ -683,6 +683,13 @@ internal class CallAudio(private val context: Context, private val events: Event
         private val availableRoot by lazy { su() != null }
         fun offersRoot() = availableRoot
 
+        // Invoked only by the local SMS confirmation, independently of call audio setup.
+        fun grantSmsWrite(context: Context) {
+            val command = SenderSmsInbox.deleteAccessCommand(context.packageName, Process.myUid())
+            runLauncher(su() ?: throw ComponentNotReady(),
+                "export PATH=/system/bin; [ \"\$(id -u)\" = 0 ] || exit 1; $command", 45)
+        }
+
         fun disable(context: Context) {
             prefs(context).edit().putBoolean(enabledKey(method(context)), false).apply()
         }

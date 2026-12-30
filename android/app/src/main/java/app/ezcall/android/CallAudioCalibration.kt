@@ -336,8 +336,8 @@ internal class CallAudioCalibration {
 
     fun bind(id: String, candidates: List<Route>, testPorts: Boolean = false, internet: Boolean = false,
              prioritizeTx: Boolean = false, deferRedirect: Boolean = false, earlyRx: Boolean = false,
-             android13Tx: Boolean = false, liveCallSource: Boolean = false,
-             autoMinimum: Boolean = false, redmiTx: Boolean = false) {
+             android13Tx: Boolean = false, liveCallSource: Boolean = false, samsungRecorder: Boolean = false,
+             autoMinimum: Boolean = false, redmiTx: Boolean = false, android15Tx: Boolean = false) {
         if (phase != Phase.WAITING) return
         callId = id
         guidedCall = if (guidedNumber) GuidedCall() else null
@@ -362,6 +362,13 @@ internal class CallAudioCalibration {
                     group.filter { !tonesOnly && it.normal }.flatMap { listOf(it.copy(method = HandsetMethod.LOW),
                         it.copy(method = HandsetMethod.GAIN)) }
             }
+            samsungRecorder && (guidedNumber || liveConversation) -> {
+                // A failed system preflight normally ends calibration. Try the isolated recorder first.
+                // Mixed capture is reserved for a human listener, never for number recognition.
+                val normal = routes.filter { it.normal && it.sim == SimPath.SYSTEM }
+                val sources = if (liveConversation) listOf(SimPath.RX, SimPath.CALL_RX) else listOf(SimPath.RX)
+                normal.flatMap { base -> sources.map { base.copy(method = HandsetMethod.MUTE, sim = it) } } + normal
+            }
             (guidedNumber || liveConversation) && android13Tx && !testPorts -> {
                 // The system track and direct 16 kHz both failed on DXB1. Exercise
                 // each rate separately even if Android accepts the first format.
@@ -370,6 +377,15 @@ internal class CallAudioCalibration {
                     listOf(SimPath.TX_48, SimPath.TX_8, SimPath.SYSTEM).map {
                         base.copy(method = HandsetMethod.MUTE, sim = it)
                     }
+                }
+            }
+            (guidedNumber || liveConversation) && android15Tx && testPorts -> {
+                // Keep system capture and compare direct modem outputs on the same connection.
+                routes.groupBy { it.media }.values.flatMap { group ->
+                    val base = group.firstOrNull { it.normal && it.sim == SimPath.SYSTEM }
+                    if (base == null) group else listOf(SimPath.TX_16, SimPath.TX_8, SimPath.TX_48).map {
+                        base.copy(method = HandsetMethod.MUTE, sim = it)
+                    } + group
                 }
             }
             // A14 callers heard the uplink, but the listener heard nothing on either RX source.
@@ -392,7 +408,7 @@ internal class CallAudioCalibration {
         })
         if (!micTrial && !tonesOnly) retry?.second?.let { if (remaining.remove(it)) remaining.addFirst(it) }
         retry = null
-        if ((guidedNumber || liveConversation) && !minimumVolume && !micTrial && autoMinimum) {
+        if ((guidedNumber || liveConversation) && !minimumVolume && !micTrial && autoMinimum && !samsungRecorder) {
             // Follow the first attempt on each transport, even when it uses redirect or a pinned port.
             val normal = routes.filter { it.normal && it.sim == SimPath.SYSTEM }.associateBy { it.media }
             val seen = mutableSetOf<CallMedia>()

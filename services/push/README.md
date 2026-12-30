@@ -8,6 +8,14 @@ From this directory run `./report-summary.ps1 -OutputPath ./compatibility.html` 
 
 ## Deployment
 
+### Optional Pezhvak model mirror
+
+Package [the digit model](../../android/models/vosk-fa-digits-0.42-v1.zip) as `models/vosk-fa-digits-0.42-v1.zip` beside `server.cjs`. Include [the model notice](../../android/app/src/main/assets/vosk-notice.txt) alongside it. Check the 30,511,641 bytes against SHA-256 `ee738296a864ad93f231782f94927b71a280024542d6d040f038fac1c52adac9` before deployment. Keep the existing service configuration and persistent volume. The HTTP handler accepts GET and HEAD for this exact public ZIP path and supports a single byte range. It never uses the request path to locate other files.
+
+Verify `GET /health`, the full file digest and a resumed download after deployment. A request for `Range: bytes=1024-` should receive HTTP 206 with `Content-Range: bytes 1024-30511640/30511641`. The app uses this mirror only when the pinned primary download fails. A missing model returns 404 independently of push and report availability.
+
+### Service configuration
+
 The service speaks plain HTTP and listens on `HOST` (default `127.0.0.1`) and `PORT` (default `3000`). Always run it behind a reverse proxy that terminates TLS for `ezcall-push.chbkn.dev`, such as Caddy, nginx or a managed load balancer. Do not expose the Node.js port directly: clients send pair-derived bearer tokens and APNs device tokens, and those must only travel over HTTPS. Set `HOST=0.0.0.0` only when the proxy runs on another host of a private network, and firewall the port to that proxy.
 
 Per-client limits key on the client address, grouped by IPv4 address or IPv6 /64. The proxy must append the client address to `X-Forwarded-For`. When `TRUST_PROXY` is unset, the server trusts one `X-Forwarded-For` hop only from a proxy on the same host (a loopback peer) and otherwise uses the connecting address. When the proxy runs on another host, set `TRUST_PROXY` to the number of proxies you operate in front of the service (normally `1`); the server then uses the right-most `X-Forwarded-For` hop that a trusted proxy did not append. Set `TRUST_PROXY=0` to ignore the header. Without a correctly configured proxy header, every client shares one rate budget.
@@ -37,7 +45,7 @@ The server stops cleanly on `SIGTERM` and `SIGINT`: it stops accepting connectio
 
 ## Connection reports
 
-Deploy `server.cjs`, `limits.cjs` and `reports.cjs` together in the existing Node.js push service. Keep `EZCALL_PUSH_DATABASE` pointed at the existing SQLite file on the persistent volume. The server creates the report table on startup. Generate a random 32-byte read token, format it as lowercase hex, and set `EZCALL_REPORT_READ_KEY_SHA256` to the lowercase SHA-256 hash of that 64-character string. Keep the token in the operator’s secret store. Report routes return HTTP 503 until the hash is configured.
+Deploy `server.cjs`, `model.cjs`, `limits.cjs` and `reports.cjs` together in the existing Node.js push service. Keep `EZCALL_PUSH_DATABASE` pointed at the existing SQLite file on the persistent volume. The server creates the report table on startup. Generate a random 32-byte read token, format it as lowercase hex, and set `EZCALL_REPORT_READ_KEY_SHA256` to the lowercase SHA-256 hash of that 64-character string. Keep the token in the operator’s secret store. Report routes return HTTP 503 until the hash is configured.
 
 **Sender → Connection → Send connection report** sends a schema 1 report after acknowledgment. Sender collects recent diagnostic observations from up to two connected Receivers that advertise support. The Receiver apps answer over the authenticated Bluetooth link. Reconnect any offline receivers before uploading if their observations are needed. The server also accepts standalone schema 2 connection tests from older versions and schema 3 iPhone support reports from **Settings → Support → Send Bug Report**. The server validates the diagnostic fields, caps report size at 16 KB, applies network token buckets (bursts of 6 per minute and 50 per day) and caps accepted reports at 60 per minute globally, keeps the newest 5,000 reports and removes reports after 30 days. The report rows contain no client IP or installation ID.
 

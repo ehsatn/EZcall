@@ -20,6 +20,7 @@ The MIT license covers original ezcall code. Dependencies retain their upstream 
 | TestFlight app icon | Identifies the TestFlight installation link | [Apple App Store](https://apps.apple.com/us/app/testflight/id899247664) |
 | Android robot | Identifies the Android downloads | [Android brand guidelines](https://developer.android.com/distribute/marketing-tools/brand-guidelines) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
 | Apple mark | Identifies the iPhone downloads | [Apple website](https://www.apple.com/) |
+| Vosk Persian digit model 0.42 | Optional offline recognition for Pezhvak | [Model archive](android/models/vosk-fa-digits-0.42-v1.zip) · [License and modifications](android/app/src/main/assets/vosk-notice.txt) |
 | Conscrypt | Android TLS provider | [Conscrypt notices](https://github.com/google/conscrypt/blob/master/NOTICE) |
 | Bouncy Castle | Cryptographic dependency on Android | [Bouncy Castle license](https://www.bouncycastle.org/about/license/) |
 | libopus 1.5.2 | Cellular call audio encoding in Sender and decoding on Android Receiver and iPhone | [Xiph.Org license](ios/Vendor/Opus/libopus-license.txt) · [Source and build notes](ios/Vendor/Opus/README.md) |

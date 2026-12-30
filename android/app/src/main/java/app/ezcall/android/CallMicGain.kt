@@ -73,6 +73,14 @@ internal class CallMicGain(private val ports: Ports) {
             return result
         }
 
+        // The Samsung recorder probes need a fresh, uncached view after starting capture.
+        fun modemOutputs(): List<AudioDeviceInfo> {
+            val device = Class.forName("android.media.AudioDevicePort")
+            val ctor = AudioDeviceInfo::class.java.getDeclaredConstructor(device).apply { isAccessible = true }
+            return list("listAudioPorts").filter(device::isInstance).map { ctor.newInstance(it) }
+                .filter { it.isSink && it.type == AudioDeviceInfo.TYPE_TELEPHONY && it.id > 0 }
+        }
+
         fun patches(): List<DirectCallPaths.Patch> {
             val phone = manager.getDevices(AudioManager.GET_DEVICES_INPUTS or AudioManager.GET_DEVICES_OUTPUTS)
                 .filter { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
