@@ -24,7 +24,7 @@ class SharingUiTest {
                     if (view is ViewGroup) repeat(view.childCount) { inspect(view.getChildAt(it)) }
                 }
                 inspect(activity.findViewById(android.R.id.content))
-                assertTrue(labels.any { it == "Files" || it == "فایل‌ها" })
+                assertTrue("Sharing headings: $labels", labels.any { it == "Photos and files" || it == "عکس و فایل" })
                 assertTrue(labels.any { it == "App notifications" || it == "اعلان برنامه‌ها" })
             }
         }
