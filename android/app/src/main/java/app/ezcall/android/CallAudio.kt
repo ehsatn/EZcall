@@ -23,8 +23,15 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
-internal fun supportsPstnCallAudio(sdk: Int = Build.VERSION.SDK_INT) =
-    sdk >= Build.VERSION_CODES.TIRAMISU || (sdk == 27 && HanoferAudio.matchesDevice())
+// Android 12 has no platform call interception API. Only the opted-in root
+// helper can try the two physical telephony ports during a cellular call.
+internal fun android12Audio(sdk: Int = Build.VERSION.SDK_INT) = sdk in 31..32
+
+internal fun supportsPstnCallAudio(sdk: Int = Build.VERSION.SDK_INT,
+                                  rootAvailable: Boolean = android12Audio(sdk) && CallAudio.Setup.offersRoot()) =
+    sdk >= Build.VERSION_CODES.TIRAMISU || (sdk == 27 && HanoferAudio.matchesDevice()) ||
+        (android12Audio(sdk) && rootAvailable)
+
 internal fun supportsHandsetAudioIsolation(sdk: Int = Build.VERSION.SDK_INT) = sdk > Build.VERSION_CODES.TIRAMISU
 
 /** True only when call recording is both allowed and actively attached to [callId]. */
@@ -620,7 +627,11 @@ internal class CallAudio(private val context: Context, private val events: Event
         private const val STARTUP_MS = 7_000L
         private val usb = UsbAudioAuthorization(SystemClock::elapsedRealtime)
 
-        fun enabled(context: Context) = prefs(context).getBoolean("enabled", false)
+        // A previous network-only root grant is not consent to relay calls.
+        private val enabledKey = if (android12Audio()) "direct_root_audio" else "enabled"
+
+        fun enabled(context: Context) = prefs(context).getBoolean(enabledKey, false) &&
+            (!android12Audio() || method(context) == Method.ROOT)
 
         /** Keeps the SIM call in Telecom's normal mode, for phones whose audio hardware drops the receiver's voice
          * in call redirect mode. Applies from the next call. */
@@ -654,17 +665,21 @@ internal class CallAudio(private val context: Context, private val events: Event
 
         private fun rememberMethod(context: Context, method: Method, enableAudio: Boolean) {
             prefs(context).edit().putString("method", method.name).remove("shizuku").apply {
-                if (enableAudio) putBoolean("enabled", true)
+                if (android12Audio() && method != Method.ROOT) putBoolean(enabledKey, false)
+                else if (enableAudio) putBoolean(enabledKey, true)
             }.apply()
         }
 
         private fun su() = if (HanoferAudio.matchesDevice()) "/sbin/su"
-            else listOf("/system/bin/su", "/system/xbin/su").firstOrNull { File(it).canExecute() }
+            else listOf("/system/bin/su", "/system/xbin/su", "/system_ext/bin/su", "/sbin/su")
+                .firstOrNull { File(it).let { file -> file.isFile && file.canExecute() } }
 
-        fun offersRoot() = su() != null
+        // Detection never runs su. The launcher checks the granted UID again.
+        private val availableRoot by lazy { su() != null }
+        fun offersRoot() = availableRoot
 
         fun disable(context: Context) {
-            prefs(context).edit().putBoolean("enabled", false).apply()
+            prefs(context).edit().putBoolean(enabledKey, false).apply()
         }
 
         fun requestUsb() = usb.begin(USB_WINDOW_MS)

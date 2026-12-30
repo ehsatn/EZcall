@@ -27,6 +27,13 @@ internal object DeviceProfile {
     const val SCHEMA = 1
     const val PROBE_ACTION = "app.ezcall.android.PROBE"
 
+    fun reportFileName(model: String, time: java.time.LocalDateTime = java.time.LocalDateTime.now()): String {
+        val safeModel = model.replace(Regex("[^\\p{L}\\p{N}_+-]+"), "-").take(64).trim('-', '_', '+')
+            .ifEmpty { "Android" }
+        val stamp = time.format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", java.util.Locale.ROOT))
+        return "$safeModel-EZcall-$stamp.json"
+    }
+
     enum class Support { READY, NEEDS_SETUP, UNSUPPORTED, UNKNOWN }
 
     data class Verdict(val support: Support, val reason: String) {
@@ -44,6 +51,8 @@ internal object DeviceProfile {
     fun callAudioSupport(sdk: Int, telephony: Boolean, method: String?, interceptable: Boolean?) = when {
         !telephony -> Verdict(Support.UNSUPPORTED, "no telephony")
         !supportsPstnCallAudio(sdk) -> Verdict(Support.UNSUPPORTED, "SIM call audio needs Android 13 or later")
+        android12Audio(sdk) && method != "ROOT" -> Verdict(Support.NEEDS_SETUP, "Android 12 call audio requires direct root")
+        android12Audio(sdk) -> Verdict(Support.UNKNOWN, "test both telephony ports during a SIM call")
         sdk == 27 && method != "ROOT" -> Verdict(Support.NEEDS_SETUP, "Hanofer 5300 call audio requires root")
         method == null -> Verdict(Support.NEEDS_SETUP, "no call audio setup method")
         interceptable == null -> Verdict(Support.NEEDS_SETUP, "start call audio to check the firmware")
@@ -110,7 +119,7 @@ internal object DeviceProfile {
         val journal = summary(ConnectionJournal.summarize(entries)) -
             listOf("since", "drop_reasons", "audio_failures")
         val since = allEntries.firstOrNull()?.at
-        val events = ConnectionJournal.reportEvents(entries, since)
+        val events = ConnectionJournal.reportEvents(entries, since, localFile)
         val audio = ConnectionJournal.reportEvents(entries.filter { it.code in ConnectionJournal.audioCodes }, since, localFile)
         val report = linkedMapOf(
             "schema" to SCHEMA,
@@ -132,7 +141,7 @@ internal object DeviceProfile {
         if (actions.isNotEmpty()) report["live_test_actions"] = ConnectionJournal.reportEvents(actions.takeLast(20), since)
         val attempts = if (localFile && actions.isNotEmpty()) ConnectionJournal.reportAudioAttempts(allEntries, since, limit = 16)
             else if (localFile) ConnectionJournal.reportAudioAttempts(allEntries, since)
-            else ConnectionJournal.reportAudioAttempts(allEntries, since).map { it - AudioDiagnostics.localLevels }
+            else ConnectionJournal.reportAudioAttempts(allEntries, since).map(AudioDiagnostics::forUpload)
         if (attempts.isNotEmpty()) report["audio_attempts"] = attempts
         val probes = ConnectionJournal.reportCalibration(allEntries)
         if (probes.isNotEmpty()) report["audio_tests"] = probes

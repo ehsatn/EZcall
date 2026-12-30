@@ -48,6 +48,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
     private val audio: AudioManager? by lazy(::audioManager)
     private val firmware = SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL)
     private val isolateA71 = firmware.supportsAndroid13Tx(Build.VERSION.SDK_INT)
+    private val directRoot = android12Audio() && Process.myUid() == 0
     private val hanofer by lazy {
         if (HanoferAudio.matchesDevice() && Process.myUid() == 0) runCatching {
             HanoferAudio(checkNotNull(audio))
@@ -86,7 +87,9 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         val acoustic = message == AudioBridge.START_ACOUSTIC
                         val digital = message == AudioBridge.START_DIGITAL
                         require(!(digital || acoustic) || requestStart.allowsAcoustic(supportsHandsetAudioIsolation()))
-                        owner = start(output, attempt, requestStart, message != AudioBridge.START, acoustic, digital)
+                        val route = if (android12Audio()) requireNotNull(requestStart.android12Direct(Process.myUid()))
+                            else requestStart
+                        owner = start(output, attempt, route, message != AudioBridge.START, acoustic, digital)
                     }
                     AudioBridge.STOP -> {
                         val restore = AudioBridge.stopRestoresHandset(payload)
@@ -261,7 +264,9 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private var rxPort: AudioDeviceInfo? = null
         private var txPort: AudioDeviceInfo? = null
         private val portAuthorization by lazy {
-            listOf("CALL_AUDIO_INTERCEPTION", "CAPTURE_AUDIO_OUTPUT", "MODIFY_AUDIO_ROUTING").all { name ->
+            val required = if (directRoot) listOf("CAPTURE_AUDIO_OUTPUT", "MODIFY_AUDIO_ROUTING", "RECORD_AUDIO")
+                else listOf("CALL_AUDIO_INTERCEPTION", "CAPTURE_AUDIO_OUTPUT", "MODIFY_AUDIO_ROUTING")
+            required.all { name ->
                 AudioProcessContext.context.checkPermission("android.permission.$name", Process.myPid(), Process.myUid()) ==
                     PackageManager.PERMISSION_GRANTED
             }
@@ -281,9 +286,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private val missingMs = AtomicInteger()
         private val downlinkMs = AtomicInteger()
         private val downlinkVoicedMs = AtomicInteger()
-        private val measureLevels = firmware == SenderFirmware.NOTHING_PHONE_2A_CALIBRATION ||
-            firmware == SenderFirmware.REDMI_OCEAN_AUDIO || firmware == SenderFirmware.GALAXY_A14_AUDIO ||
-            (calibration && firmware == SenderFirmware.GALAXY_A71_AUDIO)
+        private val measureLevels = calibration || directRoot || firmware == SenderFirmware.NOTHING_PHONE_2A_CALIBRATION ||
+            firmware == SenderFirmware.REDMI_OCEAN_AUDIO || firmware == SenderFirmware.GALAXY_A14_AUDIO
         // Per-stream maxima only. No PCM or time series are retained for diagnostics.
         @Volatile private var rxRawPeak = 0
         @Volatile private var rxSentPeak = 0
@@ -301,8 +305,10 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private var muteRequested: Boolean? = null
         private var microphoneMuted: Boolean? = null
         private var playback: String? = null
-        private var atOpenRx: Boolean? = null
-        private var atOpenTx: Boolean? = null
+        private var rxPorts: Int? = null
+        private var txPorts: Int? = null
+        private val atOpenRx get() = rxPorts?.let { it > 0 }
+        private val atOpenTx get() = txPorts?.let { it > 0 }
         private var atOpenIntercept: Boolean? = null
         @Volatile private var observedPaths: DirectCallPaths? = null
         @Volatile private var uplinkVerdict: String? = null
@@ -338,7 +344,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         // This exception is for a single TX port. It does not enable redirect, a
         // direct recorder or microphone trials on Android 13.
         private val isolatedPort = requireIsolation && (isolateHandset ||
-            (sim.tx && !sim.rx && isolateA71))
+            (directRoot && sim == SimPath.BOTH) || (sim.tx && !sim.rx && isolateA71))
 
         fun open() {
             var interceptionChecked = false
@@ -347,7 +353,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 return
             }
             if (sim != SimPath.SYSTEM && (!isolatedPort || !portAuthorization ||
-                    !firmware.supportsPath(sim, Build.VERSION.SDK_INT) ||
+                    (!directRoot && !firmware.supportsPath(sim, Build.VERSION.SDK_INT)) ||
                     micTrial || !sim.allowed(!allowRedirect, method))) {
                 openError = "permission_denied"
                 return
@@ -404,8 +410,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private fun checkInterception(): Boolean {
             val interceptable = canIntercept()
             atOpenIntercept = interceptable
-            atOpenRx = hasTelephonyDevice(AudioManager.GET_DEVICES_INPUTS)
-            atOpenTx = hasTelephonyDevice(AudioManager.GET_DEVICES_OUTPUTS)
+            rxPorts = telephonyPortCount(AudioManager.GET_DEVICES_INPUTS)
+            txPorts = telephonyPortCount(AudioManager.GET_DEVICES_OUTPUTS)
             telephonyAudioUnavailable = false
             if (sim == SimPath.SYSTEM && interceptable == true) return true
             if (sim != SimPath.SYSTEM && sim.canOpen(interceptable, atOpenRx, atOpenTx,
@@ -415,7 +421,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 if ((!sim.rx || rxPort != null) && (!sim.tx || txPort != null)) return true
             }
             stage = Stage.INTERCEPT_UNAVAILABLE
-            telephonyAudioUnavailable = AudioBridge.telephonyAudioUnavailable(interceptable, audio?.mode, atOpenTx)
+            telephonyAudioUnavailable = directRoot ||
+                AudioBridge.telephonyAudioUnavailable(interceptable, audio?.mode, atOpenTx)
             return false
         }
 
@@ -661,12 +668,27 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 playback = handset.playbackState()
             }
             val voicedTime = voicedMs.get()
+            // Read before releasing the streams. Export only types and comparisons, never device IDs.
+            val input = runCatching { record?.let(::singleRoute) }.getOrNull()
+            val output = runCatching { track?.let {
+                if (Build.VERSION.SDK_INT >= 36) it.routedDevices.singleOrNull() else it.routedDevice
+            } }.getOrNull()
+            val silenced = if (Build.VERSION.SDK_INT >= 29) runCatching {
+                record?.activeRecordingConfiguration?.isClientSilenced
+            }.getOrNull() else null
             val test = digitalSession
             return AudioDiagnostics.encode(
                 "tap_hz" to test?.tapRate?.takeIf { it > 0 }, "tap_state" to test?.tapState,
                 "tap_score" to test?.tapScore, "reply_score" to test?.replyScore,
                 "attempt" to attempt, "stage" to stage.name.lowercase(),
                 "stall" to stall,
+                "root_process" to (Process.myUid() == 0),
+                "port_permission" to if (sim != SimPath.SYSTEM) runCatching { portAuthorization }.getOrNull() else null,
+                "rx_ports" to rxPorts, "tx_ports" to txPorts,
+                "input_type" to input?.type, "capture_silenced" to silenced,
+                "rx_matched" to rxPort?.let { expected -> input?.let { matches(expected, it) } },
+                "tx_matched" to txPort?.let { expected -> output?.let { matches(expected, it) } },
+                "end_mode" to runCatching { audio?.mode }.getOrNull(),
                 "route" to if (allowRedirect) "redirect" else "normal", "active_route" to activeRoute,
                 "duration_ms" to SystemClock.elapsedRealtime() - startedAt,
                 "received_ms" to receivedMs.get(), "voiced_ms" to voicedTime, "missing_ms" to missingMs.get(),
@@ -1378,7 +1400,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
 
         private fun portRecord(rate: Int, mask: Int): AudioRecord? {
             val port = rxPort ?: return null
-            if (Build.VERSION.SDK_INT < 34) return null
+            if (Build.VERSION.SDK_INT < 31 || (Build.VERSION.SDK_INT < 34 && !directRoot)) return null
             val minimum = AudioRecord.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT)
             if (minimum <= 0) return null
             val channels = if (mask == AudioFormat.CHANNEL_IN_STEREO) 2 else 1
@@ -1771,20 +1793,21 @@ class CallAudioServer private constructor(private val token: ByteArray) {
     // Android 13 system APIs route call audio through the HAL's telephony RX and TX devices when the phone has them.
     private fun canIntercept(): Boolean? {
         if (HanoferAudio.matchesDevice()) return hanofer != null
-        if (!supportsPstnCallAudio()) return false
+        // Root is not proof of two-way audio. Offer it to a test or a calibrated peer only.
+        if (android12Audio() || !supportsPstnCallAudio()) return false
         return runCatching {
             AudioManager::class.java.getMethod("isPstnCallAudioInterceptable").invoke(audio) as? Boolean
         }.getOrNull()
     }
 
-    private fun hasTelephonyDevice(flag: Int) = runCatching {
-        audio?.getDevices(flag)?.any { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
+    private fun telephonyPortCount(flag: Int) = runCatching {
+        audio?.getDevices(flag)?.count { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
     }.getOrNull()
 
     private fun diagnostics(): ByteArray {
         val manager = audio
-        val tx = hasTelephonyDevice(AudioManager.GET_DEVICES_OUTPUTS)
-        val rx = hasTelephonyDevice(AudioManager.GET_DEVICES_INPUTS)
+        val tx = telephonyPortCount(AudioManager.GET_DEVICES_OUTPUTS)?.let { it > 0 }
+        val rx = telephonyPortCount(AudioManager.GET_DEVICES_INPUTS)?.let { it > 0 }
         val uid = Process.myUid()
         val identity = when (uid) {
             0 -> "root"

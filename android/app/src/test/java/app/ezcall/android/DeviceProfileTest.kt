@@ -7,6 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeviceProfileTest {
+    @Test fun reportNameStartsWithASafeModelAndSeparatesRepeatedReports() {
+        val time = java.time.LocalDateTime.of(2026, 12, 30, 8, 1, 2)
+        assertEquals("SM-A315F-EZcall-20261230-080102.json", DeviceProfile.reportFileName("SM-A315F", time))
+        assertEquals("Redmi-Note-9-Pro-EZcall-20261230-080103.json",
+            DeviceProfile.reportFileName("../Redmi Note 9 Pro", time.plusSeconds(1)))
+        assertEquals("Android-EZcall-20261230-080102.json", DeviceProfile.reportFileName(".../", time))
+    }
+
     @Test fun previousServerKeepsTheOriginalSetupAndAttemptWithoutNewRecoveryFields() {
         val events = listOf(mapOf("code" to "BLE_HANDSHAKE_TIMEOUT", "elapsed_ms" to 3, "subscribed" to true, "hello" to false))
         val attempts = listOf(mapOf("attempt" to 1, "stage" to "inject_stalled", "stall" to "write_zero", "rx_hz" to 16000))

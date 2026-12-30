@@ -126,6 +126,17 @@ internal object ConnectionJournal {
                 Code.BLE_DROPPED, Code.BLE_LINK_ENDED -> {
                     val reason = dropReason(entry.detail)
                     fields["reason"] = reason
+                    if (localFile && reason == "frame_failed") {
+                        fields["frame_direction"] = if (entry.detail.startsWith("Incoming")) "in" else "out"
+                        val failure = entry.detail.substringAfter("frame failed: ", "").substringBefore(',')
+                        fields["frame_error"] = when (failure) {
+                            "SecurityException" -> "permission"
+                            "IOException", "SocketException", "EOFException" -> "io"
+                            "IllegalStateException" -> "state"
+                            "IllegalArgumentException", "JSONException" -> "format"
+                            else -> "other"
+                        }
+                    }
                     fields["source"] = when (reason) {
                         "stack_disconnected", "acl_disconnected" -> "stack"
                         "peer_unsubscribed" -> "peer"

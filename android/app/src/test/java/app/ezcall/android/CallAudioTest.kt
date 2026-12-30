@@ -233,7 +233,35 @@ class CallAudioTest {
         assertFalse(clock.isStalled(720_720L))
     }
 
-    @Test fun cellularAudioRelayRequiresAtLeastAndroid13OnTheSender() {
+    @Test fun android12RootUsesOnlyTheTwoIsolatedModemPorts() {
+        for (sdk in 31..32) {
+            assertFalse(supportsPstnCallAudio(sdk, rootAvailable = false))
+            assertTrue(supportsPstnCallAudio(sdk, rootAvailable = true))
+        }
+        assertFalse(supportsPstnCallAudio(30, rootAvailable = true))
+        val normal = AudioBridge.CallStart(AudioBridge.MODE_IN_CALL, false, false)
+        val direct = checkNotNull(normal.android12Direct(0))
+        assertEquals(SimPath.BOTH, direct.sim)
+        assertTrue(direct.isolateHandset)
+        assertEquals(HandsetMethod.MUTE, direct.method)
+        assertEquals(direct, AudioBridge.CallStart.decode(direct.encode()))
+        assertNull(normal.android12Direct(2000))
+        assertNull(normal.android12Direct(10001))
+        assertNull(normal.copy(micTrial = true).android12Direct(0))
+        assertNull(normal.copy(mode = AudioBridge.MODE_REDIRECT).android12Direct(0))
+        assertNull(normal.copy(method = HandsetMethod.LOW).android12Direct(0))
+        assertNull(normal.copy(method = HandsetMethod.GAIN).android12Direct(0))
+        assertNull(normal.copy(sim = SimPath.TX).android12Direct(0))
+        assertTrue(direct.sim.canOpen(false, true, true, true, true))
+        assertFalse(direct.sim.canOpen(false, true, false, true, true))
+        assertFalse(direct.sim.canOpen(false, false, true, true, true))
+        assertFalse(direct.sim.canOpen(false, true, true, false, true))
+        assertFalse(direct.sim.canOpen(false, true, true, true, false))
+        assertFalse(direct.sim.acceptsOutput(0, 7, null, false))
+        assertFalse(direct.sim.acceptsOutput(1, 7, 9, true))
+    }
+
+    @Test fun unrootedCellularAudioRelayRequiresAtLeastAndroid13OnTheSender() {
         assertFalse(supportsPstnCallAudio(31))
         assertFalse(supportsPstnCallAudio(32))
         assertTrue(supportsPstnCallAudio(33))

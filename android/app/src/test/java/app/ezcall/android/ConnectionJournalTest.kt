@@ -4,9 +4,29 @@ import app.ezcall.android.ConnectionJournal.Code
 import app.ezcall.android.ConnectionJournal.Entry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConnectionJournalTest {
+    @Test fun modemAndBluetoothDiagnosticsStayInSavedFiles() {
+        val base = "attempt=1 stage=route_lost route=normal received_ms=300 voiced_ms=0"
+        val fields = "root_process=true port_permission=true rx_ports=1 tx_ports=2 input_type=18 " +
+            "capture_silenced=false rx_matched=true tx_matched=false end_mode=2 tx_input_peak_rms=185"
+        val local = checkNotNull(AudioDiagnostics.attempt("$base $fields"))
+        assertEquals(2, local["tx_ports"])
+        assertEquals(false, local["tx_matched"])
+        assertEquals(AudioDiagnostics.attempt(base), AudioDiagnostics.forUpload(local))
+        assertNull(AudioDiagnostics.attempt("$base input_type=phone"))
+        assertNull(AudioDiagnostics.attempt("$base rx_ports=-1"))
+        assertNull(AudioDiagnostics.attempt("$base capture_silenced=unrecognized"))
+        val entries = listOf(Entry(10, Code.BLE_DROPPED, "Incoming frame failed: IOException"),
+            Entry(11, Code.BLE_LINK_ENDED, "Outgoing frame failed: private"))
+        val saved = ConnectionJournal.reportEvents(entries, 0, localFile = true)
+        assertEquals(listOf("in", "out"), saved.map { it["frame_direction"] })
+        assertEquals(listOf("io", "other"), saved.map { it["frame_error"] })
+        assertTrue(ConnectionJournal.reportEvents(entries, 0).none { "frame_error" in it || "frame_direction" in it })
+    }
+
     @Test fun callDirectionIsOnlyInLocalAttemptDetails() {
         val entries = listOf("in", "out", "private").map {
             Entry(12, Code.AUDIO_ATTEMPT, "route=normal, guided=false, attempt=4, selection=manual_normal, call_dir=$it")
