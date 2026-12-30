@@ -21,6 +21,7 @@ internal object AudioBridge {
         A32CallAudio.device() -> 78
         else -> when (SenderFirmware.profile(android.os.Build.MODEL.orEmpty(), android.os.Build.VERSION.INCREMENTAL.orEmpty())) {
             SenderFirmware.GALAXY_A05_DZL1_AUDIO -> 79
+            SenderFirmware.REDMI_OCEAN_AUDIO -> 84
             SenderFirmware.NOKIA_61_PL2_AUDIO -> 75
             SenderFirmware.GALAXY_A14_AUDIO -> 74
             SenderFirmware.NOTHING_PHONE_2A_CALIBRATION -> 71
@@ -238,10 +239,11 @@ internal object AudioBridge {
         }
     }
 
-    fun uplinkQueueFrames(wifi: Boolean, extraBluetoothFrames: Int) =
-        if (wifi) WIFI_UPLINK_QUEUE_FRAMES else LIVE_QUEUE_FRAMES + extraBluetoothFrames
+    fun uplinkQueueFrames(wifi: Boolean, extraBluetoothFrames: Int, burstFrames: Int = 0) =
+        burstFrames + (if (wifi) WIFI_UPLINK_QUEUE_FRAMES else LIVE_QUEUE_FRAMES + extraBluetoothFrames)
 
-    class UplinkPcm(private val extraBufferFrames: Int = 0, private val hanofer: Boolean = false) {
+    class UplinkPcm(private val extraBufferFrames: Int = 0, private val hanofer: Boolean = false,
+                    private val burstFrames: Int = 0) {
         var queueMs = 0L
             private set
         var playedFrames = 0
@@ -272,7 +274,7 @@ internal object AudioBridge {
             // Only fresh speech can count toward the startup reserve after a stall.
             while (true) {
                 val head = queue.peek() ?: break
-                if (now - head.queuedAt < uplinkQueueFrames(head.wifi, extraBufferFrames) * FRAME_MS) break
+                if (now - head.queuedAt < uplinkQueueFrames(head.wifi, extraBufferFrames, burstFrames) * FRAME_MS) break
                 if (queue.remove(head)) expiredFrames++
             }
             // Refill before playing so brief uneven arrivals do not immediately become silence.

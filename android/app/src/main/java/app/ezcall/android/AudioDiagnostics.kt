@@ -5,7 +5,7 @@ internal object AudioDiagnostics {
     const val COMPONENT_PREFIX = "Audio report component: "
     const val MAX_DETAIL = 1536
     val localLevels = setOf("downlink_voiced_ms", "rx_raw_peak_rms", "rx_sent_peak_rms",
-        "tx_input_peak_rms", "tx_output_peak_rms", "echo_suppressed_ms")
+        "tx_input_peak_rms", "tx_output_peak_rms", "echo_suppressed_ms", "first_rx_voice_ms", "first_tx_voice_ms")
     private val localFlags = setOf("root_process", "port_permission", "rx_matched", "tx_matched", "capture_silenced")
     private val localFields = localLevels + localFlags + setOf("rx_ports", "tx_ports", "input_type", "end_mode",
         "recorder_source", "a32_probe", "a22_probe")

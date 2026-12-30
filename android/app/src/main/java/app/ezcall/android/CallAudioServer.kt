@@ -294,7 +294,9 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         val captureAfterVolume = Build.VERSION.SDK_INT >= 33 &&
             requireIsolation && method == HandsetMethod.LOW && sim == SimPath.SYSTEM && !allowRedirect
         private val extraUplinkFrames = if (allowRedirect) 0 else firmware.normalUplinkExtraFrames
-        private val uplink = ArrayBlockingQueue<AudioBridge.QueuedPcm>(AudioBridge.uplinkQueueFrames(fastCapture, extraUplinkFrames))
+        private val burstFrames = if (allowRedirect || calibration || sim != SimPath.SYSTEM) 0 else firmware.normalBurstFrames
+        private val uplink = ArrayBlockingQueue<AudioBridge.QueuedPcm>(
+            AudioBridge.uplinkQueueFrames(fastCapture, extraUplinkFrames, burstFrames))
         private val uplinkOverflow = AtomicInteger()
         private val receivedMs = AtomicInteger()
         private val voicedMs = AtomicInteger()
@@ -316,6 +318,9 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         @Volatile private var outputType: Int? = null
         @Volatile private var readError: Int? = null
         @Volatile private var writeError: Int? = null
+        private val deferMonitor = firmware.deferMonitor(calibration, allowRedirect, sim, method)
+        @Volatile private var firstRxVoiceMs: Long? = null
+        @Volatile private var firstTxVoiceMs: Long? = null
         @Volatile private var firstPcmMs: Long? = null
         private var activeRoute: String? = null
         private var muteRequested: Boolean? = null
@@ -469,7 +474,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             synchronized(this@CallAudioServer) {
                 if (media !== this || !running || readiness == 0 || readiness != expected) return
                 // Wi-Fi microphone callbacks can arrive in batches larger than the Bluetooth queue.
-                val limit = AudioBridge.uplinkQueueFrames(wifi, extraUplinkFrames)
+                val limit = AudioBridge.uplinkQueueFrames(wifi, extraUplinkFrames, burstFrames)
                 while (uplink.size >= limit) if (uplink.poll() != null) uplinkOverflow.incrementAndGet()
                 uplink.add(frame)
             }
@@ -597,7 +602,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                                 // A frozen HAL can block inside write() and never reach the worker's zero-write timeout.
                                 mediaFailed(Stage.INJECT_STALLED, "Android stopped accepting call audio frames.",
                                     IOException("Uplink worker stalled"), stall = "write_worker")
-                            } else if (calibration || voicedMs.get() - voiceAtActivation >= 200) {
+                            } else if (calibration || (voicedMs.get() - voiceAtActivation >= 200 &&
+                                    (!deferMonitor || SystemClock.elapsedRealtime() - readyAt >= 12_000L))) {
                                 startCheck()
                             }
                         }
@@ -732,6 +738,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 "echo_suppressed_ms" to echoSuppressedMs.takeIf { measureLevels },
                 "expired_frames" to expiredFrames.get(), "overflow_frames" to uplinkOverflow.get(),
                 "underruns" to runCatching { track?.underrunCount }.getOrNull(),
+                "first_rx_voice_ms" to firstRxVoiceMs, "first_tx_voice_ms" to firstTxVoiceMs,
                 "first_pcm_ms" to firstPcmMs, "output_type" to outputType, "open_error" to openError,
                 "read_error" to readError, "write_error" to writeError,
                 "mute_requested" to muteRequested, "microphone_muted" to microphoneMuted,
@@ -874,6 +881,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                             log("Normal call: suppressed injected audio in the downlink")
                         }
                         val voiced = stats.add(captured)
+                        if (deferMonitor && voiced && firstRxVoiceMs == null) firstRxVoiceMs = now - readyAt
                         downlinkGain?.process(frame, matched)
                         returnEcho?.remember(activeReadiness, frame)
                         send(AudioBridge.PCM, AudioBridge.tagged(activeReadiness, frame))
@@ -898,7 +906,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             var pace = UplinkPace()
             var writeProbe = SilentWriteProbe()
             val lowLatency = hanofer != null && !calibration && !fastCapture
-            var voice = AudioBridge.UplinkPcm(extraUplinkFrames, lowLatency)
+            var voice = AudioBridge.UplinkPcm(extraUplinkFrames, lowLatency, burstFrames)
             var converter: TelephonyPcm? = null
             var tone: ByteArray? = null
             var toneOffset = 0
@@ -927,7 +935,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         generation = uplinkGeneration
                         pace = UplinkPace()
                         writeProbe = SilentWriteProbe()
-                        voice = AudioBridge.UplinkPcm(extraUplinkFrames, lowLatency)
+                        voice = AudioBridge.UplinkPcm(extraUplinkFrames, lowLatency, burstFrames)
                         tone = null
                         firstFrame = true
                     }
@@ -953,6 +961,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                     val reflected = received != null && returnEcho?.suppress(readiness, received) == true
                     if (reflected) returnMatches++
                     val voiced = stats.add(received)
+                    if (deferMonitor && voiced && firstTxVoiceMs == null)
+                        firstTxVoiceMs = SystemClock.elapsedRealtime() - readyAt
                     val frameMs = AudioBridge.FRAME_MS.toInt()
                     if (received == null) missingMs.addAndGet(frameMs)
                     else {

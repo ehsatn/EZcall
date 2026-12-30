@@ -139,10 +139,11 @@ class CallAudioCalibrationTest {
             if (!live) assertFalse(attempts.any { it.sim == SimPath.CALL_RX })
             for (path in paths) {
                 val link = attempts.filter { it.media == path }
-                assertEquals(if (live) SimPath.CALL_RX else SimPath.SYSTEM, link.first().sim)
+                val lowFirst = live && path == CallMedia.COC
+                assertEquals(if (live) SimPath.CALL_RX else SimPath.SYSTEM, link[if (lowFirst) 1 else 0].sim)
                 assertEquals(1, link.count { it.method == HandsetMethod.LOW })
                 val low = CallAudioCalibration.Route(true, path, HandsetMethod.LOW)
-                assertEquals(low, link[1])
+                assertEquals(low, link[if (lowFirst) 0 else 1])
                 assertEquals(low.copy(method = HandsetMethod.MUTE, sim = SimPath.TX_16), link[2])
                 assertEquals(low.copy(method = HandsetMethod.MUTE, sim = SimPath.TX_8), link[3])
             }
