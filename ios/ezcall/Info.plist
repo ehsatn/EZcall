@@ -52,7 +52,7 @@
     <key>NSMicrophoneUsageDescription</key>
     <string>Talk on calls that you answer or place through your Android.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>Transfer files, sync messages, download call recordings, and carry call audio over the local Wi-Fi network with your paired Android.</string>
+    <string>Connect to your modem over Wi-Fi, transfer files, sync messages, download recordings and carry call audio locally.</string>
     <key>NSSiriUsageDescription</key>
     <string>Let Siri place calls through the SIM in your paired Android phone.</string>
     <key>NSSupportsLiveActivities</key>

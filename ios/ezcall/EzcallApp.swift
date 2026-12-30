@@ -118,10 +118,12 @@ struct EzcallApp: App {
     }
 
     private enum HomeTab: String, CaseIterable {
+        case modem = "Modem"
         case recents = "Calls", contacts = "Contacts", keypad = "Keypad", search = "Search", messages = "Messages"
 
         var icon: String {
             switch self {
+            case .modem: "wifi.router.fill"
             case .recents: "clock.fill"
             case .contacts: "person.crop.circle.fill"
             case .keypad: "circle.grid.3x3.fill"
@@ -164,6 +166,7 @@ struct EzcallApp: App {
                 pendingWidgetAction = nil
                 relay.widgetHistoryIntent = nil
             } else {
+                if relay.usesModem { tab = .modem }
                 settings = false
                 openSMSNotificationIfReady()
                 openSiriDestinationIfReady()
@@ -210,7 +213,7 @@ struct EzcallApp: App {
             guard scenePhase == .active else { return }
             await relay.waitUntilVaultReady()
             guard !Task.isCancelled else { return }
-            if relay.isPaired { await SenderTunnel.shared.refresh(relay: relay) }
+            if relay.isPaired && !relay.usesModem { await SenderTunnel.shared.refresh(relay: relay) }
             await IOSUpdatePolicy.refreshMinimumSupportedBuild()
         }
         .onChange(of: updateRequired) { required in
@@ -363,7 +366,7 @@ struct EzcallApp: App {
         guard !relay.vaultLoading else { return }
         // The App's scenePhase can be stale here, so ask UIKit whether a scene is in front.
         let active = UIApplication.shared.connectedScenes.contains { $0.activationState == .foregroundActive }
-        guard !updateRequired, active, relay.isPaired, setupComplete,
+        guard !updateRequired, active, relay.isPaired, readyForHome,
               UIApplication.shared.isProtectedDataAvailable,
               let destination = relay.smsNotificationDestination, let messageID = destination.messageID else { return }
         let closingSettings = settings
@@ -389,7 +392,7 @@ struct EzcallApp: App {
 
     private func openSiriDestinationIfReady() {
         guard !relay.vaultLoading else { return }
-        guard !updateRequired, scenePhase == .active, relay.isPaired, setupComplete,
+        guard !updateRequired, scenePhase == .active, relay.isPaired, readyForHome,
               UIApplication.shared.isProtectedDataAvailable,
               let destination = relay.siriDestination else { return }
         if settings {
@@ -424,7 +427,7 @@ struct EzcallApp: App {
 
     private func openWidgetActionIfReady() {
         guard !relay.vaultLoading else { return }
-        guard !updateRequired, scenePhase == .active, relay.isPaired, setupComplete,
+        guard !updateRequired, scenePhase == .active, relay.isPaired, readyForHome,
               UIApplication.shared.isProtectedDataAvailable else { return }
         let intent = relay.widgetHistoryIntent
         guard let action = intent ?? pendingWidgetAction else { return }
@@ -501,7 +504,7 @@ struct EzcallApp: App {
             settings = false
             return
         }
-        if recipient.contains("@") || !relay.isPaired || !setupComplete {
+        if recipient.contains("@") || !relay.isPaired || !readyForHome || (relay.usesModem && !relay.canSendSMS) {
             pendingDefaultMessage = nil
             messageFallbackRecipient = recipient
             return
@@ -524,6 +527,9 @@ struct EzcallApp: App {
         return id
     }
 
+    // A data modem does not need the phone's microphone setup. Never mark phone setup complete here.
+    private var readyForHome: Bool { setupComplete || relay.usesModem }
+
     private var visibleNewCallCount: Int {
         guard tab == .recents, !showsMissedCalls, !settings, scenePhase == .active else { return 0 }
         return relay.widgetActivity.newCalls
@@ -539,7 +545,7 @@ struct EzcallApp: App {
     private func appContent(sceneID: String?) -> some View {
         if relay.vaultLoading {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityLabel("Inbox")
-        } else if relay.isPaired ? setupComplete : relay.hasLocalInbox {
+        } else if relay.isPaired ? readyForHome : relay.hasLocalInbox {
             VStack(spacing: 0) {
                 if relay.liveStatusActive {
                     Button(action: openSettings) {
@@ -661,7 +667,7 @@ struct EzcallApp: App {
         if relay.vaultLoading { return }
         if redial.fromDefaultCalling {
             guard scenePhase == .active, UIApplication.shared.isProtectedDataAvailable else { return }
-            guard relay.isPaired, setupComplete else {
+            guard relay.isPaired, readyForHome else {
                 pendingRedial = nil
                 showRedialFailure("Link your Android to ezcall, then try again.", fallbackNumber: redial.number)
                 return
@@ -685,13 +691,34 @@ struct EzcallApp: App {
         showRedialError = true
     }
 
+    private var modemTabs: [HomeTab] {
+        var items: [HomeTab] = [.modem]
+        if relay.callControl || relay.canDial { items.append(.recents) }
+        if relay.canDial { items.append(.keypad) }
+        if relay.modemMessagesAvailable { items.append(.messages) }
+        return items
+    }
+
     @ViewBuilder
     private var homeTabs: some View {
-        if #available(iOS 26, *) {
+        if relay.usesModem {
+            let items = modemTabs
+            if items.count == 1 {
+                homeContent(.modem)
+            } else {
+                TabView(selection: Binding(get: { items.contains(tab) ? tab : .modem }, set: { tab = $0 })) {
+                    ForEach(items, id: \.self) { item in
+                        homeContent(item)
+                            .tabItem { Label(LocalizedStringKey(item.rawValue), systemImage: item.icon) }
+                            .tag(item)
+                    }
+                }
+            }
+        } else if #available(iOS 26, *) {
             liquidGlassHomeTabs
         } else {
             TabView(selection: $tab) {
-                ForEach(HomeTab.allCases, id: \.self) { item in
+                ForEach(HomeTab.allCases.filter { $0 != .modem }, id: \.self) { item in
                     homeContent(item)
                         .tabItem { Label(LocalizedStringKey(item.rawValue), systemImage: item.icon) }
                         .tag(item)
@@ -715,7 +742,7 @@ struct EzcallApp: App {
         messagesRole = .search
         #endif
         return TabView(selection: $tab) {
-            ForEach(HomeTab.allCases.filter { $0 != .messages }, id: \.self) { item in
+            ForEach(HomeTab.allCases.filter { $0 != .messages && $0 != .modem }, id: \.self) { item in
                 Tab(LocalizedStringKey(item.rawValue), systemImage: item.icon, value: item) {
                     homeContent(item)
                         .tint(Color.accentColor)
@@ -736,6 +763,10 @@ struct EzcallApp: App {
     @ViewBuilder
     private func homeContent(_ item: HomeTab) -> some View {
         switch item {
+        case .modem:
+            NavigationStack {
+                ModemDashboard(relay: relay).toolbar { settingsMenu }
+            }
         case .keypad:
             NavigationStack {
                 KeypadView(relay: relay)
@@ -781,10 +812,10 @@ struct EzcallApp: App {
 
     @ViewBuilder
     private var messageInboxDock: some View {
-        if #available(iOS 26, *) {
+        if #available(iOS 26, *), !relay.usesModem {
             glassMessageInboxDock
         } else {
-            MessageInboxActions(search: $messageSearch, canCompose: relay.isPaired, height: 50) {
+            MessageInboxActions(search: $messageSearch, canCompose: relay.isPaired && (!relay.usesModem || relay.canSendSMS), height: 50) {
                 composingMessage = true
             }
             .padding(.horizontal, 12)
@@ -883,8 +914,14 @@ struct EzcallApp: App {
 
     private func openPhoneToolIfReady() {
         guard !relay.vaultLoading else { return }
-        guard relay.isPaired, setupComplete, let destination = relay.phoneToolDestination else { return }
+        guard relay.isPaired, readyForHome, let destination = relay.phoneToolDestination else { return }
         relay.phoneToolDestination = nil
+        if relay.usesModem {
+            settings = false
+            phoneToolDestination = nil
+            tab = .modem
+            return
+        }
         phoneToolDestination = destination
         settings = true
     }
@@ -1175,19 +1212,18 @@ private struct PairView: View {
                         .symbolRenderingMode(.hierarchical)
                         .foregroundStyle(.tint)
                         .accessibilityHidden(true)
-                    Text("Link Your Android")
+                    Text("Link a phone or modem")
                         .font(.largeTitle.bold())
                         .accessibilityAddTraits(.isHeader)
-                    Text("See calls and texts from your Android on this device.")
+                    Text("Scan the QR code in EZcall to choose the right connection automatically.")
                         .foregroundStyle(.secondary)
                 }
                 .multilineTextAlignment(.center)
                 .padding(.top, 40)
 
                 VStack(alignment: .leading, spacing: 20) {
-                    step("1.circle.fill", "Open ezcall on your Android and tap **Start pairing**.")
-                    step("2.circle.fill", "Choose what to share and tap **Show QR code**.")
-                    step("3.circle.fill", "Keep both phones nearby while they connect.")
+                    step("iphone", "For a phone, open EZcall on Android and show the pairing QR code. Keep Bluetooth on.")
+                    step("wifi", "For SCR01, join the modem Wi-Fi before scanning its QR code. Allow Local Network access when asked.")
                 }
 
                 if let feedback = relay.feedback {
@@ -1237,12 +1273,12 @@ private struct PairView: View {
             VStack(spacing: 8) {
                 HStack(spacing: 10) {
                     if relay.status.inProgress { ProgressView() }
-                    Text(LocalizedStringKey(relay.status.title)).font(.headline)
+                    Text(LocalizedStringKey(relay.deviceStatusTitle)).font(.headline)
                 }
                 .frame(minHeight: 50)
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.updatesFrequently)
-                if relay.status == .denied {
+                if relay.status == .denied || (relay.usesModem && relay.feedback != nil) {
                     ProminentButton(title: "Open Settings", action: openSettings)
                 }
                 Button("Cancel") { relay.cancelPairing() }
@@ -1465,7 +1501,7 @@ private struct RecentsView: View {
                 } else {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 }
-                Text(LocalizedStringKey(relay.status.title)).foregroundStyle(.secondary)
+                Text(LocalizedStringKey(relay.deviceStatusTitle)).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.forward")
                     .font(.footnote.weight(.semibold))
@@ -2710,9 +2746,10 @@ private struct PezhvakHealth: View {
     var body: some View {
         LabeledContent {
             if relay.status == .connected {
-                Text(senderHealthText(relay.internetConnected ? "Via internet" : "Via Bluetooth"))
+                Text(relay.usesModem ? ezText("Connected via modem Wi-Fi") :
+                     senderHealthText(relay.internetConnected ? "Via internet" : "Via Bluetooth"))
             } else {
-                Text(LocalizedStringKey(relay.status.title))
+                Text(LocalizedStringKey(relay.deviceStatusTitle))
             }
         } label: { Label(senderHealthText("Connection"), systemImage: "link") }
         row("Call control", "phone", relay.status != .connected ? "Awaiting status" : relay.callControl ? "Enabled" : "Off")
@@ -2769,7 +2806,7 @@ private struct RelaySettings: View {
                 .accessibilityIdentifier("settings.android")
             }
 
-            if relay.isPaired {
+            if relay.isPaired && !relay.usesModem {
                 Section(language == .fa ? "اشتراک‌گذاری" : "Sharing") {
                     NavigationLink {
                         callSettings
@@ -2796,7 +2833,7 @@ private struct RelaySettings: View {
                 } label: {
                     settingsLabel("Notifications", systemImage: "bell.badge")
                 }
-                if relay.isPaired {
+                if relay.isPaired && !relay.usesModem {
                     NavigationLink {
                         PhoneToolsView(relay: relay)
                     } label: {
@@ -2806,10 +2843,12 @@ private struct RelaySettings: View {
             }
 
             Section(language == .fa ? "پیشرفته" : "Advanced") {
-                NavigationLink {
-                    permissionSettings
-                } label: {
-                    settingsLabel("Permissions", systemImage: "hand.raised")
+                if !relay.usesModem {
+                    NavigationLink {
+                        permissionSettings
+                    } label: {
+                        settingsLabel("Permissions", systemImage: "hand.raised")
+                    }
                 }
                 Link(destination: URL(string: "https://ehsatn.github.io/EZcall/privacy.html")!) {
                     Label(language == .fa ? "حریم خصوصی" : "Privacy Policy", systemImage: "lock.shield")
@@ -2861,7 +2900,8 @@ private struct RelaySettings: View {
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.large)
         .ezcallDestination(item: $phoneToolDestination) { destination in
-            PhoneToolsView(relay: relay, focus: destination)
+            if relay.usesModem { ModemDashboard(relay: relay) }
+            else { PhoneToolsView(relay: relay, focus: destination) }
         }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -2870,7 +2910,7 @@ private struct RelaySettings: View {
 
     private var androidStatus: some View {
         HStack(spacing: 12) {
-            Image(systemName: "iphone")
+            Image(systemName: relay.usesModem ? "wifi.router.fill" : "iphone")
                 .font(.title2.weight(.medium))
                 .foregroundStyle(Color(uiColor: .systemBlue))
                 .frame(width: 44, height: 44)
@@ -2878,7 +2918,7 @@ private struct RelaySettings: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("Android")
+                Text(LocalizedStringKey(relay.usesModem ? "Modem" : "Android"))
                     .font(.headline)
                 HStack(spacing: 6) {
                     if relay.status.inProgress {
@@ -2889,7 +2929,7 @@ private struct RelaySettings: View {
                             .frame(width: 7, height: 7)
                             .accessibilityHidden(true)
                     }
-                    Text(LocalizedStringKey(relay.isPaired ? relay.status.title : "Link Your Android"))
+                    Text(LocalizedStringKey(relay.isPaired ? relay.deviceStatusTitle : "Link a phone or modem"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -2902,18 +2942,29 @@ private struct RelaySettings: View {
     private var androidSettings: some View {
         Form {
             Section {
-                LabeledContent("Status") { Text(LocalizedStringKey(relay.status.title)) }
-                NavigationLink {
-                    InternetSettings(relay: relay)
-                } label: {
-                    Label {
-                        VStack(alignment: .leading) {
-                            Text("Internet connection")
-                            if relay.status == .connected {
-                                Text(LocalizedStringKey(relay.internetRouteLabel)).font(.footnote).foregroundStyle(.secondary)
+                LabeledContent("Status") { Text(LocalizedStringKey(relay.deviceStatusTitle)) }
+                if relay.usesModem {
+                    if !relay.connectionPaused {
+                        Label(LocalizedStringKey(relay.internetRouteLabel), systemImage: "wifi")
+                        if relay.status != .connected {
+                            Button(action: openSettings) {
+                                Label("Local Network settings", systemImage: "gearshape")
                             }
                         }
-                    } icon: { Image(systemName: "globe") }
+                    }
+                } else {
+                    NavigationLink {
+                        InternetSettings(relay: relay)
+                    } label: {
+                        Label {
+                            VStack(alignment: .leading) {
+                                Text("Internet connection")
+                                if relay.status == .connected {
+                                    Text(LocalizedStringKey(relay.internetRouteLabel)).font(.footnote).foregroundStyle(.secondary)
+                                }
+                            }
+                        } icon: { Image(systemName: "globe") }
+                    }
                 }
                 if relay.status == .denied {
                     Button(action: openSettings) {
@@ -2922,16 +2973,16 @@ private struct RelaySettings: View {
                 }
                 if relay.isPaired, !relay.connectionPaused, relay.status.inProgress {
                     Button(action: relay.reconnectAndroid) {
-                        Label("Reconnect Android", systemImage: "arrow.clockwise")
+                        Label(LocalizedStringKey(relay.usesModem ? "Reconnect modem" : "Reconnect Android"), systemImage: "arrow.clockwise")
                     }
                 }
                 Button {
                     relay.setConnectionPaused(!relay.connectionPaused)
                 } label: {
                     if relay.connectionPaused {
-                        Label("Reconnect Android", systemImage: "link")
+                        Label(LocalizedStringKey(relay.usesModem ? "Reconnect modem" : "Reconnect Android"), systemImage: "link")
                     } else {
-                        Label("Disconnect Android", systemImage: "antenna.radiowaves.left.and.right.slash")
+                        Label(LocalizedStringKey(relay.usesModem ? "Disconnect modem" : "Disconnect Android"), systemImage: "antenna.radiowaves.left.and.right.slash")
                     }
                 }
                 Button { relay.testConnection() } label: {
@@ -2951,7 +3002,7 @@ private struct RelaySettings: View {
                 }
             }
 
-            if relay.isPaired {
+            if relay.isPaired && !relay.usesModem {
                 Section {
                     PezhvakHealth(relay: relay)
                     Button { relay.checkPezhvak() } label: {
@@ -2984,7 +3035,7 @@ private struct RelaySettings: View {
                 }
             }
 
-            if RelayController.supportsLiveStatus {
+            if !relay.usesModem && RelayController.supportsLiveStatus {
                 Section {
                     Button {
                         if relay.liveStatusActive {
@@ -3008,13 +3059,13 @@ private struct RelaySettings: View {
 
             Section {
                 Button(role: .destructive) { confirmForget = true } label: {
-                    Label("Forget Android", systemImage: "link.badge.minus")
+                    Label(LocalizedStringKey(relay.usesModem ? "Forget modem" : "Forget Android"), systemImage: "link.badge.minus")
                 }
             }
         }
-        .navigationTitle("Android")
+        .navigationTitle(LocalizedStringKey(relay.usesModem ? "Modem" : "Android"))
         .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Forget this Android?", isPresented: $confirmForget, titleVisibility: .visible) {
+        .confirmationDialog(LocalizedStringKey(relay.usesModem ? "Forget this modem?" : "Forget this Android?"), isPresented: $confirmForget, titleVisibility: .visible) {
             Button("Forget and Keep Data") { relay.userForgetPhone(keepingData: true) }
             Button("Forget and Delete Data", role: .destructive) { relay.userForgetPhone(keepingData: false) }
         } message: {

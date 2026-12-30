@@ -28,6 +28,7 @@
         C04A00000000000000000014 /* ContactHistory.m in Sources */ = {isa = PBXBuildFile; fileRef = C04A00000000000000000004 /* ContactHistory.m */; settings = {COMPILER_FLAGS = "-fobjc-arc"; }; };
         AA0000000000000000000001 /* EzcallApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000011 /* EzcallApp.swift */; };
         AA0000000000000000000002 /* RelayController.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000012 /* RelayController.swift */; };
+        EF0100000000000000000002 /* ModemLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF0100000000000000000012 /* ModemLink.swift */; };
         AA0000000000000000000003 /* RelayWire.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000013 /* RelayWire.swift */; };
         AA0000000000000000000004 /* LocalData.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000014 /* LocalData.swift */; };
         AA0000000000000000000005 /* ScannerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000015 /* ScannerSheet.swift */; };
@@ -155,6 +156,7 @@
         AA0000000000000000000010 /* ezcall.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ezcall.app; sourceTree = BUILT_PRODUCTS_DIR; };
         AA0000000000000000000011 /* EzcallApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EzcallApp.swift; sourceTree = "<group>"; };
         AA0000000000000000000012 /* RelayController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayController.swift; sourceTree = "<group>"; };
+        EF0100000000000000000012 /* ModemLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModemLink.swift; sourceTree = "<group>"; };
         AA0000000000000000000013 /* RelayWire.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayWire.swift; sourceTree = "<group>"; };
         AA0000000000000000000014 /* LocalData.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalData.swift; sourceTree = "<group>"; };
         AA0000000000000000000015 /* ScannerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScannerSheet.swift; sourceTree = "<group>"; };
@@ -262,6 +264,7 @@
                 C04A00000000000000000004 /* ContactHistory.m */,
                 C04A00000000000000000005 /* ContactHistory.h */,
                 AA0000000000000000000012 /* RelayController.swift */,
+                EF0100000000000000000012 /* ModemLink.swift */,
                 AF1100000000000000000006 /* RelayPasscode.swift */,
                 C72100000000000000000002 /* PhoneToolsView.swift */,
                 EA7400000000000000000002 /* SenderTunnel.swift */,
@@ -518,6 +521,7 @@
             files = (
                 AA0000000000000000000001 /* EzcallApp.swift in Sources */,
                 AA0000000000000000000002 /* RelayController.swift in Sources */,
+                EF0100000000000000000002 /* ModemLink.swift in Sources */,
                 AF1100000000000000000001 /* RelayPasscode.swift in Sources */,
                 C72100000000000000000001 /* PhoneToolsView.swift in Sources */,
                 EA7400000000000000000001 /* SenderTunnel.swift in Sources */,
@@ -666,9 +670,9 @@
                 CLANG_ENABLE_MODULES = YES;
                 DEBUG_INFORMATION_FORMAT = dwarf;
                 ENABLE_TESTABILITY = YES;
-                CURRENT_PROJECT_VERSION = 192;
+                CURRENT_PROJECT_VERSION = 193;
                 EZCALL_BUNDLE_IDENTIFIER = app.xcall.relay;
-                MARKETING_VERSION = 1.0.6;
+                MARKETING_VERSION = 1.0.7;
                 SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
                 SWIFT_OPTIMIZATION_LEVEL = "-Onone";
             };
@@ -679,9 +683,9 @@
             buildSettings = {
                 CLANG_ENABLE_MODULES = YES;
                 DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-                CURRENT_PROJECT_VERSION = 192;
+                CURRENT_PROJECT_VERSION = 193;
                 EZCALL_BUNDLE_IDENTIFIER = app.xcall.relay;
-                MARKETING_VERSION = 1.0.6;
+                MARKETING_VERSION = 1.0.7;
                 SWIFT_COMPILATION_MODE = wholemodule;
                 VALIDATE_PRODUCT = YES;
             };

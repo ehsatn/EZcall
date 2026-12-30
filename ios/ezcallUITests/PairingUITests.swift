@@ -4,7 +4,7 @@ final class PairingUITests: XCTestCase {
     @MainActor
     func testCanDismissThePairingScannerOnTheSimulator() {
         let app = launch(language: "en")
-        XCTAssertTrue(app.staticTexts["Link Your Android"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Link a phone or modem"].waitForExistence(timeout: 10))
         app.buttons["Scan QR Code"].tap()
         XCTAssertTrue(app.navigationBars["Scan QR Code"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Camera Unavailable"].exists)
@@ -16,7 +16,7 @@ final class PairingUITests: XCTestCase {
     @MainActor
     func testPairingScreenSupportsPersianAtAnAccessibilityTextSize() {
         let app = launch(language: "fa", accessibilityText: true)
-        let caption = app.staticTexts["اتصال به گوشی اندروید"]
+        let caption = app.staticTexts["اتصال به گوشی یا مودم"]
         XCTAssertTrue(caption.waitForExistence(timeout: 10))
         let scan = app.buttons["اسکن کد QR"]
         XCTAssertTrue(scan.isHittable)

@@ -1281,7 +1281,8 @@ final class RelayController: NSObject, ObservableObject {
             peripheral = nil
             clearSession()
         }
-        if handshake == .idle && !internetConnected && shouldConnect && !isPairing {
+        if usesModem { resumeModem() }
+        if !usesModem && handshake == .idle && !internetConnected && shouldConnect && !isPairing {
             // Foregrounding should not inherit a long retry timer from background suspension.
             internetBackoff = 8
             if internet == nil && (manager?.state != .poweredOn || internetTimer != nil) {
@@ -1479,11 +1480,12 @@ final class RelayController: NSObject, ObservableObject {
     func pair(with code: String) -> Bool {
         guard vaultRead else { return false }
         guard !isPaired, !isPairing else { return false }
-        guard let secret = RelayWire.pairingSecret(code) else {
+        guard let scanned = RelayWire.pairingCode(code) else {
             feedback = "That code does not belong to ezcall."
             return false
         }
-        pendingSecret = secret
+        pendingSecret = scanned.secret
+        pendingModemHost = scanned.modemHost
         isPairing = true
         rejected.removeAll()
         feedback = nil
@@ -1500,6 +1502,7 @@ final class RelayController: NSObject, ObservableObject {
         guard isPairing else { return }
         pendingPairDeadline?.invalidate()
         pendingSecret = nil
+        pendingModemHost = nil
         isPairing = false
         rejected.removeAll()
         stopBluetooth()
@@ -3491,8 +3494,122 @@ final class RelayController: NSObject, ObservableObject {
         isPairing || (pairing != nil && !connectionPaused)
     }
 
+    private var pendingModemHost: String?
+    private var modemHost: String? { pendingModemHost ?? pairing?.modemHost }
+    var usesModem: Bool { modemHost != nil }
+    var modemMessagesAvailable: Bool { canSendSMS || sharing?.texts == true || !data.messages.isEmpty }
+    var modemAdminURL: URL? {
+        guard usesModem, handshake == .authenticated, let host = modemLink?.host,
+              RelayWire.privateIPv4(host) else { return nil }
+        return URL(string: "http://\(host)/")
+    }
+    var deviceStatusTitle: String {
+        guard usesModem else { return status.title }
+        switch status {
+        case .connected: return "Connected via modem Wi-Fi"
+        case .waiting, .searching, .connecting: return "Connecting to modem"
+        default: return status.title
+        }
+    }
+    private var modemLink: ModemLink?
+    private var modemRetry: Timer?
+    private var modemHeartbeat: Timer?
+    private var modemAttempts = 0
+    private var modemLastReply = Date.distantPast
+
+    private func startModem() {
+        guard shouldConnect, let host = modemHost, modemLink == nil, modemRetry == nil,
+              handshake == .idle else { return }
+        // Try the new Wi-Fi gateway on alternate retries if DHCP changed the modem address.
+        // Never replace a saved address until the peer has proved the pairing key.
+        var destination = host
+        if !isPairing && modemAttempts % 2 == 1 && pathMonitor.currentPath.usesInterfaceType(.wifi) {
+            for gateway in pathMonitor.currentPath.gateways {
+                if case let .hostPort(.ipv4(address), _) = gateway, RelayWire.privateIPv4(address.debugDescription) {
+                    destination = address.debugDescription
+                    break
+                }
+            }
+        }
+        guard let route = ModemLink(host: destination) else { status = .unavailable; return }
+        modemLink = route
+        status = .connecting
+        armHandshakeDeadline(12, "Join the modem Wi-Fi and allow Local Network access in Settings.")
+        route.opened = { [weak self, weak route] in
+            guard let self, let route, self.modemLink === route, self.shouldConnect else { return }
+            self.internetConnected = true
+            self.status = .authenticating
+            self.armHandshakeDeadline(12, "The secure link was interrupted.")
+            let key = P256.KeyAgreement.PrivateKey()
+            self.clientKey = key
+            self.handshake = .serverHello
+            let keys = self.pendingSecret.map { [$0] } ?? self.pushKeys
+            do {
+                try self.enqueue(RelayWire.receiverHello(Data([1]) + key.publicKey.x963Representation, keys: keys))
+            } catch { self.lostModem() }
+        }
+        route.packet = { [weak self, weak route] data, voice in
+            guard let self, let route, self.modemLink === route else { return }
+            if voice {
+                guard self.handshake == .authenticated else { throw WireError.malformed }
+                self.receiveCallAudio(data, over: .gatt)
+            } else {
+                try self.receive(data)
+                self.modemLastReply = Date()
+            }
+        }
+        route.ended = { [weak self, weak route] in
+            guard let self, let route, self.modemLink === route else { return }
+            self.lostModem()
+        }
+        route.start()
+    }
+
+    private func closeModem() {
+        modemRetry?.invalidate()
+        modemRetry = nil
+        modemHeartbeat?.invalidate()
+        modemHeartbeat = nil
+        modemLink?.close()
+        modemLink = nil
+    }
+
+    private func lostModem() {
+        guard modemLink != nil else { return }
+        closeModem()
+        internetConnected = false
+        clearSession()
+        guard shouldConnect, usesModem else { return }
+        status = .searching
+        modemAttempts = modemAttempts >= 5 ? 4 : modemAttempts + 1
+        let delay = [1.0, 2, 4, 8, 12][min(modemAttempts - 1, 4)]
+        modemRetry = after(isPairing || callReconnecting ? 1 : delay) { relay in
+            relay.modemRetry = nil
+            relay.startModem()
+        }
+    }
+
+    private func heartbeatModem() {
+        modemHeartbeat?.invalidate()
+        guard modemLink != nil, handshake == .authenticated else { return }
+        guard Date().timeIntervalSince(modemLastReply) < 35 else { lostModem(); return }
+        guard send(["type": "modem_ping"]) else { return }
+        modemHeartbeat = after(10) { $0.heartbeatModem() }
+    }
+
+    private func resumeModem() {
+        guard usesModem, shouldConnect else { return }
+        if handshake == .authenticated { heartbeatModem() }
+        if modemLink == nil {
+            modemRetry?.invalidate()
+            modemRetry = nil
+            startModem()
+        }
+    }
+
     private func prepareBluetooth() {
         guard shouldConnect else { return }
+        if usesModem { resumeModem(); return }
         if let manager {
             centralManagerDidUpdateState(manager)
         } else {
@@ -3511,7 +3628,7 @@ final class RelayController: NSObject, ObservableObject {
     private var triedInternetFirst = false
     private var linkPreference: Int { UserDefaults.standard.integer(forKey: "internetRoutePriority") }
     func routePreferenceChanged() {
-        guard routeIdle, !internetConnected, pushRings.isEmpty, pendingPushDecline == nil else { return }
+        guard !usesModem, routeIdle, !internetConnected, pushRings.isEmpty, pendingPushDecline == nil else { return }
         if internetOnly {
             manager?.stopScan()
             if let peripheral { cancelConnection(peripheral) }
@@ -3522,7 +3639,7 @@ final class RelayController: NSObject, ObservableObject {
         }
     }
 
-    private var internetOnly: Bool { linkPreference == 3 && pairing != nil && !isPairing }
+    private var internetOnly: Bool { usesModem || (linkPreference == 3 && pairing != nil && !isPairing) }
     private var routeIdle: Bool {
         shouldConnect && isPaired && !isPairing && !calls.hasOngoingCall && activeCall == nil &&
             !callReconnecting && !callAudioActive && !testing && handshake == .idle
@@ -3533,6 +3650,9 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     var internetRouteLabel: String {
+        if usesModem {
+            return status == .connected ? "Connected via modem Wi-Fi" : "Join the modem Wi-Fi and allow Local Network access in Settings."
+        }
         if handshake == .authenticated && status == .connected {
             if callAudioActive && callMedia == .wifi && !internetConnected { return "Call audio via Wi-Fi" }
             return internetConnected ? "Connected via Internet (WebRTC)" : "Connected via Bluetooth"
@@ -3544,7 +3664,7 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     var canTryInternet: Bool {
-        routeIdle && internet?.matched != true && (internet == nil || internet?.signalingOpen == true) &&
+        !usesModem && routeIdle && internet?.matched != true && (internet == nil || internet?.signalingOpen == true) &&
             InternetLink.retrySeconds == 0 && Date().timeIntervalSince(lastInternetAttempt) >= 8
     }
 
@@ -3569,11 +3689,18 @@ final class RelayController: NSObject, ObservableObject {
 
     private func networkPathChanged(_ kind: Int) {
         if kind != 0 && !pushRevocations.isEmpty { syncPushRoutes() }
-        if (kind == 1 || kind == 5) && lastPath != 1 && lastPath != 5 {
+        if !usesModem && (kind == 1 || kind == 5) && lastPath != 1 && lastPath != 5 {
             SenderTunnel.shared.recover(resetAttempts: true)
         }
         if lastPath != kind { relayRetryUntil = .distantPast }
         defer { lastPath = kind }
+        if usesModem {
+            if kind == 1 || kind == 5 {
+                if modemLink != nil && handshake != .authenticated && lastPath != nil && lastPath != kind { lostModem() }
+                resumeModem()
+            }
+            return
+        }
         guard let lastPath, kind != 0, lastPath != kind, shouldConnect, !isPairing,
               handshake == .idle, peripheral == nil, !internetConnected else { return }
         closeInternet()
@@ -3590,6 +3717,10 @@ final class RelayController: NSObject, ObservableObject {
     @Published private(set) var internetConnected = false
 
     private func scheduleInternet(urgent: Bool = false) {
+        if usesModem {
+            if urgent { resumeModem() }
+            return
+        }
         guard shouldConnect, !isPairing, pairing != nil, handshake == .idle, internet == nil else { return }
         if urgent { internetTimer?.invalidate(); internetTimer = nil }
         guard internetTimer == nil else { return }
@@ -3646,7 +3777,7 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private func startInternet() {
-        guard shouldConnect, !isPairing, pairing != nil, internet == nil, handshake == .idle else { return }
+        guard !usesModem, shouldConnect, !isPairing, pairing != nil, internet == nil, handshake == .idle else { return }
         if hubsTried == 0 && relayRetryUntil > Date() { preferredHub = 0 }
         else if hubsTried == 0, internetFailure == nil, let fastest = InternetLink.fastest { preferredHub = fastest }
         for _ in 0..<InternetLink.hubCount {
@@ -3703,6 +3834,7 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private func tryConnect(preferSavedPeer: Bool = true) {
+        if usesModem { startModem(); return }
         guard !internetConnected else { return }
         scheduleInternet()
         guard !internetOnly, let manager, manager.state == .poweredOn, shouldConnect,
@@ -3798,6 +3930,8 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private func stopBluetooth(allowCallRecovery: Bool = false) {
+        closeModem()
+        modemAttempts = 0
         internetHeadStart?.invalidate()
         internetHeadStart = nil
         triedInternetFirst = false
@@ -3852,7 +3986,7 @@ final class RelayController: NSObject, ObservableObject {
             monitorLink = false
             cancelHealthAlerts(["health-battery"])
             if isPaired && shouldConnect && !isPairing {
-                healthAlert("health-link", senderHealthText("Sender has been disconnected for two minutes. Check Bluetooth and the distance between phones."), delay: 120)
+                healthAlert("health-link", usesModem ? ezText("Join the modem Wi-Fi and allow Local Network access in Settings.") : senderHealthText("Sender has been disconnected for two minutes. Check Bluetooth and the distance between phones."), delay: 120)
             }
         }
         clearPreparedLanAudio()
@@ -4189,6 +4323,7 @@ final class RelayController: NSObject, ObservableObject {
 
     private func dropPeer(_ reason: String, rejectDuringPairing: Bool = false) {
         feedback = reason
+        if modemLink != nil { lostModem(); return }
         if internetConnected { lostInternet(); return }
         guard let peripheral, !cancellingConnection else { return }
         recordDiagnostic(.linkReset)
@@ -4221,7 +4356,7 @@ final class RelayController: NSObject, ObservableObject {
 
     private func enqueue(_ body: Data, pongID: String? = nil) throws {
         if internetConnected {
-            guard internet?.send(body) == true else { throw WireError.malformed }
+            guard (modemLink?.send(body) ?? internet?.send(body)) == true else { throw WireError.malformed }
             return
         }
         guard let peripheral, writeChannel != nil else { throw WireError.malformed }
@@ -4268,12 +4403,13 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     var canRepairVPN: Bool {
-        status == .connected && handshake == .authenticated && !connectionPaused &&
+        !usesModem && status == .connected && handshake == .authenticated && !connectionPaused &&
             !callTrafficHasPriority && !calls.audioActive && senderStatus?.vpn_allowed == true &&
             senderStatus?.vpn_tunnel == true
     }
 
     func requestVPNShare(tunnelID: String? = nil) {
+        guard !usesModem else { return }
         var list: UnsafeMutablePointer<ifaddrs>?
         if status == .connected, senderStatus?.vpn_allowed == true,
            getifaddrs(&list) == 0, let list {
@@ -4403,6 +4539,9 @@ final class RelayController: NSObject, ObservableObject {
         if await IOSUpdatePolicy.requiresUpdateForExternalAction() {
             throw SenderControlError(localizedStringResource: "Update EasyCall in the App Store to continue.")
         }
+        if usesModem && tool != .mobileNetwork {
+            throw SenderControlError(localizedStringResource: "This action is unavailable on the sending phone.")
+        }
         if tool == .hotspot {
             try await setSenderNetworkFromControl(.hotspot, enabled: requestedValue)
             return
@@ -4524,21 +4663,23 @@ final class RelayController: NSObject, ObservableObject {
 
     /// Saves the working key and the next one before `ready`, so Android can switch without locking this phone out.
     private func sendReady(used: Data, next: Data) {
-        if internetConnected {
+        if internetConnected && modemLink == nil {
             send(["type":"ready", "diagnostics":"iphone_receiver", "unpair":"1", "ping_reply":"1",
                   "call_controls":"1","audio_route_v2":"1","persistent_call":"1","call_ownership":"1",
                   "sms_tombstones":"1","call_progress":"1","call_end_ack":"1","handset_isolation":"1"])
             return
         }
-        guard vaultRead, let peripheral else { return }
-        if !isPairing, peripheral.identifier == pairing?.peripheralID,
+        let identifier = usesModem ? (pairing?.peripheralID ?? UUID()) : peripheral?.identifier
+        guard vaultRead, let identifier else { return }
+        if !usesModem, let peripheral, !isPairing, peripheral.identifier == pairing?.peripheralID,
            peripheral.identifier == compactReadyPeer, callReconnecting || !hangUpConfirmations.isEmpty {
             // This session already has fresh keys. Defer replacing the stored pairing key until a normal connection.
             send(RelayWire.compactReady)
             return
         }
         let cacheKey = pairing?.cacheKey ?? SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
-        let record = PairingRecord(secret: used, next: next, cacheKey: cacheKey, peripheralID: peripheral.identifier)
+        let record = PairingRecord(secret: used, next: next, cacheKey: cacheKey, peripheralID: identifier,
+                                   modemHost: modemLink?.host)
         do {
             try LocalVault.savePairing(record)
         } catch {
@@ -4557,6 +4698,7 @@ final class RelayController: NSObject, ObservableObject {
             isPaired = true
             isPairing = false
             pendingSecret = nil
+            pendingModemHost = nil
             pendingPairDeadline?.invalidate()
             rejected.removeAll()
             data.callsViewedAt = .now
@@ -4577,6 +4719,11 @@ final class RelayController: NSObject, ObservableObject {
         handshakeDeadline?.invalidate()
         handshakeDeadline = nil
         handshake = .authenticated
+        if modemLink != nil {
+            modemAttempts = 0
+            modemLastReply = Date()
+            modemHeartbeat = after(10) { $0.heartbeatModem() }
+        }
         if internetConnected { relayRetryUntil = .distantPast }
         triedInternetFirst = false
         internetHeadStart?.invalidate()
@@ -4602,6 +4749,7 @@ final class RelayController: NSObject, ObservableObject {
     private func handle(_ header: Header, payload: Data) throws {
         guard !acknowledgingUnpair else { return }
         switch header.type {
+        case "modem_pong" where modemLink != nil: return
         case "audio_coc_v2_offer":
             struct Offer: Decodable { let id: String; let psm: UInt16; let token: Data; let gatt_switch: Bool? }
             guard coc == nil, let peripheral, let offer = try? decoder.decode(Offer.self, from: payload),
@@ -4652,7 +4800,7 @@ final class RelayController: NSObject, ObservableObject {
                 let previousLines = senderStatus?.sim_routes?.lines
                 let vpnReturned = senderStatus?.vpn_allowed != true && update.vpn_allowed == true
                 senderStatus = update
-                SenderTunnel.shared.recover(resetAttempts: vpnReturned)
+                if !usesModem { SenderTunnel.shared.recover(resetAttempts: vpnReturned) }
                 if previousLines != update.sim_routes?.lines {
                     var ringing = managedCalls.filter { $0.value.state == .ringing }
                     if let call = activeCall, call.state == .ringing, let id = UUID(uuidString: call.id) { ringing[id] = call }
@@ -5573,6 +5721,7 @@ final class RelayController: NSObject, ObservableObject {
     private func queueBluetoothAudio(_ packet: Data, readyAt: ContinuousClock.Instant, expires: ContinuousClock.Instant) {
         guard callMedia != .wifi, callAudio?.uplink == true, callAudioActive, !muted,
               ContinuousClock.now < expires else { return }
+        if let modemLink { modemLink.send(packet, voice: true); return }
         if internetConnected { internet?.send(packet, voice: true); return }
         if pendingAudioWrites.count == 6 {
             pendingAudioWrites.removeFirst()
@@ -5596,7 +5745,7 @@ final class RelayController: NSObject, ObservableObject {
     }
 
     private func receiveCallAudio(_ packet: Data, over path: CallAudioReport.Transport) {
-        let transport: RelayLiveState.CallTransport = internetConnected ? .internet : (path == .wifi ? .wifi : .bluetooth)
+        let transport: RelayLiveState.CallTransport = usesModem ? .wifi : (internetConnected ? .internet : (path == .wifi ? .wifi : .bluetooth))
         if callReconnecting {
             guard transport == .wifi, let id = recoveryCallID, canKeepWiFiAudio(for: id) else { return }
         } else {
@@ -6655,6 +6804,17 @@ extension RelayController: @preconcurrency PKPushRegistryDelegate {
 #endif
 
     private func probeWokenLink(_ id: UUID) {
+        if let route = modemLink, handshake == .authenticated, supportsWakeProbe {
+            wakeProbe = id
+            send(type: "call_wake", id: id.uuidString.lowercased())
+            _ = after(2.5) { [weak route] relay in
+                guard let route, relay.modemLink === route, relay.wakeProbe == id,
+                      relay.pushRings.contains(id) || relay.pendingPushDecline?.id == id else { return }
+                relay.lostModem()
+                relay.resumeModem()
+            }
+            return
+        }
         guard supportsWakeProbe, let route = activeInternetLink else { return }
         wakeProbe = id
         send(type: "call_wake", id: id.uuidString.lowercased())
@@ -6713,6 +6873,7 @@ extension RelayController: @preconcurrency PKPushRegistryDelegate {
 
 extension RelayController: @preconcurrency CBCentralManagerDelegate, @preconcurrency CBPeripheralDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        guard !usesModem else { return }
         defer { publishRelayStatus() }
         guard shouldConnect else {
             if central.state == .poweredOn { central.stopScan() }
