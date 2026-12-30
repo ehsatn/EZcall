@@ -82,7 +82,27 @@ enum RelayWire {
     }
 
     static func pairingSecret(_ input: String) -> Data? {
-        let token = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        pairingCode(input)?.secret
+    }
+
+    static func privateIPv4(_ host: String) -> Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        let bytes = parts.compactMap { UInt8($0) }
+        guard bytes.count == 4, bytes.map({ String($0) }).joined(separator: ".") == host else { return false }
+        return bytes[0] == 10 || (bytes[0] == 172 && (16...31).contains(bytes[1])) ||
+            (bytes[0] == 192 && bytes[1] == 168)
+    }
+
+    static func pairingCode(_ input: String) -> (secret: Data, modemHost: String?)? {
+        var token = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        var host: String?
+        let prefix = "ezmodem:1:"
+        if token.hasPrefix(prefix) {
+            let fields = token.dropFirst(prefix.count).split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            guard fields.count == 2, privateIPv4(String(fields[0])) else { return nil }
+            host = String(fields[0])
+            token = String(fields[1])
+        }
         guard token.hasPrefix(codePrefix) else { return nil }
         let code = String(token.dropFirst(codePrefix.count))
         guard code.utf8.count == 43,
@@ -101,7 +121,14 @@ enum RelayWire {
                   .replacingOccurrences(of: "/", with: "_")
                   .replacingOccurrences(of: "=", with: "") == code
         else { return nil }
-        return key
+        return (key, host)
+    }
+
+    static func modemHeader(_ data: Data) throws -> (voice: Bool, count: Int) {
+        guard data.count == 5, let kind = data.first, kind <= 1 else { throw WireError.malformed }
+        let count = data.dropFirst().reduce(0) { ($0 << 8) | Int($1) }
+        guard (1...(kind == 1 ? 1100 : limit)).contains(count) else { throw WireError.malformed }
+        return (kind == 1, count)
     }
 
     static func receiverHello(_ request: Data, keys: [Data]) throws -> Data {

@@ -117,6 +117,17 @@ struct WireCheck {
         var fresh = try SecureLink(secret: secret, clientKey: client, response: response)
         try reject("tampered GCM tag") { _ = try fresh.open(corrupted) }
         try reject("invalid frame size") { _ = try reader.read(Data([0, 1, 0, 1])) }
+        let modem = RelayWire.pairingCode("ezmodem:1:192.168.10.1:" + vector.qr)
+        try check(modem?.secret == secret && modem?.modemHost == "192.168.10.1", "Modem QR")
+        try check(saved.modemHost == nil && RelayWire.pairingCode(vector.qr)?.modemHost == nil, "Existing pairing")
+        for host in ["localhost", "127.0.0.1", "8.8.8.8", "192.168.01.1", "172.32.0.1", "10.0.0.256", "10.0.0.1:80"] {
+            try check(RelayWire.pairingSecret("ezmodem:1:" + host + ":" + vector.qr) == nil, "Reject invalid modem address")
+        }
+        let header = try RelayWire.modemHeader(Data([0,0,0,0,2]))
+        try check(header.count == 2 && !header.voice, "Modem frame")
+        for invalid in [[1,0,0,4,77], [0,0,1,0,1], [2,0,0,0,1], [0,0,0,0,0]] as [[UInt8]] {
+            try check((try? RelayWire.modemHeader(Data(invalid))) == nil, "Invalid modem frame")
+        }
         try check(RelayWire.pairingSecret(vector.qr + "=") == nil, "QR parser enforces canonical Base64URL")
 
         let audioKey = try hex(vector.audioKey)

@@ -848,6 +848,8 @@ struct PairingRecord: Codable, Sendable {
     let next: Data?
     let cacheKey: Data
     let peripheralID: UUID
+    // A missing address decodes as the original Bluetooth/WebRTC pairing.
+    var modemHost: String? = nil
 }
 
 struct PendingSMSRequest: Codable, Sendable {
