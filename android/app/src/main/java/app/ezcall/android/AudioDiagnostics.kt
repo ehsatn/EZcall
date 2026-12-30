@@ -7,7 +7,8 @@ internal object AudioDiagnostics {
     val localLevels = setOf("downlink_voiced_ms", "rx_raw_peak_rms", "rx_sent_peak_rms",
         "tx_input_peak_rms", "tx_output_peak_rms", "echo_suppressed_ms")
     private val localFlags = setOf("root_process", "port_permission", "rx_matched", "tx_matched", "capture_silenced")
-    private val localFields = localLevels + localFlags + setOf("rx_ports", "tx_ports", "input_type", "end_mode", "recorder_source")
+    private val localFields = localLevels + localFlags + setOf("rx_ports", "tx_ports", "input_type", "end_mode",
+        "recorder_source", "a32_probe", "a22_probe")
     fun forUpload(attempt: Map<String, Any>) = attempt - localFields
     const val RECENT_ATTEMPTS = 8
 
@@ -43,6 +44,7 @@ internal object AudioDiagnostics {
             "stall" -> value.takeIf(stalls::contains)
             "direct" -> value.takeIf(directValues::contains)
             "uplink_check" -> value.takeIf { it == "reached" || it == "unknown" }
+            "a32_probe", "a22_probe" -> value.takeIf { it in setOf("raw_tx", "late_tx", "policy", "ambiguous", "unreported", "wrong_output") }
             "recorder_source" -> value.takeIf { it == "mixed" || it == "downlink" || it == "unavailable" }
             "sim_path" -> value.takeIf { name -> SimPath.entries.any { it.name.lowercase() == name } }
             "handset_method" -> value.takeIf { name -> HandsetMethod.entries.any { it.name.lowercase() == name } }

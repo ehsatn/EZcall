@@ -1,0 +1,13 @@
+<resources>
+    <string name="digits_title">Persian number recognition</string>
+    <string name="digits_hint">Download the 30.5 MB speech model for the Pezhvak number test? Allow 95 MB of free space for installation. Recognition works offline after setup. Your voice stays on this device during recognition.</string>
+    <string name="digits_download">Download</string>
+    <string name="digits_start">Connecting…</string>
+    <string name="digits_progress">Downloading speech model · %1$d%%</string>
+    <string name="digits_check">Checking and installing the model…</string>
+    <string name="digits_failed">Could not install the speech model. Check your connection and free space, then retry. An interrupted download can resume.</string>
+    <string name="digits_retry">Retry</string>
+    <string name="digits_remove">Remove speech model</string>
+    <string name="digits_remove_hint">Remove the Persian speech model and any partial download? The next Pezhvak number test will need an internet connection.</string>
+    <string name="digits_remove_failed">Could not remove the speech model.</string>
+</resources>

@@ -22,6 +22,10 @@ internal enum class SenderFirmware(
     STANDARD,
     GALAXY_A05_NORMAL_AUDIO("SM-A055F" to "A055FXXUJDZJ1", automaticNormalOnly = true,
         normalUplinkExtraFrames = 3, keepNormalMic = true),
+    // DZL1 showed burst losses and a CoC write timeout. Keep full handset isolation
+    // while comparing modem outputs against the unconfirmed 48 kHz system uplink.
+    GALAXY_A05_DZL1_AUDIO("SM-A055F" to "A055FXXSKDZL1", automaticNormalOnly = true,
+        normalUplinkExtraFrames = 3, pairCocDownlink = false),
     // shortcut: validate call-start stability and CoC downlink cadence before extending these settings to another build.
     GALAXY_A17_CALL_DISCOVERY("SM-A175F" to "A175FXXU7DZJ7", "SM-A175F" to "A175FXXU7DZJ7_OXM7DZJ7",
         // Start early on builds with observed losses 1–1.5 s after authentication.
@@ -46,6 +50,7 @@ internal enum class SenderFirmware(
     GALAXY_A25_AUDIO("SM-A256E" to "A256EXXSEFZK5",
         initialIphoneLinkDelayMs = AdaptiveLinkTiming.FAST_MS, normalUplinkExtraFrames = 3),
     REDMI_OCEAN_AUDIO("2303CRA44A" to "OS2.0.215.0.VHZMIXM"),
+    NOKIA_61_PL2_AUDIO("Nokia 6.1" to "bb9b385075"),
     SAMSUNG_PSTN_INTERCEPTION_CHECK(
         "SM-A217F" to "8566166a23", "SM-A325F" to "A325FXXSCDYB2", "SM-A515F" to "A515FXXU8HWI1",
         "SM-A037F" to "A037FXXS8CYE2", "SM-A042F" to "A042FXXSIEZK6", "SM-N770F" to "N770FXXS9HXA3",
@@ -72,7 +77,8 @@ internal enum class SenderFirmware(
 
     val supportsLiveTest get() = this == NOTHING_PHONE_2A_CALIBRATION || this == NOTHING_PHONE_2A_BLE ||
         this == GALAXY_A73_AUDIO || this == GALAXY_A14_AUDIO || this == XIAOMI_MI_10T_PRO_AUDIO ||
-        this == REDMI_OCEAN_AUDIO || this == GALAXY_A71_AUDIO
+        this == REDMI_OCEAN_AUDIO || this == GALAXY_A71_AUDIO || this == NOKIA_61_PL2_AUDIO ||
+        this == GALAXY_A05_DZL1_AUDIO
 
     fun calibrationPaths(preference: CallMediaPreference, paths: List<CallMedia>, live: Boolean, guided: Boolean): List<CallMedia> {
         val ordered = (listOfNotNull(calibrationMedia(preference, paths, live || guided)) + paths).distinct()
@@ -91,7 +97,8 @@ internal enum class SenderFirmware(
         this == GALAXY_A14_AUDIO && !internet && !testing && saved != null && saved.normal && !saved.internet &&
             saved.media != CallMedia.WIFI && saved.sim == SimPath.SYSTEM && saved.method == HandsetMethod.LOW
 
-    val supportsLiveMicTrial get() = this == NOTHING_PHONE_2A_CALIBRATION || this == XIAOMI_MI_10T_PRO_AUDIO
+    val supportsLiveMicTrial get() = this == NOTHING_PHONE_2A_CALIBRATION || this == XIAOMI_MI_10T_PRO_AUDIO ||
+        this == NOKIA_61_PL2_AUDIO
     val supportsLiveMinimumVolume get() = this == NOTHING_PHONE_2A_CALIBRATION || this == GALAXY_A14_AUDIO ||
         this == REDMI_OCEAN_AUDIO
 
@@ -99,10 +106,12 @@ internal enum class SenderFirmware(
     // Keep the system recorder and normal call mode on both paths.
     fun supportsAndroid13Tx(sdk: Int) = this == GALAXY_A71_AUDIO && sdk == 33
 
+    fun supportsAndroid15Tx(sdk: Int) = sdk == 35 && (this == NOKIA_61_PL2_AUDIO || this == GALAXY_A05_DZL1_AUDIO)
+
     fun supportsPath(sim: SimPath, sdk: Int): Boolean = when (sim) {
-        SimPath.TX_48 -> supportsAndroid13Tx(sdk)
+        SimPath.TX_48 -> supportsAndroid13Tx(sdk) || supportsAndroid15Tx(sdk)
         SimPath.TX_8 -> supportsAndroid13Tx(sdk) || supportsPath(SimPath.TX_16, sdk)
-        SimPath.TX_16 -> this == REDMI_OCEAN_AUDIO && sdk >= 34
+        SimPath.TX_16 -> (this == REDMI_OCEAN_AUDIO && sdk >= 34) || supportsAndroid15Tx(sdk)
         SimPath.CALL_RX -> (this == NOTHING_PHONE_2A_CALIBRATION || this == GALAXY_A14_AUDIO ||
             this == REDMI_OCEAN_AUDIO) && sdk >= 34
         else -> true

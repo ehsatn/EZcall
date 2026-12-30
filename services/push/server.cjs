@@ -2,6 +2,7 @@
 
 const {createHash, createHmac, createPrivateKey, KeyObject, randomBytes, randomUUID, sign} = require('node:crypto');
 const {readFileSync} = require('node:fs');
+const {modelPath, modelHandler} = require('./model.cjs');
 const http = require('node:http');
 const http2 = require('node:http2');
 const {DatabaseSync} = require('node:sqlite');
@@ -226,12 +227,14 @@ function pushServer(database, deliver, clock = Date.now, reportReadKeyHash, opti
         return res.writeHead(reply.status === 200 ? 204 : 502).end();
     }
 
+    const sendModel = modelHandler(config.modelFile, config.trustProxy, clock);
     const server = http.createServer(async (req, res) => {
         res.setHeader('Cache-Control', 'no-store');
         if (req.method === 'GET' && req.url === '/health') {
             try { health.get(); } catch { return res.writeHead(503).end('database unavailable'); }
             return res.writeHead(200).end('ok');
         }
+        if (req.url === modelPath) return sendModel(req, res);
         const client = clientKey(req, config.trustProxy);
         if (req.url === '/v1/reports' || req.url.startsWith('/v1/reports?')) {
             if (!reports) return res.writeHead(503).end();

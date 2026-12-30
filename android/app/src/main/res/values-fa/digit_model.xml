@@ -1,0 +1,13 @@
+<resources>
+    <string name="digits_title">تشخیص اعداد فارسی</string>
+    <string name="digits_hint">برای آزمایش عددی پژواک، مدل تشخیص گفتار فارسی با حجم ۳۰٫۵ مگابایت دانلود شود؟ نصب به ۹۵ مگابایت فضای خالی نیاز دارد. پس از نصب، تشخیص گفتار روی همین گوشی و بدون اینترنت انجام می‌شود.</string>
+    <string name="digits_download">دانلود</string>
+    <string name="digits_start">در حال اتصال…</string>
+    <string name="digits_progress">دانلود مدل گفتار · %1$d٪</string>
+    <string name="digits_check">در حال بررسی و نصب مدل…</string>
+    <string name="digits_failed">نصب مدل انجام نشد. اینترنت و فضای خالی گوشی را بررسی کنید و دوباره تلاش کنید. دانلود نیمه‌کاره قابل ادامه است.</string>
+    <string name="digits_retry">تلاش دوباره</string>
+    <string name="digits_remove">حذف مدل گفتار</string>
+    <string name="digits_remove_hint">مدل تشخیص گفتار و فایل دانلود نیمه‌کاره حذف شوند؟ برای آزمایش عددی بعدی پژواک به اینترنت نیاز دارید.</string>
+    <string name="digits_remove_failed">حذف مدل گفتار انجام نشد.</string>
+</resources>

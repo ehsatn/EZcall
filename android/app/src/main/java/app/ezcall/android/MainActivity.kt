@@ -805,6 +805,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        modelDownload?.dismiss()
+        modelDownload = null
         stopReconnectSpin()
         if (RelayState.listener == ::render) RelayState.listener = null
         RelayState.callAudioListeners.remove(callAudioNavigation)
@@ -1457,6 +1459,29 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun confirmSmsWrite(inbox: SenderSmsInbox, title: Int, message: Int, grant: (Boolean) -> Unit) {
+        val root = CallAudio.Setup.offersRoot()
+        val other = inbox.canTryWirelessAccess() || ShizukuAudioLauncher.authorized()
+        if (!root && !other) {
+            ModalSheetBuilder(this).setMessage(R.string.s_remote_sms_delete_setup)
+                .setNegativeButton(R.string.ez_cancel, null)
+                .setPositiveButton(R.string.s_pair_wireless) { _, _ -> showWirelessInstructions() }
+                .show()
+            renderSharing()
+            return
+        }
+        val sheet = ModalSheetBuilder(this).setTitle(title).setMessage(message)
+            .setNegativeButton(android.R.string.cancel) { _, _ -> renderSharing() }
+        if (other) {
+            sheet.setPositiveButton(android.R.string.ok) { _, _ -> grant(false) }
+            if (root) sheet.setNeutralButton(R.string.s_audio_root_name) { _, _ -> grant(true) }
+        } else {
+            sheet.setPositiveButton(R.string.s_audio_root_name) { _, _ -> grant(true) }
+            sheet.setNeutralButton(R.string.s_pair_wireless) { _, _ -> showWirelessInstructions() }
+        }
+        sheet.show().setOnCancelListener { renderSharing() }
+    }
+
     private fun allowRemoteSmsRead(enabled: Boolean) {
         if (smsAccessGrantInFlight) return
         if (!enabled) {
@@ -1475,26 +1500,16 @@ class MainActivity : AppCompatActivity() {
             refreshSharing()
             return
         }
-        if (!inbox.canTryWirelessAccess() && !ShizukuAudioLauncher.authorized()) {
-            ModalSheetBuilder(this).setMessage(R.string.s_remote_sms_delete_setup)
-                .setNegativeButton(R.string.ez_cancel, null)
-                .setPositiveButton(R.string.s_pair_wireless) { _, _ -> showWirelessInstructions() }
-                .show()
-            renderSharing()
-            return
+        confirmSmsWrite(inbox, R.string.s_remote_sms_read, R.string.s_remote_sms_read_confirm) { root ->
+            grantRemoteSmsRead(root = root)
         }
-        ModalSheetBuilder(this).setTitle(R.string.s_remote_sms_read)
-            .setMessage(R.string.s_remote_sms_read_confirm)
-            .setNegativeButton(android.R.string.cancel) { _, _ -> renderSharing() }
-            .setPositiveButton(android.R.string.ok) { _, _ -> grantRemoteSmsRead() }
-            .show().setOnCancelListener { renderSharing() }
     }
 
-    private fun grantRemoteSmsRead(port: Int? = null) {
+    private fun grantRemoteSmsRead(port: Int? = null, root: Boolean = false) {
         if (smsAccessGrantInFlight || !Feature.SMS.active(this)) return
         val context = applicationContext
         SenderTasks.smsRead.start {
-            val result = runCatching { SenderSmsInbox(context).requestWriteAccess(port) }.getOrDefault(SmsDeleteGrant.DENIED)
+            val result = runCatching { SenderSmsInbox(context).requestWriteAccess(port, root) }.getOrDefault(SmsDeleteGrant.DENIED)
             if (result == SmsDeleteGrant.GRANTED) SenderSmsInbox.allowReadState(context, true)
             result
         }
@@ -1519,26 +1534,16 @@ class MainActivity : AppCompatActivity() {
             refreshSharing()
             return
         }
-        if (!inbox.canTryWirelessAccess() && !ShizukuAudioLauncher.authorized()) {
-            ModalSheetBuilder(this).setMessage(R.string.s_remote_sms_delete_setup)
-                .setNegativeButton(R.string.ez_cancel, null)
-                .setPositiveButton(R.string.s_pair_wireless) { _, _ -> showWirelessInstructions() }
-                .show()
-            renderSharing()
-            return
+        confirmSmsWrite(inbox, R.string.s_remote_sms_delete, R.string.s_remote_sms_delete_confirm) { root ->
+            grantRemoteSmsDeletion(root = root)
         }
-        ModalSheetBuilder(this).setTitle(R.string.s_remote_sms_delete)
-            .setMessage(R.string.s_remote_sms_delete_confirm)
-            .setNegativeButton(android.R.string.cancel) { _, _ -> renderSharing() }
-            .setPositiveButton(android.R.string.ok) { _, _ -> grantRemoteSmsDeletion() }
-            .show().setOnCancelListener { renderSharing() }
     }
 
-    private fun grantRemoteSmsDeletion(port: Int? = null) {
+    private fun grantRemoteSmsDeletion(port: Int? = null, root: Boolean = false) {
         if (smsAccessGrantInFlight || !Feature.SMS.active(this)) return
         val context = applicationContext
         SenderTasks.smsDeletion.start {
-            val result = runCatching { SenderSmsInbox(context).requestDeleteAccess(port) }.getOrDefault(SmsDeleteGrant.DENIED)
+            val result = runCatching { SenderSmsInbox(context).requestWriteAccess(port, root) }.getOrDefault(SmsDeleteGrant.DENIED)
             SenderSmsInbox.allowDeletion(context, result == SmsDeleteGrant.GRANTED)
             result
         }
@@ -1549,7 +1554,7 @@ class MainActivity : AppCompatActivity() {
         SenderTasks.smsDeletion.takeOutcome()?.let { outcome ->
             when (outcome.getOrDefault(SmsDeleteGrant.DENIED)) {
                 SmsDeleteGrant.GRANTED -> RelayState.refreshSharing?.invoke()
-                SmsDeleteGrant.NEEDS_CONNECT_PORT -> showConnectPort(::grantRemoteSmsDeletion)
+                SmsDeleteGrant.NEEDS_CONNECT_PORT -> showConnectPort { grantRemoteSmsDeletion(it) }
                 SmsDeleteGrant.WIRELESS_UNAVAILABLE -> alert(getString(R.string.s_remote_sms_delete_connect_failed))
                 SmsDeleteGrant.DENIED -> alert(getString(R.string.s_remote_sms_delete_unavailable))
             }
@@ -1557,7 +1562,7 @@ class MainActivity : AppCompatActivity() {
         SenderTasks.smsRead.takeOutcome()?.let { outcome ->
             when (outcome.getOrDefault(SmsDeleteGrant.DENIED)) {
                 SmsDeleteGrant.GRANTED -> RelayState.refreshSharing?.invoke()
-                SmsDeleteGrant.NEEDS_CONNECT_PORT -> showConnectPort(::grantRemoteSmsRead)
+                SmsDeleteGrant.NEEDS_CONNECT_PORT -> showConnectPort { grantRemoteSmsRead(it) }
                 SmsDeleteGrant.WIRELESS_UNAVAILABLE -> alert(getString(R.string.s_remote_sms_delete_connect_failed))
                 SmsDeleteGrant.DENIED -> alert(getString(R.string.s_remote_sms_read_unavailable))
             }
@@ -2195,15 +2200,16 @@ class MainActivity : AppCompatActivity() {
             calibrationMessage(phase, ready)?.let {
                 panel.addView(secondaryText(getString(it)), space(top = 8))
             }
-            val canStart = ready && RelayState.pezhvak.firstOrNull()?.running != true
+            val canStart = ready && !removingModel && RelayState.pezhvak.firstOrNull()?.running != true
             val firmware = SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL)
-            if (Build.VERSION.SDK_INT >= 33)
+            val samsungRecorder = Samsung13Recorder.selected(this)
+            if (Build.VERSION.SDK_INT >= 33 && !samsungRecorder)
                 panel.addView(secondaryText(getString(R.string.s_test_minimum_warning)), space(top = 12))
-            if ((supportsHandsetAudioIsolation() || firmware.supportsAndroid13Tx(Build.VERSION.SDK_INT)) && firmware.supportsLiveTest) {
+            if (samsungRecorder || ((supportsHandsetAudioIsolation() || firmware.supportsAndroid13Tx(Build.VERSION.SDK_INT)) && firmware.supportsLiveTest)) {
                 panel.addView(actionButton(getString(R.string.s_live_conversation)) {
                     armAudioCalibration(liveConversation = true)
                 }.apply { isEnabled = canStart }, space(top = 16))
-                panel.addView(secondaryText(getString(if (firmware.supportsPath(SimPath.CALL_RX, Build.VERSION.SDK_INT))
+                panel.addView(secondaryText(getString(if (samsungRecorder || firmware.supportsPath(SimPath.CALL_RX, Build.VERSION.SDK_INT))
                     R.string.s_live_mix_hint else R.string.s_live_hint)), space(top = 8))
                 if (firmware.supportsLiveMinimumVolume) {
                     panel.addView(outlineButton(getString(R.string.s_live_low)) {
@@ -2239,6 +2245,10 @@ class MainActivity : AppCompatActivity() {
                 panel.addView(outlineButton(getString(R.string.s_test_minimum_volume)) {
                     armAudioCalibration(minimumVolume = true)
                 }.apply { isEnabled = canStart }, space(top = 8))
+            }
+            if (PersianDigits.hasFiles(this)) {
+                panel.addView(textButton(getString(R.string.digits_remove)) { removeDigitModel() }
+                    .apply { isEnabled = !removingModel }, space(top = 8))
             }
             panel.addView(textButton(getString(R.string.s_report_save)) { offerReportFile() }
                 .apply { isEnabled = !connectionReporting }, space(top = 8))
@@ -3197,6 +3207,75 @@ class MainActivity : AppCompatActivity() {
         if (detail == Detail.GUIDE) renderPage() else showDetail(Detail.GUIDE)
     }
 
+    private var modelDownload: ModalSheetDialog? = null
+    private var removingModel = false
+
+    private fun refreshDigitModel() {
+        shownAudio = null
+        shownGuideTest = null
+        renderAudio()
+    }
+
+    private fun removeDigitModel() {
+        ModalSheetBuilder(this).setTitle(R.string.digits_remove).setMessage(R.string.digits_remove_hint)
+            .setNegativeButton(R.string.ez_cancel, null)
+            .setDestructiveButton(R.string.digits_remove) { _, _ ->
+                if (RelayState.calibration.running || RelayState.calibration.phase == CallAudioCalibration.Phase.WAITING)
+                    return@setDestructiveButton
+                removingModel = true
+                refreshDigitModel()
+                PersianDigits.remove(applicationContext) { success ->
+                    runOnUiThread {
+                        removingModel = false
+                        if (!isDestroyed && !isFinishing) {
+                            refreshDigitModel()
+                            if (!success) alert(getString(R.string.digits_remove_failed))
+                        }
+                    }
+                }
+            }.show()
+    }
+
+    private fun downloadDigitModel(ready: () -> Unit) {
+        if (modelDownload != null) return
+        val bar = LinearProgressIndicator(this).apply { max = 100 }
+        val label = body(getString(R.string.digits_start))
+        val dialog = ModalSheetBuilder(this).setTitle(R.string.digits_title).setView(stack().apply {
+            addView(label, space())
+            addView(bar, space(top = 16))
+        }).setNegativeButton(R.string.ez_cancel, null).create()
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean()
+        modelDownload = dialog
+        dialog.setOnDismissListener {
+            cancelled.set(true)
+            if (modelDownload === dialog) {
+                modelDownload = null
+                if (!isDestroyed && !isFinishing) refreshDigitModel()
+            }
+        }
+        dialog.show()
+        PersianDigits.install(applicationContext, progress = { percent ->
+            runOnUiThread {
+                if (dialog.isShowing && modelDownload === dialog) {
+                    bar.progress = percent
+                    label.text = if (percent == 100) getString(R.string.digits_check)
+                        else getString(R.string.digits_progress, percent)
+                }
+            }
+        }, cancelled = cancelled::get) { success ->
+            runOnUiThread {
+                if (modelDownload !== dialog || !dialog.isShowing || isFinishing || isDestroyed) return@runOnUiThread
+                modelDownload = null
+                dialog.dismiss()
+                refreshDigitModel()
+                if (success) ready()
+                else ModalSheetBuilder(this).setTitle(R.string.digits_title).setMessage(R.string.digits_failed)
+                    .setNegativeButton(R.string.ez_cancel, null)
+                    .setPositiveButton(R.string.digits_retry) { _, _ -> downloadDigitModel(ready) }.show()
+            }
+        }
+    }
+
     private fun armAudioCalibration(minimumVolume: Boolean = false, micTrial: Boolean = false,
                                     liveConversation: Boolean = false) {
         if (runCatching { getSystemService(TelecomManager::class.java).isInCall }.getOrDefault(true)) {
@@ -3205,6 +3284,19 @@ class MainActivity : AppCompatActivity() {
             return
         }
         fun start(receiver: String?) {
+            if (!liveConversation && receiver != null && !PersianDigits.installed(this)) {
+                ModalSheetBuilder(this).setTitle(R.string.digits_title).setMessage(R.string.digits_hint)
+                    .setNegativeButton(R.string.ez_cancel, null)
+                    .setPositiveButton(R.string.digits_download) { _, _ ->
+                        downloadDigitModel {
+                            if (runCatching { getSystemService(TelecomManager::class.java).isInCall }.getOrDefault(true)) {
+                                alert(getString(R.string.s_real_audio_end_first))
+                            } else if (!RelayState.calibration.running &&
+                                RelayState.calibration.phase != CallAudioCalibration.Phase.WAITING) start(receiver)
+                        }
+                    }.show()
+                return
+            }
             RelayService.armAudioCalibration(receiver, micTrial = micTrial, minimumVolume = minimumVolume,
                 liveConversation = liveConversation)
             scroll.smoothScrollTo(0, 0)
