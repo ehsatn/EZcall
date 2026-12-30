@@ -27,6 +27,13 @@ internal object DeviceProfile {
     const val SCHEMA = 1
     const val PROBE_ACTION = "app.ezcall.android.PROBE"
 
+    fun reportFileName(model: String, time: java.time.LocalDateTime = java.time.LocalDateTime.now()): String {
+        val safeModel = model.replace(Regex("[^\\p{L}\\p{N}_+-]+"), "-").take(64).trim('-', '_', '+')
+            .ifEmpty { "Android" }
+        val stamp = time.format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", java.util.Locale.ROOT))
+        return "$safeModel-EZcall-$stamp.json"
+    }
+
     enum class Support { READY, NEEDS_SETUP, UNSUPPORTED, UNKNOWN }
 
     data class Verdict(val support: Support, val reason: String) {
@@ -43,7 +50,10 @@ internal object DeviceProfile {
 
     fun callAudioSupport(sdk: Int, telephony: Boolean, method: String?, interceptable: Boolean?) = when {
         !telephony -> Verdict(Support.UNSUPPORTED, "no telephony")
-        !supportsPstnCallAudio(sdk) -> Verdict(Support.UNSUPPORTED, "SIM call audio needs Android 13 or later")
+        !supportsPstnCallAudio(sdk) -> Verdict(Support.UNSUPPORTED, "SIM call audio needs a compatible Android version")
+        legacyRecorderSdk(sdk) && method == null -> Verdict(Support.NEEDS_SETUP, "select a call audio setup method")
+        android12Audio(sdk) && method == "ROOT" -> Verdict(Support.UNKNOWN, "test both telephony ports during a SIM call")
+        legacyRecorderSdk(sdk) -> Verdict(Support.UNKNOWN, "test the call recorder and telephony output during a SIM call")
         sdk == 27 && method != "ROOT" -> Verdict(Support.NEEDS_SETUP, "Hanofer 5300 call audio requires root")
         method == null -> Verdict(Support.NEEDS_SETUP, "no call audio setup method")
         interceptable == null -> Verdict(Support.NEEDS_SETUP, "start call audio to check the firmware")
@@ -71,6 +81,11 @@ internal object DeviceProfile {
     fun interceptable(component: String?): Boolean? =
         component?.let { Regex("""Interceptable: (true|false)""").find(it)?.groupValues?.get(1)?.toBooleanStrict() }
 
+    // Wireless pairing can be used for network features even when SIM audio is unavailable.
+    // The upload schema accepts only the original setup states.
+    internal fun audioSetupForReport(setup: Map<String, Any>, localFile: Boolean, sdk: Int): Map<String, Any> =
+        if (localFile && !supportsPstnCallAudio(sdk)) setup + ("state" to "unsupported_android") else setup
+
     /** Profile, journal summary and recent events as one JSON object. [component] is the call audio component's text. */
     fun probe(context: Context, component: String?): String {
         val allEntries = ConnectionJournal.entries(context)
@@ -83,7 +98,7 @@ internal object DeviceProfile {
             "journal" to summary(stats),
             "recent_events" to entries.takeLast(40).map { ConnectionJournal.encode(it).replace('\t', ' ') },
             "call_audio_component" to component,
-            "audio_setup" to AudioSetupDiagnostics.collect(context, component),
+            "audio_setup" to audioSetupForReport(AudioSetupDiagnostics.collect(context, component), true, Build.VERSION.SDK_INT),
             "audio_tests" to ConnectionJournal.reportCalibration(allEntries),
             "audio_attempts" to ConnectionJournal.reportAudioAttempts(allEntries, allEntries.firstOrNull()?.at)
         ))
@@ -105,7 +120,7 @@ internal object DeviceProfile {
         val journal = summary(ConnectionJournal.summarize(entries)) -
             listOf("since", "drop_reasons", "audio_failures")
         val since = allEntries.firstOrNull()?.at
-        val events = ConnectionJournal.reportEvents(entries, since)
+        val events = ConnectionJournal.reportEvents(entries, since, localFile)
         val audio = ConnectionJournal.reportEvents(entries.filter { it.code in ConnectionJournal.audioCodes }, since, localFile)
         val report = linkedMapOf(
             "schema" to SCHEMA,
@@ -121,13 +136,13 @@ internal object DeviceProfile {
             "audio_details" to audio
         )
         if (localFile && ends.isNotEmpty()) report["call_end_events"] = ConnectionJournal.reportEvents(ends.takeLast(6), since)
-        report["audio_setup"] = AudioSetupDiagnostics.collect(context, component)
+        report["audio_setup"] = audioSetupForReport(AudioSetupDiagnostics.collect(context, component), localFile, Build.VERSION.SDK_INT)
         AudioDiagnostics.component(component)?.let { report["audio_component"] = it }
         val actions = if (localFile) timeline.filter { it.code == ConnectionJournal.Code.LIVE_TEST_ACTION } else emptyList()
         if (actions.isNotEmpty()) report["live_test_actions"] = ConnectionJournal.reportEvents(actions.takeLast(20), since)
         val attempts = if (localFile && actions.isNotEmpty()) ConnectionJournal.reportAudioAttempts(allEntries, since, limit = 16)
             else if (localFile) ConnectionJournal.reportAudioAttempts(allEntries, since)
-            else ConnectionJournal.reportAudioAttempts(allEntries, since).map { it - AudioDiagnostics.localLevels }
+            else ConnectionJournal.reportAudioAttempts(allEntries, since).map(AudioDiagnostics::forUpload)
         if (attempts.isNotEmpty()) report["audio_attempts"] = attempts
         val probes = ConnectionJournal.reportCalibration(allEntries)
         if (probes.isNotEmpty()) report["audio_tests"] = probes

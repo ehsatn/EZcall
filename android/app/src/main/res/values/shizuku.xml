@@ -18,7 +18,10 @@
     <string name="s_audio_shizuku_unsupported">Call audio requires Shizuku 13 or later running in root or Android debugging mode.</string>
     <string name="s_audio_shizuku_denied">Allow ezcall under Authorized applications in Shizuku, then try again.</string>
     <string name="s_audio_shizuku_failed">Couldn’t start call audio through Shizuku. Check that Shizuku is running and ezcall is authorized.</string>
+    <string name="s_android12_root_test">Experimental on Android 12. Allow ezcall in your root manager, then run Pezhvak during a SIM call. Both call audio ports and handset mute must work. Test in private.</string>
     <string name="s_audio_root_name">Direct root</string>
     <string name="s_audio_root_detail">Allow ezcall in your root manager to start call audio without Shizuku or Android debugging.</string>
     <string name="s_audio_root_failed">Couldn’t start call audio with root. Check the permission in your root manager or choose Shizuku, Wireless debugging, or USB.</string>
+    <string name="s_recorder_name">Call recorder test</string>
+    <string name="s_recorder_test">Experimental on Android 11–12. Run Pezhvak during a private SIM call. This needs call recorder access, a dedicated SIM output and verified handset mute. On Android 12, Root uses both SIM ports instead.</string>
 </resources>

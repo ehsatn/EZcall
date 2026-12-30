@@ -233,9 +233,55 @@ class CallAudioTest {
         assertFalse(clock.isStalled(720_720L))
     }
 
-    @Test fun cellularAudioRelayRequiresAtLeastAndroid13OnTheSender() {
-        assertFalse(supportsPstnCallAudio(31))
-        assertFalse(supportsPstnCallAudio(32))
+    @Test fun android12RootUsesOnlyTheTwoIsolatedModemPorts() {
+        for (sdk in 31..32) {
+            assertTrue(supportsPstnCallAudio(sdk))
+        }
+        assertTrue(supportsPstnCallAudio(30))
+        val normal = AudioBridge.CallStart(AudioBridge.MODE_IN_CALL, false, false)
+        val direct = checkNotNull(normal.android12Direct(0))
+        assertEquals(SimPath.BOTH, direct.sim)
+        assertTrue(direct.isolateHandset)
+        assertEquals(HandsetMethod.MUTE, direct.method)
+        assertEquals(direct, AudioBridge.CallStart.decode(direct.encode()))
+        assertNull(normal.android12Direct(2000))
+        assertNull(normal.android12Direct(10001))
+        assertNull(normal.copy(micTrial = true).android12Direct(0))
+        assertNull(normal.copy(mode = AudioBridge.MODE_REDIRECT).android12Direct(0))
+        assertNull(normal.copy(method = HandsetMethod.LOW).android12Direct(0))
+        assertNull(normal.copy(method = HandsetMethod.GAIN).android12Direct(0))
+        assertNull(normal.copy(sim = SimPath.TX).android12Direct(0))
+        assertTrue(direct.sim.canOpen(false, true, true, true, true))
+        assertFalse(direct.sim.canOpen(false, true, false, true, true))
+        assertFalse(direct.sim.canOpen(false, false, true, true, true))
+        assertFalse(direct.sim.canOpen(false, true, true, false, true))
+        assertFalse(direct.sim.canOpen(false, true, true, true, false))
+        assertFalse(direct.sim.acceptsOutput(0, 7, null, false))
+        assertFalse(direct.sim.acceptsOutput(1, 7, 9, true))
+    }
+
+    @Test fun recorderSourceIsLocalDiagnosticOnly() {
+        val detail = "attempt=1 stage=ended route=normal received_ms=100 voiced_ms=10 sim_path=tx recorder_source=downlink"
+        val attempt = checkNotNull(AudioDiagnostics.attempt(detail))
+        assertEquals("downlink", attempt["recorder_source"])
+        assertFalse(AudioDiagnostics.forUpload(attempt).containsKey("recorder_source"))
+    }
+
+    @Test fun recorderOnlyAllowsIsolatedNormalCallsOnLegacyDevices() {
+        val request = AudioBridge.CallStart(AudioBridge.MODE_IN_CALL, false, false)
+        for (sdk in 30..32) {
+            val route = checkNotNull(request.recorderRoute(sdk, 2000))
+            assertTrue(route.isolateHandset)
+            assertEquals(HandsetMethod.MUTE, route.method)
+            assertEquals(SimPath.TX, route.sim)
+            assertNull(request.recorderRoute(sdk, 10001))
+            assertNull(request.copy(micTrial = true).recorderRoute(sdk, 2000))
+            assertNull(request.copy(method = HandsetMethod.LOW).recorderRoute(sdk, 2000))
+            assertNull(request.copy(mode = AudioBridge.MODE_REDIRECT).recorderRoute(sdk, 2000))
+        }
+        assertNull(request.recorderRoute(31, 0))
+        assertNull(request.recorderRoute(33, 2000))
+        assertFalse(supportsPstnCallAudio(29))
         assertTrue(supportsPstnCallAudio(33))
     }
 

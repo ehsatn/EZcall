@@ -3,9 +3,12 @@ package app.ezcall.android
 /** The helper and the report exchange only these technical fields, never audio or raw log text. */
 internal object AudioDiagnostics {
     const val COMPONENT_PREFIX = "Audio report component: "
-    const val MAX_DETAIL = 1152
+    const val MAX_DETAIL = 1536
     val localLevels = setOf("downlink_voiced_ms", "rx_raw_peak_rms", "rx_sent_peak_rms",
         "tx_input_peak_rms", "tx_output_peak_rms", "echo_suppressed_ms")
+    private val localFlags = setOf("root_process", "port_permission", "rx_matched", "tx_matched", "capture_silenced")
+    private val localFields = localLevels + localFlags + setOf("rx_ports", "tx_ports", "input_type", "end_mode", "recorder_source")
+    fun forUpload(attempt: Map<String, Any>) = attempt - localFields
     const val RECENT_ATTEMPTS = 8
 
     enum class Stage {
@@ -40,6 +43,7 @@ internal object AudioDiagnostics {
             "stall" -> value.takeIf(stalls::contains)
             "direct" -> value.takeIf(directValues::contains)
             "uplink_check" -> value.takeIf { it == "reached" || it == "unknown" }
+            "recorder_source" -> value.takeIf { it == "mixed" || it == "downlink" || it == "unavailable" }
             "sim_path" -> value.takeIf { name -> SimPath.entries.any { it.name.lowercase() == name } }
             "handset_method" -> value.takeIf { name -> HandsetMethod.entries.any { it.name.lowercase() == name } }
             "playback" -> value.takeIf { it == "muted" || it == "minimum" || it == "audible" }
@@ -50,7 +54,9 @@ internal object AudioDiagnostics {
             "route", "active_route" -> value.takeIf(routes::contains)
             "open_error" -> value.takeIf(openErrors::contains)
             "microphone_muted", "mute_requested", "telephony_tx", "telephony_rx", "interceptable",
-            "mic_trial" -> value.toBooleanStrictOrNull()
+            "mic_trial", in localFlags -> value.toBooleanStrictOrNull()
+            "rx_ports", "tx_ports", "input_type" -> value.toIntOrNull()?.takeIf { it in 0..255 }
+            "end_mode" -> value.toIntOrNull()?.takeIf { it in -2..32 }
             "written_receiver_bytes" -> value.toLongOrNull()?.takeIf { it in 0..9_007_199_254_740_991L }
             "read_error", "write_error" -> value.toIntOrNull()?.takeIf { it in -65_535..-1 }
             in localLevels -> value.toIntOrNull()?.takeIf { it >= 0 && (!key.endsWith("_rms") || it <= 32768) }
