@@ -71,6 +71,11 @@ internal object DeviceProfile {
     fun interceptable(component: String?): Boolean? =
         component?.let { Regex("""Interceptable: (true|false)""").find(it)?.groupValues?.get(1)?.toBooleanStrict() }
 
+    // Wireless pairing can be used for network features even when SIM audio is unavailable.
+    // The upload schema accepts only the original setup states.
+    internal fun audioSetupForReport(setup: Map<String, Any>, localFile: Boolean, sdk: Int): Map<String, Any> =
+        if (localFile && !supportsPstnCallAudio(sdk)) setup + ("state" to "unsupported_android") else setup
+
     /** Profile, journal summary and recent events as one JSON object. [component] is the call audio component's text. */
     fun probe(context: Context, component: String?): String {
         val allEntries = ConnectionJournal.entries(context)
@@ -83,7 +88,7 @@ internal object DeviceProfile {
             "journal" to summary(stats),
             "recent_events" to entries.takeLast(40).map { ConnectionJournal.encode(it).replace('\t', ' ') },
             "call_audio_component" to component,
-            "audio_setup" to AudioSetupDiagnostics.collect(context, component),
+            "audio_setup" to audioSetupForReport(AudioSetupDiagnostics.collect(context, component), true, Build.VERSION.SDK_INT),
             "audio_tests" to ConnectionJournal.reportCalibration(allEntries),
             "audio_attempts" to ConnectionJournal.reportAudioAttempts(allEntries, allEntries.firstOrNull()?.at)
         ))
@@ -121,7 +126,7 @@ internal object DeviceProfile {
             "audio_details" to audio
         )
         if (localFile && ends.isNotEmpty()) report["call_end_events"] = ConnectionJournal.reportEvents(ends.takeLast(6), since)
-        report["audio_setup"] = AudioSetupDiagnostics.collect(context, component)
+        report["audio_setup"] = audioSetupForReport(AudioSetupDiagnostics.collect(context, component), localFile, Build.VERSION.SDK_INT)
         AudioDiagnostics.component(component)?.let { report["audio_component"] = it }
         val actions = if (localFile) timeline.filter { it.code == ConnectionJournal.Code.LIVE_TEST_ACTION } else emptyList()
         if (actions.isNotEmpty()) report["live_test_actions"] = ConnectionJournal.reportEvents(actions.takeLast(20), since)

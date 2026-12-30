@@ -1104,7 +1104,9 @@ internal class Peripheral(
     }
 
     private fun offerCoC(connection: Peer) {
-        if (Build.VERSION.SDK_INT < 29 || !connection.supportsCoC || !connection.ready || connection.closing ||
+        // The extra socket only carries SIM call audio. Keep control and SMS on GATT.
+        if (Build.VERSION.SDK_INT < 29 || !supportsPstnCallAudio() ||
+            !connection.supportsCoC || !connection.ready || connection.closing ||
             connection.cocListener != null || connection.coc != null) return
         val link = connection.link ?: return
         if (SystemClock.elapsedRealtime() < link.cocRetryAfter) return
