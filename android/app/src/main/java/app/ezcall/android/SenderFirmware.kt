@@ -6,6 +6,7 @@ internal enum class SenderFirmware(
     val initialIphoneLinkDelayMs: Long = AdaptiveLinkTiming.DEFAULT_MS,
     val automaticNormalOnly: Boolean = false,
     val normalUplinkExtraFrames: Int = 0,
+    val normalBurstFrames: Int = 0,
     val pauseDiscoveryForAudio: Boolean = true,
     private val pairCocDownlink: Boolean = true,
     private val keepNormalMic: Boolean = false,
@@ -49,7 +50,7 @@ internal enum class SenderFirmware(
     // Short reconnects and bursty return audio on the otherwise verified normal CoC path.
     GALAXY_A25_AUDIO("SM-A256E" to "A256EXXSEFZK5",
         initialIphoneLinkDelayMs = AdaptiveLinkTiming.FAST_MS, normalUplinkExtraFrames = 3),
-    REDMI_OCEAN_AUDIO("2303CRA44A" to "OS2.0.215.0.VHZMIXM"),
+    REDMI_OCEAN_AUDIO("2303CRA44A" to "OS2.0.215.0.VHZMIXM", normalBurstFrames = 3),
     NOKIA_61_PL2_AUDIO("Nokia 6.1" to "bb9b385075"),
     SAMSUNG_PSTN_INTERCEPTION_CHECK(
         "SM-A217F" to "8566166a23", "SM-A325F" to "A325FXXSCDYB2", "SM-A515F" to "A515FXXU8HWI1",
@@ -88,8 +89,14 @@ internal enum class SenderFirmware(
             ordered - CallMedia.WIFI else ordered
     }
 
-    // A142 / 2612031127 passed a live two-way call with Normal, SYSTEM and LOW.
-    val minimumVolumeByDefault get() = this == NOTHING_PHONE_2A_CALIBRATION
+    val minimumVolumeByDefault get() = this == NOTHING_PHONE_2A_CALIBRATION || this == REDMI_OCEAN_AUDIO
+
+    fun defaultMedia(saved: CallMediaPreference?, calibrated: Boolean) =
+        saved ?: if (this == REDMI_OCEAN_AUDIO && !calibrated) CallMediaPreference.COC else CallMediaPreference.HYBRID
+
+    // Keep a second AudioRecord out of the first seconds of this handset's ordinary LOW calls.
+    fun deferMonitor(calibration: Boolean, redirect: Boolean, sim: SimPath, method: HandsetMethod) =
+        this == REDMI_OCEAN_AUDIO && !calibration && !redirect && sim == SimPath.SYSTEM && method == HandsetMethod.LOW
 
     // Both Bluetooth carriers produced downlink signal with LOW on A14 DZK1.
     // After reconnect GATT can be ready before the saved CoC socket.

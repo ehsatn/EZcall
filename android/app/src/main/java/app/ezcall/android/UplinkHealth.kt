@@ -209,7 +209,9 @@ internal object UplinkHealth {
     }
 
     fun mediaPreference(context: Context, receiver: String): CallMediaPreference =
-        overrides(context, receiver).media ?: CallAudio.Setup.mediaPreference(context)
+        overrides(context, receiver).media ?: CallAudio.Setup.mediaPreference(context,
+            calibrated = SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL) == SenderFirmware.REDMI_OCEAN_AUDIO &&
+                calibration(context, receiver) != null)
 
     fun preferredAutomaticRouteIsNormal(context: Context) =
         preferredAutomaticRoute(lastAutomaticRouteIsNormal(context), readRoute(context, FAILED_ROUTE))

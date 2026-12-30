@@ -643,9 +643,10 @@ internal class CallAudio(private val context: Context, private val events: Event
             prefs(context).edit().putBoolean("normal_call_mode", enabled).apply()
         }
 
-        fun mediaPreference(context: Context): CallMediaPreference {
+        fun mediaPreference(context: Context, calibrated: Boolean = false): CallMediaPreference {
             val saved = prefs(context).getString("call_media", null)
-            return CallMediaPreference.entries.firstOrNull { it.name == saved } ?: CallMediaPreference.HYBRID
+            return SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL)
+                .defaultMedia(CallMediaPreference.entries.firstOrNull { it.name == saved }, calibrated)
         }
 
         fun setMediaPreference(context: Context, preference: CallMediaPreference) {

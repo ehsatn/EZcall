@@ -417,7 +417,13 @@ internal class CallAudioCalibration {
                 ordered.add(attempt)
                 val base = normal[attempt.media] ?: continue
                 if (!seen.add(attempt.media)) continue
-                ordered.add(base.copy(method = HandsetMethod.LOW, internet = internet))
+                val low = base.copy(method = HandsetMethod.LOW, internet = internet)
+                // On Redmi ocean the two-way live result was SYSTEM at minimum volume.
+                if (redmiTx && liveConversation && !internet && attempt.media == CallMedia.COC) {
+                    ordered.removeLast()
+                    ordered.add(low)
+                    ordered.add(attempt)
+                } else ordered.add(low)
                 if (redmiTx && testPorts) {
                     ordered.add(base.copy(method = HandsetMethod.MUTE, sim = SimPath.TX_16))
                     ordered.add(base.copy(method = HandsetMethod.MUTE, sim = SimPath.TX_8))

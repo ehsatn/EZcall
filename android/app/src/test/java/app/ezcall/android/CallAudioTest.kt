@@ -21,6 +21,27 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 class CallAudioTest {
+    @Test fun redmiOceanDefaultsOnlyApplyToTheTestedLocalRoute() {
+        val fw = SenderFirmware.profile("2303CRA44A", "OS2.0.215.0.VHZMIXM")
+        val plan = CallAudioRoute.initial("id", false, "2303CRA44A", "OS2.0.215.0.VHZMIXM", false)
+        assertTrue(plan.normal)
+        assertEquals(CallMediaPreference.COC, fw.defaultMedia(null, false))
+        assertEquals(CallMediaPreference.HYBRID, fw.defaultMedia(null, true))
+        for (choice in CallMediaPreference.entries) assertEquals(choice, fw.defaultMedia(choice, false))
+        assertEquals(HandsetMethod.LOW, plan.handsetMethod(fw, null, CallMedia.COC, false, false))
+        assertEquals(HandsetMethod.DEFAULT, plan.handsetMethod(fw, null, CallMedia.GATT, false, false))
+        assertEquals(HandsetMethod.DEFAULT, plan.handsetMethod(fw, null, CallMedia.COC, false, true))
+        val saved = CallAudioCalibration.Route(true, CallMedia.COC, HandsetMethod.MUTE)
+        assertEquals(HandsetMethod.MUTE, plan.handsetMethod(fw, saved, CallMedia.COC, false, false))
+        assertEquals(8, AudioBridge.uplinkQueueFrames(false, 0, fw.normalBurstFrames))
+        for (profile in SenderFirmware.entries) {
+            assertEquals(profile == fw, profile.deferMonitor(false, false, SimPath.SYSTEM, HandsetMethod.LOW))
+            assertFalse(profile.deferMonitor(true, false, SimPath.SYSTEM, HandsetMethod.LOW))
+            assertFalse(profile.deferMonitor(false, true, SimPath.SYSTEM, HandsetMethod.LOW))
+            if (profile != fw) assertEquals(CallMediaPreference.HYBRID, profile.defaultMedia(null, false))
+        }
+    }
+
     @Test fun nothingUsesTheVerifiedMethodWithoutOverridingSavedRoutesOrTests() {
         val firmware = SenderFirmware.profile("A142", "2612031127")
         val plan = CallAudioRoute.initial("call", false, "A142", "2612031127", rememberedNormal = false)
@@ -38,7 +59,7 @@ class CallAudioTest {
         assertFalse(CallAudioRoute.initial("call", false, "A142", "2612031127", calibratedNormal = false).normal)
         assertFalse(CallAudioRoute.initial("call", false, "A142", "2612031127", manualNormal = false).normal)
         for (other in listOf(SenderFirmware.profile("A142", "2611121938"),
-            SenderFirmware.profile("other", "2612031127"), SenderFirmware.REDMI_OCEAN_AUDIO)) {
+            SenderFirmware.profile("other", "2612031127"), SenderFirmware.profile("2303CRA44A", "other"))) {
             assertEquals(HandsetMethod.DEFAULT, plan.handsetMethod(other, null, CallMedia.COC, false, false))
         }
     }

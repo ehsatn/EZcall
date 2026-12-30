@@ -25,7 +25,8 @@ internal data class CallAudioRoute(val callId: String, val normal: Boolean, val 
             firmware.sharesBluetoothMinimum(selected, internet, testing))
             return HandsetMethod.LOW
         if (selected != null) return selected.methodFor(normal, media, internet)
-        if (normal && !testing && !usingBackup && !useSystem && firmware.minimumVolumeByDefault)
+        if (normal && !testing && !usingBackup && !useSystem && firmware.minimumVolumeByDefault &&
+            (firmware != SenderFirmware.REDMI_OCEAN_AUDIO || (!internet && media == CallMedia.COC)))
             return HandsetMethod.LOW
         return HandsetMethod.DEFAULT
     }
