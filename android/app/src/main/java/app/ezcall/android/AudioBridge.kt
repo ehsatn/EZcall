@@ -16,7 +16,7 @@ import kotlin.math.sin
 internal object AudioBridge {
     val VERSION = when {
         HanoferAudio.matchesDevice() -> 69
-        android12Audio() -> 76
+        legacyRecorderSdk() -> 77
         else -> when (SenderFirmware.profile(android.os.Build.MODEL.orEmpty(), android.os.Build.VERSION.INCREMENTAL.orEmpty())) {
             SenderFirmware.GALAXY_A14_AUDIO -> 74
             SenderFirmware.NOTHING_PHONE_2A_CALIBRATION -> 71
@@ -130,10 +130,17 @@ internal object AudioBridge {
     internal data class CallStart(val mode: Int, val fastCapture: Boolean, val isolateHandset: Boolean,
                                   val micTrial: Boolean = false, val method: HandsetMethod = HandsetMethod.DEFAULT,
                                   val sim: SimPath = SimPath.SYSTEM, val monitorRate: Boolean = false) {
-        // Android 12 accepts only normal, fully isolated calls in the root process.
+        // The Android 12 direct route requires root and full handset isolation.
         fun android12Direct(uid: Int): CallStart? {
             if (uid != 0 || mode != MODE_IN_CALL || sim != SimPath.SYSTEM || method.reduced || micTrial) return null
             return copy(isolateHandset = true, method = HandsetMethod.MUTE, sim = SimPath.BOTH)
+        }
+
+        // A recorder supplies only the downlink. The uplink must target a verified SIM port.
+        fun recorderRoute(sdk: Int, uid: Int): CallStart? {
+            if (!legacyRecorderSdk(sdk) || uid != 2000 && !(sdk == 30 && uid == 0)) return null
+            if (mode != MODE_IN_CALL || sim != SimPath.SYSTEM || method.reduced || micTrial) return null
+            return copy(isolateHandset = true, method = HandsetMethod.MUTE, sim = SimPath.TX)
         }
 
         fun allowsAcoustic(isolationSupported: Boolean) =

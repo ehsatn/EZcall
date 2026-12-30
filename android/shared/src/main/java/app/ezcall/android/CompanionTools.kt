@@ -56,6 +56,11 @@ internal abstract class CompanionTools : AppCompatActivity() {
     private lateinit var panel: LinearLayout
     private var target: String? = null
     private var working = false
+    private val photo = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val id = target
+        target = null
+        if (uri != null && id != null) load(uri, id)
+    }
     private val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val id = target
         target = null
@@ -67,7 +72,7 @@ internal abstract class CompanionTools : AppCompatActivity() {
             working = true
             render()
             thread(name = "ezcall-file-save") {
-                val ok = runCatching { checkNotNull(contentResolver.openOutputStream(uri)).use { it.write(data) } }.isSuccess
+                val ok = runCatching { checkNotNull(contentResolver.openOutputStream(uri)).use { out -> data.inputStream().use { it.copyTo(out) } } }.isSuccess
                 runOnUiThread {
                     working = false
                     if (ok) files.saved() else {
@@ -87,26 +92,20 @@ internal abstract class CompanionTools : AppCompatActivity() {
                 val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
                     ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "file"
                 val data = checkNotNull(contentResolver.openInputStream(uri)).use { source ->
-                    val bytes = ByteArray(NearbyFiles.LIMIT)
-                    var size = 0
-                    while (size < bytes.size) {
-                        val count = source.read(bytes, size, bytes.size - size)
-                        if (count < 0) break
-                        require(count > 0)
-                        size += count
-                    }
-                    require(size > 0 && (size < bytes.size || source.read() == -1))
-                    bytes.copyOf(size)
+                    FileParts.stage(cacheDir, source)
                 }
                 name to data
             }.getOrNull()
             runOnUiThread {
                 working = false
-                if (isDestroyed || isFinishing) return@runOnUiThread
-                if (result != null && NearbyFiles.open === files && files.current == null && id in peers())
-                    files.offer(id, result.first, result.second)
-                else note(label("Check the connection and choose a nonempty file up to 8 MB.",
-                    "اتصال را بررسی و فایلی غیرخالی تا ۸ مگابایت انتخاب کنید."))
+                if (result != null && !isDestroyed && !isFinishing && NearbyFiles.open === files &&
+                    files.current == null && id in peers()) {
+                    files.offer(id, result.first, result.second.first, result.second.second)
+                } else {
+                    result?.second?.first?.delete()
+                    if (!isDestroyed && !isFinishing) note(label("Check the connection and choose a nonempty file up to 256 MB.",
+                        "اتصال را بررسی و فایلی غیرخالی تا ۲۵۶ مگابایت انتخاب کنید."))
+                }
                 render()
             }
         }
@@ -148,13 +147,18 @@ internal abstract class CompanionTools : AppCompatActivity() {
         super.onStop()
     }
 
+    override fun onDestroy() {
+        files.cancel(notify = false)
+        super.onDestroy()
+    }
+
     protected fun render() {
         if (!::panel.isInitialized || isDestroyed) return
         panel.removeAllViews()
         with(panel) {
-            heading(label("Files", "فایل‌ها"))
-            caption(label("Open Sharing tools on both phones on the same Wi-Fi. Files up to 8 MB require approval. Calls interrupt transfers.",
-                "این صفحه را روی هر دو گوشی در یک وای‌فای باز کنید. دریافت فایل تا ۸ مگابایت نیاز به تأیید دارد. تماس، انتقال را متوقف می‌کند."))
+            heading(label("Photos and files", "عکس و فایل"))
+            caption(label("Keep Sharing tools open on both phones on the same Wi-Fi. Approved transfers up to 256 MB resume after brief interruptions with updated apps.",
+                "این صفحه را روی هر دو گوشی در یک وای‌فای باز نگه دارید. با به‌روزرسانی هر دو برنامه، انتقال فایل تا ۲۵۶ مگابایت پس از تأیید و در صورت قطعی کوتاه ادامه می‌یابد."))
             val item = files.current
             val devices = peers()
             if (working) caption(label("Working…", "در حال پردازش…"))
@@ -163,7 +167,14 @@ internal abstract class CompanionTools : AppCompatActivity() {
                 caption("$peer · ${item.name} · ${android.text.format.Formatter.formatShortFileSize(context, item.bytes.toLong())}")
                 when {
                     files.received != null -> button(label("Save file", "ذخیرهٔ فایل")) { save.launch(item.name) }
-                    item.accepted -> caption(label("Transferring…", "در حال انتقال…"))
+                    item.accepted -> {
+                        val percent = (100L * item.offset / item.bytes).toInt()
+                        caption(if (files.retrying) label("Waiting to resume · $percent%", "منتظر ادامهٔ انتقال · $percent٪")
+                            else label("Transferring · $percent%", "در حال انتقال · $percent٪"))
+                        addView(com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
+                            progress = percent
+                        }, LinearLayout.LayoutParams(-1, -2))
+                    }
                     item.upload == null -> button(label("Accept file", "پذیرش فایل")) { files.accept() }
                     else -> caption(label("Waiting for approval…", "منتظر تأیید…"))
                 }
@@ -176,6 +187,10 @@ internal abstract class CompanionTools : AppCompatActivity() {
                     render()
                 }
                 devices.forEach { (id, name) ->
+                    button(label("Send photo to $name", "ارسال عکس به $name")) {
+                        target = id
+                        photo.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }
                     button(label("Send file to $name", "ارسال فایل به $name")) {
                         target = id
                         pick.launch(arrayOf("*/*"))

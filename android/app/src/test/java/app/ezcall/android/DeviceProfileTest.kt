@@ -90,10 +90,11 @@ class DeviceProfileTest {
         assertEquals(Support.READY, DeviceProfile.relaySupport(true, true, true).support)
     }
 
-    @Test fun android12WirelessPairingDoesNotImplyAnUnreachableAudioServiceInLocalReports() {
+    @Test fun recorderSetupKeepsRealDiagnosticState() {
         val paired = mapOf("state" to "unreachable", "wireless_paired" to true)
         val local = DeviceProfile.audioSetupForReport(paired, localFile = true, sdk = 31)
-        assertEquals("unsupported_android", local["state"])
+        assertEquals("unreachable", local["state"])
+        assertEquals("unsupported_android", DeviceProfile.audioSetupForReport(paired, true, 29)["state"])
         assertEquals(true, local["wireless_paired"])
         assertEquals(paired, DeviceProfile.audioSetupForReport(paired, localFile = false, sdk = 31))
         assertEquals(paired, DeviceProfile.audioSetupForReport(paired, localFile = true, sdk = 33))
@@ -101,7 +102,7 @@ class DeviceProfileTest {
 
     @Test fun callAudioSupportSeparatesFirmwareLimitsFromSetup() {
         assertEquals(Support.UNSUPPORTED, DeviceProfile.callAudioSupport(36, false, "ROOT", true).support)
-        assertEquals(Support.UNSUPPORTED, DeviceProfile.callAudioSupport(32, true, "ROOT", null).support)
+        assertEquals(Support.UNKNOWN, DeviceProfile.callAudioSupport(32, true, "ROOT", null).support)
         assertEquals(Support.UNKNOWN, DeviceProfile.callAudioSupport(34, true, "SHIZUKU", false).support)
         assertEquals(Support.NEEDS_SETUP, DeviceProfile.callAudioSupport(34, true, null, null).support)
         assertEquals(Support.NEEDS_SETUP, DeviceProfile.callAudioSupport(34, true, "SHIZUKU", null).support)

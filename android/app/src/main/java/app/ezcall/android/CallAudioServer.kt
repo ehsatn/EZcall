@@ -49,6 +49,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
     private val firmware = SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL)
     private val isolateA71 = firmware.supportsAndroid13Tx(Build.VERSION.SDK_INT)
     private val directRoot = android12Audio() && Process.myUid() == 0
+    private val recorderRoute = legacyRecorderSdk() && !directRoot
     private val hanofer by lazy {
         if (HanoferAudio.matchesDevice() && Process.myUid() == 0) runCatching {
             HanoferAudio(checkNotNull(audio))
@@ -87,8 +88,11 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         val acoustic = message == AudioBridge.START_ACOUSTIC
                         val digital = message == AudioBridge.START_DIGITAL
                         require(!(digital || acoustic) || requestStart.allowsAcoustic(supportsHandsetAudioIsolation()))
-                        val route = if (android12Audio()) requireNotNull(requestStart.android12Direct(Process.myUid()))
-                            else requestStart
+                        val route = when {
+                            directRoot -> requireNotNull(requestStart.android12Direct(Process.myUid()))
+                            recorderRoute -> requireNotNull(requestStart.recorderRoute(Build.VERSION.SDK_INT, Process.myUid()))
+                            else -> requestStart
+                        }
                         owner = start(output, attempt, route, message != AudioBridge.START, acoustic, digital)
                     }
                     AudioBridge.STOP -> {
@@ -264,8 +268,13 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private var rxPort: AudioDeviceInfo? = null
         private var txPort: AudioDeviceInfo? = null
         private val portAuthorization by lazy {
-            val required = if (directRoot) listOf("CAPTURE_AUDIO_OUTPUT", "MODIFY_AUDIO_ROUTING", "RECORD_AUDIO")
-                else listOf("CALL_AUDIO_INTERCEPTION", "CAPTURE_AUDIO_OUTPUT", "MODIFY_AUDIO_ROUTING")
+            // The public recorder and preferred-device APIs enforce their own permissions.
+            // A recorder-capable shell need not have the global routing privilege.
+            val required = when {
+                recorderRoute -> listOf("CAPTURE_AUDIO_OUTPUT", "RECORD_AUDIO")
+                directRoot -> listOf("CAPTURE_AUDIO_OUTPUT", "MODIFY_AUDIO_ROUTING", "RECORD_AUDIO")
+                else -> listOf("CALL_AUDIO_INTERCEPTION", "CAPTURE_AUDIO_OUTPUT", "MODIFY_AUDIO_ROUTING")
+            }
             required.all { name ->
                 AudioProcessContext.context.checkPermission("android.permission.$name", Process.myPid(), Process.myUid()) ==
                     PackageManager.PERMISSION_GRANTED
@@ -286,7 +295,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private val missingMs = AtomicInteger()
         private val downlinkMs = AtomicInteger()
         private val downlinkVoicedMs = AtomicInteger()
-        private val measureLevels = calibration || directRoot || firmware == SenderFirmware.NOTHING_PHONE_2A_CALIBRATION ||
+        private val measureLevels = calibration || directRoot || recorderRoute || firmware == SenderFirmware.NOTHING_PHONE_2A_CALIBRATION ||
             firmware == SenderFirmware.REDMI_OCEAN_AUDIO || firmware == SenderFirmware.GALAXY_A14_AUDIO
         // Per-stream maxima only. No PCM or time series are retained for diagnostics.
         @Volatile private var rxRawPeak = 0
@@ -319,7 +328,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             private set
         private val dtmf = ArrayBlockingQueue<Char>(12)
         private val workers = mutableListOf<Thread>()
-        private val echoFilter = if (allowRedirect) null else CallEchoFilter(modemMix = hanofer != null || sim == SimPath.CALL_RX)
+        private val echoFilter = if (allowRedirect) null else CallEchoFilter(modemMix = recorderRoute || hanofer != null || sim == SimPath.CALL_RX)
         private val downlinkGain = if (hanofer != null && !calibration) HanoferDownlink() else null
         private val returnEcho = if (downlinkGain != null) CallEchoFilter(modemMix = true) else null
         var record: AudioRecord? = null
@@ -344,7 +353,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         // This exception is for a single TX port. It does not enable redirect, a
         // direct recorder or microphone trials on Android 13.
         private val isolatedPort = requireIsolation && (isolateHandset ||
-            (directRoot && sim == SimPath.BOTH) || (sim.tx && !sim.rx && isolateA71))
+            (directRoot && sim == SimPath.BOTH) || (recorderRoute && sim == SimPath.TX) || (sim.tx && !sim.rx && isolateA71))
 
         fun open() {
             var interceptionChecked = false
@@ -413,6 +422,10 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             rxPorts = telephonyPortCount(AudioManager.GET_DEVICES_INPUTS)
             txPorts = telephonyPortCount(AudioManager.GET_DEVICES_OUTPUTS)
             telephonyAudioUnavailable = false
+            if (recorderRoute) {
+                txPort = uniqueTelephonyPort(AudioManager.GET_DEVICES_OUTPUTS)
+                if (txPort != null && isolatedPort && portAuthorization) return true
+            }
             if (sim == SimPath.SYSTEM && interceptable == true) return true
             if (sim != SimPath.SYSTEM && sim.canOpen(interceptable, atOpenRx, atOpenTx,
                     isolatedPort, portAuthorization)) {
@@ -421,7 +434,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 if ((!sim.rx || rxPort != null) && (!sim.tx || txPort != null)) return true
             }
             stage = Stage.INTERCEPT_UNAVAILABLE
-            telephonyAudioUnavailable = directRoot ||
+            telephonyAudioUnavailable = recorderRoute || directRoot ||
                 AudioBridge.telephonyAudioUnavailable(interceptable, audio?.mode, atOpenTx)
             return false
         }
@@ -596,6 +609,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             return when {
                 !running || failed -> "Telephony streams are closed"
                 input.recordingState != AudioRecord.RECORDSTATE_RECORDING -> "Telephony capture stopped"
+                recorderRoute && !validRecorder(input) -> "Call recorder source unavailable"
                 activating && sim.rx && !matches(rxPort, singleRoute(input)) -> "Telephony input was not selected"
                 hanofer?.valid(true) == false -> "Hanofer call mix lost exclusive playback"
                 hanofer == null && !sim.acceptsOutput(outputs?.size ?: if (actual == null) 0 else 1,
@@ -705,6 +719,11 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 "read_error" to readError, "write_error" to writeError,
                 "mute_requested" to muteRequested, "microphone_muted" to microphoneMuted,
                 "handset_method" to method.name.lowercase(), "sim_path" to sim.name.lowercase(),
+                "recorder_source" to if (recorderRoute) when (record?.audioSource) {
+                    MediaRecorder.AudioSource.VOICE_CALL -> "mixed"
+                    MediaRecorder.AudioSource.VOICE_DOWNLINK -> "downlink"
+                    else -> "unavailable"
+                } else null,
                 "mic_trial" to micTrial, "direct" to observedPaths?.name?.lowercase(), "uplink_check" to uplinkVerdict,
                 "telephony_rx" to atOpenRx, "telephony_tx" to atOpenTx, "interceptable" to atOpenIntercept,
                 "playback" to playback, "rx_channels" to record?.channelCount, "rx_hz" to record?.sampleRate, "tx_hz" to track?.sampleRate
@@ -768,9 +787,14 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         stats.flush()
                         continue
                     }
-                    if (sim == SimPath.CALL_RX && !handset.microphoneMuted()) {
+                    if ((recorderRoute || sim == SimPath.CALL_RX) && !handset.microphoneMuted()) {
                         mediaFailed(Stage.ISOLATION, AudioBridge.HANDSET_ISOLATION_FAILED,
                             IOException("Microphone unmuted during mixed capture"), expectedReadiness = activeReadiness)
+                        continue
+                    }
+                    if (recorderRoute && !validRecorder(input)) {
+                        mediaFailed(Stage.ROUTE_LOST, "Call recorder route changed.",
+                            IOException("Unexpected input"), expectedReadiness = activeReadiness)
                         continue
                     }
                     if (sim.rx && !matches(rxPort, singleRoute(input))) {
@@ -1352,7 +1376,29 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             AudioFormat.Builder().setSampleRate(rate)
                 .setChannelMask(mask).setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
 
+        private fun validRecorder(input: AudioRecord): Boolean {
+            val source = input.audioSource
+            return (source == MediaRecorder.AudioSource.VOICE_DOWNLINK || source == MediaRecorder.AudioSource.VOICE_CALL) &&
+                singleRoute(input)?.type == AudioDeviceInfo.TYPE_TELEPHONY
+        }
+
+        private fun callRecorder(rate: Int, mask: Int, source: Int): AudioRecord? {
+            val minimum = AudioRecord.getMinBufferSize(rate, mask, AudioFormat.ENCODING_PCM_16BIT)
+            if (minimum <= 0) return null
+            val builder = AudioRecord.Builder().setAudioSource(source).setAudioFormat(downlinkFormat(rate, mask))
+                .setBufferSizeInBytes(maxOf(minimum, rate / 50 * 2 * 4))
+            if (Build.VERSION.SDK_INT >= 31) builder.setContext(AudioProcessContext.context)
+            return builder.build()
+        }
+
         private fun openTelephonyDownlink() {
+            if (recorderRoute) {
+                for (source in listOf(MediaRecorder.AudioSource.VOICE_DOWNLINK, MediaRecorder.AudioSource.VOICE_CALL)) {
+                    tryRates(null) { openTelephonyDownlink(it, AudioFormat.CHANNEL_IN_MONO, source) }
+                    if (record != null) return
+                }
+                return
+            }
             tryRates(rxPort) { openTelephonyDownlink(it, AudioFormat.CHANNEL_IN_MONO) }
             // Keep the system extraction path mono. Only retry a format failure on the pinned RX source.
             if (sim.rx && sim != SimPath.CALL_RX && record == null && retryFormat()) {
@@ -1374,9 +1420,10 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             }
         }
 
-        private fun openTelephonyDownlink(rate: Int, mask: Int) {
+        private fun openTelephonyDownlink(rate: Int, mask: Int, source: Int? = null) {
             val intercepted = runCatching {
                 if (hanofer != null) checkNotNull(hanofer).input()
+                else if (source != null) callRecorder(rate, mask, source)
                 else if (sim.rx) portRecord(rate, mask)
                 else hidden("getCallDownlinkExtractionAudioRecord", downlinkFormat(rate)) as? AudioRecord
             }.getOrElse { error ->
@@ -1391,6 +1438,18 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 return
             }
             if (intercepted != null && started(intercepted)) {
+                if (source != null) {
+                    val deadline = SystemClock.elapsedRealtime() + 180
+                    val valid = runCatching {
+                        while (!validRecorder(intercepted) && waitForAudio(deadline)) Unit
+                        validRecorder(intercepted) && intercepted.activeRecordingConfiguration?.isClientSilenced != true
+                    }.getOrDefault(false)
+                    if (!valid) {
+                        intercepted.release()
+                        openError = "not_recording"
+                        return
+                    }
+                }
                 record = intercepted
                 openError = null
             } else {
@@ -1794,7 +1853,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
     private fun canIntercept(): Boolean? {
         if (HanoferAudio.matchesDevice()) return hanofer != null
         // Root is not proof of two-way audio. Offer it to a test or a calibrated peer only.
-        if (android12Audio() || !supportsPstnCallAudio()) return false
+        if (legacyRecorderSdk() || !supportsPstnCallAudio()) return false
         return runCatching {
             AudioManager::class.java.getMethod("isPstnCallAudioInterceptable").invoke(audio) as? Boolean
         }.getOrNull()

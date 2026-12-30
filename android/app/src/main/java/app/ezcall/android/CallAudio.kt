@@ -23,14 +23,13 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
-// Android 12 has no platform call interception API. Only the opted-in root
-// helper can try the two physical telephony ports during a cellular call.
+// Android 12 supports two experimental paths, direct root and the system call recorder.
 internal fun android12Audio(sdk: Int = Build.VERSION.SDK_INT) = sdk in 31..32
 
-internal fun supportsPstnCallAudio(sdk: Int = Build.VERSION.SDK_INT,
-                                  rootAvailable: Boolean = android12Audio(sdk) && CallAudio.Setup.offersRoot()) =
-    sdk >= Build.VERSION_CODES.TIRAMISU || (sdk == 27 && HanoferAudio.matchesDevice()) ||
-        (android12Audio(sdk) && rootAvailable)
+internal fun legacyRecorderSdk(sdk: Int = Build.VERSION.SDK_INT) = sdk in 30..32
+
+internal fun supportsPstnCallAudio(sdk: Int = Build.VERSION.SDK_INT) =
+    sdk >= 30 || (sdk == 27 && HanoferAudio.matchesDevice())
 
 internal fun supportsHandsetAudioIsolation(sdk: Int = Build.VERSION.SDK_INT) = sdk > Build.VERSION_CODES.TIRAMISU
 
@@ -628,10 +627,13 @@ internal class CallAudio(private val context: Context, private val events: Event
         private val usb = UsbAudioAuthorization(SystemClock::elapsedRealtime)
 
         // A previous network-only root grant is not consent to relay calls.
-        private val enabledKey = if (android12Audio()) "direct_root_audio" else "enabled"
+        private fun enabledKey(method: Method?) = when {
+            android12Audio() && method == Method.ROOT -> "direct_root_audio"
+            legacyRecorderSdk() -> "recorder_call_audio"
+            else -> "enabled"
+        }
 
-        fun enabled(context: Context) = prefs(context).getBoolean(enabledKey, false) &&
-            (!android12Audio() || method(context) == Method.ROOT)
+        fun enabled(context: Context) = prefs(context).getBoolean(enabledKey(method(context)), false)
 
         /** Keeps the SIM call in Telecom's normal mode, for phones whose audio hardware drops the receiver's voice
          * in call redirect mode. Applies from the next call. */
@@ -665,8 +667,11 @@ internal class CallAudio(private val context: Context, private val events: Event
 
         private fun rememberMethod(context: Context, method: Method, enableAudio: Boolean) {
             prefs(context).edit().putString("method", method.name).remove("shizuku").apply {
-                if (android12Audio() && method != Method.ROOT) putBoolean(enabledKey, false)
-                else if (enableAudio) putBoolean(enabledKey, true)
+                if (legacyRecorderSdk()) {
+                    remove("direct_root_audio")
+                    remove("recorder_call_audio")
+                }
+                if (enableAudio) putBoolean(enabledKey(method), true)
             }.apply()
         }
 
@@ -679,7 +684,7 @@ internal class CallAudio(private val context: Context, private val events: Event
         fun offersRoot() = availableRoot
 
         fun disable(context: Context) {
-            prefs(context).edit().putBoolean(enabledKey, false).apply()
+            prefs(context).edit().putBoolean(enabledKey(method(context)), false).apply()
         }
 
         fun requestUsb() = usb.begin(USB_WINDOW_MS)

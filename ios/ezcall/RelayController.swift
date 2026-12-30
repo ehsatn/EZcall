@@ -5099,7 +5099,7 @@ final class RelayController: NSObject, ObservableObject {
             calls.ended(id, reason: .failed)
             if data.endCalls(matching: notice.id) { persistLiveCalls() }
             report(String((notice.message ?? "Android couldn’t complete the call action.").prefix(200)))
-        case "app_notice", "notice_result", "file_invite", "file_lan", "file_cancel":
+        case "app_notice", "notice_result", "file_invite", "file_lan", "file_done", "file_cancel":
             if companion.ready && phoneCall == nil,
                let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any] {
                 companion.receive(object)

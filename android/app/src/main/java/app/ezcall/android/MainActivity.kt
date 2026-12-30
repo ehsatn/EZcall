@@ -1966,7 +1966,7 @@ class MainActivity : AppCompatActivity() {
         if (current.needsPstnAudio && supportsPstnCallAudio()) {
             val firmware = SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL)
             val hint = when {
-                android12Audio() -> R.string.s_android12_root_test
+                legacyRecorderSdk() -> R.string.s_recorder_test
                 firmware.automaticNormalOnly -> R.string.guide_normal
                 firmware.checkPstnInterceptionInCall -> R.string.guide_live_check
                 firmware.compareCalibrationModesPerTransport || firmware.tryOtherCalibrationModeOnMissingUplink ->
@@ -2499,8 +2499,9 @@ class MainActivity : AppCompatActivity() {
         audioBusy -> getString(R.string.s_starting_audio)
         !supportsPstnCallAudio() -> getString(R.string.s_ui_audio_unavailable)
         liveAudio() == CallAudio.Status.TWO_WAY -> getString(R.string.s_two_way)
-        android12Audio() && CallAudio.Setup.enabled(this) && liveAudio() == CallAudio.Status.LISTEN ->
-            getString(R.string.s_audio_root_name)
+        legacyRecorderSdk() && CallAudio.Setup.enabled(this) && liveAudio() == CallAudio.Status.LISTEN ->
+            getString(if (android12Audio() && CallAudio.Setup.method(this) == CallAudio.Setup.Method.ROOT)
+                R.string.s_audio_root_name else R.string.s_recorder_name)
         liveAudio() == CallAudio.Status.LISTEN -> getString(R.string.s_audio_handset_only)
         CallAudio.Setup.enabled(this) && RelayState.current.running -> getString(R.string.s_audio_stopped)
         CallAudio.Setup.enabled(this) -> getString(R.string.s_audio_relay_start)
@@ -2643,7 +2644,7 @@ class MainActivity : AppCompatActivity() {
         val supportsPstn = supportsPstnCallAudio()
         val paired = WirelessPairing.isPaired(this)
         val configured = CallAudio.Setup.enabled(this)
-        val active = liveAudio().takeUnless { android12Audio() && !configured }
+        val active = liveAudio().takeUnless { legacyRecorderSdk() && !configured }
         val relay = RelayState.current
         val calibration = RelayState.calibration
         val calibrating = calibration.running || calibration.phase == CallAudioCalibration.Phase.WAITING
@@ -2741,7 +2742,7 @@ class MainActivity : AppCompatActivity() {
                 ShizukuIssue.REQUEST_FAILED -> R.string.s_shizuku_request_failed
                 else -> R.string.s_audio_shizuku_failed
             }
-            android12Audio() && !display.configured -> R.string.s_android12_root_test
+            legacyRecorderSdk() && !display.configured -> R.string.s_recorder_test
             !display.configured -> R.string.s_audio_setup_info
             else -> R.string.s_audio_two_way_required
         }
@@ -2800,8 +2801,8 @@ class MainActivity : AppCompatActivity() {
         }
         run {
             val rows = linkedMapOf<CallAudio.Setup.Method, SettingsRow>()
-            if (!networkSetup && (HanoferAudio.matchesDevice() || (android12Audio() && offersRoot))) {
-                val detailText = if (android12Audio()) R.string.s_android12_root_test else R.string.s_hanofer_test
+            if (!networkSetup && HanoferAudio.matchesDevice()) {
+                val detailText = R.string.s_hanofer_test
                 panel.addView(settingsGroup(settingsRow(R.drawable.ic_link, getString(R.string.s_audio_root_name),
                     getString(detailText), enabled = !display.busy) {
                     setupAudio(method = CallAudio.Setup.Method.ROOT)
@@ -2817,7 +2818,7 @@ class MainActivity : AppCompatActivity() {
             val preferred = recommendedSetupMethod(display.method, wireless, rootAvailable, shizukuReady)
             if (rootAvailable) {
                 rows[CallAudio.Setup.Method.ROOT] = settingsRow(R.drawable.ic_link, getString(R.string.s_audio_root_name),
-                    getString(if (networkSetup) R.string.s_sender_network_setup_detail else R.string.s_audio_root_detail),
+                    getString(if (networkSetup) R.string.s_sender_network_setup_detail else if (android12Audio()) R.string.s_android12_root_test else R.string.s_audio_root_detail),
                     enabled = !display.busy) {
                     setupAudio(method = CallAudio.Setup.Method.ROOT)
                 }

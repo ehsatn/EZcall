@@ -2,7 +2,11 @@
 
 To receive on a second Android phone, install [ezcall Receiver](receiver/README.md).
 
-The basic Sender runs on Android 8 or later. The phone must support advertising as a Bluetooth LE peripheral. A SIM and telephony support are needed for cellular calls and SMS. Relayed SIM call audio normally requires Android 13 or later and compatible hardware. Experimental exceptions include [rooted Android 12 and 12L](#direct-root) and the [rooted Hanofer 5300 4G](#hanofer-5300-4g).
+The basic Sender runs on Android 8 or later. The phone must support advertising as a Bluetooth LE peripheral. A SIM and telephony support are needed for cellular calls and SMS. Relayed SIM call audio normally requires Android 13 or later and compatible hardware. Experimental exceptions include the [Android 11–12 call recorder](#android-1112-call-recorder), [rooted Android 12 and 12L](#direct-root) and the [rooted Hanofer 5300 4G](#hanofer-5300-4g).
+
+## Photos and files
+
+Open **Sharing tools** on both paired devices on the same local Wi-Fi. Select a photo or file, approve it on the destination and keep both pages open. After verification, choose Save. Updated apps support one file up to 256 MiB at a time. After a short Wi-Fi interruption the Sender retries from the last confirmed 2 MiB block. Leaving the page, closing the app or exhausting retries needs a new offer. Older apps use the original 8 MiB single-transfer mode.
 
 ## Share the sender VPN
 
@@ -138,6 +142,12 @@ If automatic discovery fails, enter the **connection port** from the main Wirele
 ## USB debugging
 
 On the Sender phone, enable **USB debugging** in Developer options and approve your computer when you connect the USB cable. Open **Settings → Call audio → Set up with USB** and keep the dialog open. Run the command it shows using Android Platform-Tools. If more than one USB device is attached, run `adb devices` and replace `-d` with `-s SERIAL` for the Sender. When the app reports the audio status, you can unplug the cable. Repeat USB setup if the audio component stops or the phone restarts.
+
+## Android 11–12 call recorder
+
+Open **Settings → Call audio → Audio setup methods**. Choose Wireless debugging, USB or Shizuku and explicitly enable call audio. If wireless pairing already exists, start it again from Call audio. Network setup alone leaves this off. Run Pezhvak with a consenting caller in private before using a normal call.
+
+The experimental helper tries the system downlink recorder, then the mixed call recorder. It checks capture permissions, handset mute and the actual telephony input and output. It does not substitute the handset microphone or loudspeaker. Firmware can refuse either direction. A successful connection test or a port listing alone cannot verify speech. Check that each person hears the other and that the Sender stays silent. The local report includes `recorder_source`, `port_permission`, `capture_silenced`, `tx_matched` and audio levels when available. Root on Android 12 still selects the separate direct route.
 
 ## Direct root
 

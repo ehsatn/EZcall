@@ -153,8 +153,13 @@ internal object UplinkHealth {
 
     fun lastAutomaticRouteIsNormal(context: Context) = readRoute(context, LAST_ROUTE)
 
+    // A passing test on the root-only pair of ports cannot authorize the recorder path.
+    private fun calibrationBuild(context: Context): String =
+        if (legacyRecorderSdk() && !(android12Audio() && CallAudio.Setup.method(context) == CallAudio.Setup.Method.ROOT))
+            "${Build.FINGERPRINT}:recorder" else Build.FINGERPRINT
+
     fun calibration(context: Context, receiver: String): CallAudioCalibration.Route? {
-        val key = "${Build.FINGERPRINT}|"
+        val key = "${calibrationBuild(context)}|"
         val stored = prefs(context).getString("audio_calibration_$receiver", null) ?: return null
         if (!stored.startsWith(key)) return null
         return CallAudioCalibration.decode(stored.removePrefix(key))
@@ -162,7 +167,7 @@ internal object UplinkHealth {
 
     fun backup(context: Context, receiver: String, primary: CallAudioCalibration.Route): CallAudioCalibration.Route? {
         val stored = prefs(context).getString("audio_backup_$receiver", null) ?: return null
-        return decodeBackup(stored, Build.FINGERPRINT, primary)
+        return decodeBackup(stored, calibrationBuild(context), primary)
     }
 
     fun decodeBackup(stored: String, build: String, primary: CallAudioCalibration.Route): CallAudioCalibration.Route? {
@@ -175,7 +180,7 @@ internal object UplinkHealth {
 
     fun saveCalibration(context: Context, receiver: String, route: CallAudioCalibration.Route,
                         backup: CallAudioCalibration.Route? = null) {
-        val saved = "${Build.FINGERPRINT}|${route.encode()}"
+        val saved = "${calibrationBuild(context)}|${route.encode()}"
         val edit = prefs(context).edit().putString("audio_calibration_$receiver", saved)
             .remove("gatt_build_$receiver").remove("gatt_at_$receiver").remove("gatt_prefer_$receiver")
         if (backup == null) edit.remove("audio_backup_$receiver")

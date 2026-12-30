@@ -1,4 +1,7 @@
 import Foundation
+import PhotosUI
+import CryptoKit
+import CoreTransferable
 import LocalAuthentication
 import UIKit
 import SwiftUI
@@ -171,8 +174,75 @@ struct FilePacket: Encodable {
     let id: String
     var name: String?
     var bytes: Int?
+    var parts: Int?
+    var offset: Int?
+    var sha256: String?
     var alerts: Bool?
     var body: String?
+}
+
+// Only a single negotiated block is in memory. The file is private until the user exports it.
+final class NearbyDocument: Sendable {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    init() throws {
+        guard FileManager.default.createFile(atPath: url.path, contents: nil,
+                attributes: [.protectionKey: FileProtectionType.complete]) else { throw CocoaError(.fileWriteUnknown) }
+    }
+    deinit { try? FileManager.default.removeItem(at: url) }
+
+    func read(offset: Int, count: Int) throws -> Data {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(offset))
+        guard let block = try handle.read(upToCount: count), block.count == count else { throw CocoaError(.fileReadCorruptFile) }
+        return block
+    }
+
+    func store(_ block: Data, offset: Int, total: Int, hash: String?) throws -> Data? {
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(offset))
+        try handle.write(contentsOf: block)
+        guard offset + block.count == total else { return nil }
+        let bytes = try Data(contentsOf: url, options: .alwaysMapped)
+        guard bytes.count == total, hash == nil || SHA256.hash(data: bytes).hexString == hash else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        return bytes
+    }
+}
+
+private extension SHA256.Digest {
+    var hexString: String { map { String(format: "%02x", $0) }.joined() }
+}
+
+private struct StagedPhoto: Transferable {
+    let document: NearbyDocument
+    let name: String
+    let size: Int
+    let hash: String
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { try stage($0.file) }
+    }
+
+    static func stage(_ url: URL) throws -> StagedPhoto {
+        let file = try NearbyDocument()
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        let output = try FileHandle(forWritingTo: file.url)
+        defer { try? output.close() }
+        var hash = SHA256()
+        var size = 0
+        while let block = try input.read(upToCount: 65_536), !block.isEmpty {
+            size += block.count
+            guard size <= CompanionSession.limit else { throw CocoaError(.fileReadTooLarge) }
+            hash.update(data: block)
+            try output.write(contentsOf: block)
+        }
+        guard size > 0 else { throw CocoaError(.fileReadCorruptFile) }
+        return StagedPhoto(document: file, name: url.lastPathComponent, size: size, hash: hash.finalize().hexString)
+    }
 }
 
 private final class FileBuffer: @unchecked Sendable {
@@ -182,12 +252,21 @@ private final class FileBuffer: @unchecked Sendable {
 
 @MainActor
 final class CompanionSession: ObservableObject {
-    nonisolated static let limit = 8 * 1024 * 1024
+    nonisolated static let limit = 256 * 1024 * 1024
+    private static let block = 2 * 1024 * 1024
+    private static let legacyLimit = 8 * 1024 * 1024
+    private var generation = 0
+    private var receipt: FilePacket?
+    @Published private(set) var waiting = false
     struct Item {
         let id: String
         let name: String
         let bytes: Int
-        let upload: Data?
+        let upload: NearbyDocument?
+        let hash: String?
+        var destination: NearbyDocument?
+        var offset = 0
+        var modern = true
         var accepted = false
     }
     @Published var ready = false
@@ -228,6 +307,7 @@ final class CompanionSession: ObservableObject {
         disconnect()
         finish(false)
         UserDefaults.standard.removeObject(forKey: CompanionPrivacy.alerts)
+        receipt = nil
         Self.clearNotices()
     }
 
@@ -239,30 +319,46 @@ final class CompanionSession: ObservableObject {
     }
 
     func interrupt() {
-        if item != nil && received == nil { finish(false) }
+        guard let item, received == nil else { return }
+        guard item.modern, item.accepted else { finish(false); return }
+        generation += 1
+        client?.cancel()
+        client = nil
+        waiting = true
+        if item.offset == item.bytes { awaitReceipt(item) }
+        else { deadline(120) }
     }
 
-    private func begin(_ item: Item) {
-        result = nil
-        self.item = item
+    private func deadline(_ seconds: Int) {
+        timeout?.cancel()
         timeout = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(90)) } catch { return }
-            if self?.item?.id == item.id { self?.cancel() }
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            if !Task.isCancelled { self?.cancel() }
         }
     }
 
-    func offer(_ data: Data, name: String) {
-        guard ready, visible, item == nil, (1...Self.limit).contains(data.count) else { result = false; return }
+    private func begin(_ item: Item) {
+        waiting = false
+        result = nil
+        self.item = item
+        deadline(90)
+    }
+
+    fileprivate func offer(_ file: StagedPhoto) {
+        guard ready, visible, item == nil else { result = false; return }
         let id = UUID().uuidString.lowercased()
-        let safe = Self.clean(name)
-        begin(Item(id: id, name: safe, bytes: data.count, upload: data))
-        if !sendPacket(FilePacket(type: "file_invite", id: id, name: safe, bytes: data.count)) { finish(false) }
+        let safe = Self.clean(file.name)
+        begin(Item(id: id, name: safe, bytes: file.size, upload: file.document, hash: file.hash))
+        if !sendPacket(FilePacket(type: "file_invite", id: id, name: safe, bytes: file.size,
+                                  parts: 2, sha256: file.hash)) { finish(false) }
     }
 
     func accept() {
         guard let entry = item, !entry.accepted, entry.upload == nil else { return }
+        guard let file = try? NearbyDocument() else { cancel(); return }
+        item?.destination = file
         item?.accepted = true
-        if !sendPacket(FilePacket(type: "file_accept", id: entry.id)) { finish(false) }
+        if !sendPacket(FilePacket(type: "file_accept", id: entry.id, parts: entry.modern ? 2 : nil)) { finish(false) }
     }
 
     func cancel() {
@@ -271,6 +367,8 @@ final class CompanionSession: ObservableObject {
     }
 
     func finish(_ ok: Bool) {
+        generation += 1
+        waiting = false
         timeout?.cancel()
         timeout = nil
         client?.cancel()
@@ -312,39 +410,105 @@ final class CompanionSession: ObservableObject {
             UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
             return
         }
+        let modern = RecordingMeta.jsonInt64(packet["parts"]) == 2
+        if modern, type == "file_lan", let receipt, receipt.id == id {
+            _ = sendPacket(receipt)
+            return
+        }
+        if modern, type == "file_done", let item, item.id == id, item.upload != nil,
+           item.offset == item.bytes, RecordingMeta.jsonInt64(packet["offset"]) == Int64(item.bytes) {
+            finish(true)
+            return
+        }
         if type == "file_invite" {
             if item?.id == id { return }
+            let hash = packet["sha256"] as? String
             guard visible, item == nil, let value = RecordingMeta.jsonInt64(packet["bytes"]),
-                  let bytes = Int(exactly: value), (1...Self.limit).contains(bytes),
+                  let bytes = Int(exactly: value), (1...(modern ? Self.limit : Self.legacyLimit)).contains(bytes),
+                  !modern || (hash?.utf8.count == 64 && hash?.allSatisfy({ "0123456789abcdef".contains($0) }) == true),
                   let name = packet["name"] as? String else {
                 _ = sendPacket(FilePacket(type: "file_cancel", id: id))
                 return
             }
-            begin(Item(id: id, name: Self.clean(name), bytes: bytes, upload: nil))
+            begin(Item(id: id, name: Self.clean(name), bytes: bytes, upload: nil,
+                       hash: modern ? hash : nil, modern: modern))
             return
         }
-        guard let entry = item, entry.id == id, received == nil else { return }
-        if type == "file_cancel" { finish(false); return }
-        guard type == "file_lan", client == nil, entry.accepted || entry.upload != nil,
+        guard var entry = item, entry.id == id else { return }
+        if type == "file_cancel" && received == nil { finish(false); return }
+        guard type == "file_lan", visible, ready, client == nil, entry.accepted || entry.upload != nil else { return }
+        if !entry.accepted && !modern && entry.bytes <= Self.legacyLimit { entry.modern = false }
+        var start = entry.offset
+        if modern, let previous = RecordingMeta.jsonInt64(packet["offset"]), previous >= 0,
+           previous < start, previous == max(0, ((start - 1) / Self.block) * Self.block) {
+            guard entry.upload != nil else { acknowledge(entry); return }
+            // The host can lose a block after network completion but before its disk commit.
+            start = Int(previous)
+            entry.offset = start
+        }
+        let count = min(entry.bytes - start, modern ? Self.block : Self.legacyLimit)
+        guard entry.modern == modern, received == nil, count > 0,
+              !modern || RecordingMeta.jsonInt64(packet["offset"]) == Int64(start),
               let offer = RecordingLanOffer.parse(packet), offer.recordingId == id,
-              offer.bytes == Int64(entry.bytes) else { return }
-        item?.accepted = true
+              offer.bytes == Int64(count) else { return }
+        entry.accepted = true
+        item = entry
+        generation += 1
+        let attempt = generation
+        deadline(120)
+        let upload: Data?
+        do { upload = try entry.upload?.read(offset: start, count: count) }
+        catch { cancel(); return }
+        let blockStart = start
+        let destination = entry.destination
+        let hash = entry.hash
+        let total = entry.bytes
         let buffer = FileBuffer()
-        let transfer = RecordingLanClient(offer: offer, upload: entry.upload,
+        let transfer = RecordingLanClient(offer: offer, upload: upload,
             onChunk: { buffer.data.append($0) }, onProgress: { _ in }, onFinished: { [weak self] ok in
-                let data = buffer.data
+                let saved = Result { () -> Data? in
+                    guard ok, let destination else { return nil }
+                    guard buffer.data.count == count else { throw CocoaError(.fileReadCorruptFile) }
+                    return try destination.store(buffer.data, offset: blockStart, total: total, hash: hash)
+                }
                 Task { @MainActor in
-                    guard let self, self.item?.id == id else { return }
-                    guard ok else { self.cancel(); return }
+                    guard let self, self.generation == attempt, var current = self.item, current.id == id else { return }
                     self.client = nil
-                    self.timeout?.cancel()
-                    _ = self.sendPacket(FilePacket(type: "file_done", id: id))
-                    if entry.upload != nil { self.finish(true) }
-                    else { self.received = data }
+                    guard ok else { self.interrupt(); return }
+                    guard case .success(let data) = saved else { self.cancel(); return }
+                    current.offset += count
+                    self.item = current
+                    self.waiting = false
+                    self.acknowledge(current)
+                    if current.offset == total {
+                        self.timeout?.cancel()
+                        if current.upload != nil && current.modern { self.awaitReceipt(current) }
+                        else if current.upload != nil { self.finish(true) }
+                        else { self.received = data }
+                    } else { self.deadline(120) }
                 }
             })
         client = transfer
         transfer.start()
+    }
+
+    private func awaitReceipt(_ entry: Item) {
+        timeout?.cancel()
+        timeout = Task { [weak self] in
+            for _ in 0..<15 {
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                guard !Task.isCancelled, self?.item?.id == entry.id else { return }
+                self?.acknowledge(entry)
+            }
+            self?.cancel()
+        }
+    }
+
+    private func acknowledge(_ item: Item) {
+        let response = FilePacket(type: "file_done", id: item.id, parts: item.modern ? 2 : nil,
+                                  offset: item.modern ? item.offset : nil)
+        if item.modern && item.upload == nil && item.offset == item.bytes { receipt = response }
+        _ = sendPacket(response)
     }
 }
 
@@ -361,6 +525,7 @@ struct CompanionView: View {
     @AppStorage(CompanionPrivacy.alerts) private var alerts = false
     @Environment(\.scenePhase) private var phase
     @State private var picking = false
+    @State private var photo: PhotosPickerItem?
     @State private var saving = false
     @State private var loading = false
     @State private var fileError = false
@@ -389,7 +554,12 @@ struct CompanionView: View {
                     if session.received != nil {
                         Button(fa ? "ذخیرهٔ فایل" : "Save file") { saving = true }
                     } else if item.accepted {
-                        ProgressView(fa ? "در حال انتقال…" : "Transferring…")
+                        ProgressView(value: Double(item.offset), total: Double(item.bytes)) {
+                            if session.waiting { Text(fa ? "منتظر ادامهٔ انتقال…" : "Waiting to resume…") }
+                            else { Text(fa ? "در حال انتقال…" : "Transferring…") }
+                        } currentValueLabel: {
+                            Text(Double(item.offset) / Double(item.bytes), format: .percent.precision(.fractionLength(0)))
+                        }
                     } else if item.upload == nil {
                         Button(fa ? "پذیرش فایل" : "Accept file") { session.accept() }
                     } else {
@@ -397,6 +567,10 @@ struct CompanionView: View {
                     }
                     Button(fa ? "لغو" : "Cancel", role: .cancel) { session.cancel() }
                 } else {
+                    PhotosPicker(selection: $photo, matching: .images, preferredItemEncoding: .current) {
+                        Label(fa ? "ارسال عکس به فرستنده" : "Send photo to Sender", systemImage: "photo")
+                    }
+                    .disabled(!session.ready || loading)
                     Button(fa ? "ارسال فایل به فرستنده" : "Send file to Sender") { picking = true }
                         .disabled(!session.ready || loading)
                     if loading { ProgressView(fa ? "در حال خواندن فایل…" : "Reading file…") }
@@ -407,8 +581,8 @@ struct CompanionView: View {
                     }
                 }
             } footer: {
-                Text(fa ? "این صفحه را روی هر دو گوشی در یک وای‌فای باز نگه دارید. دریافت فایل تا ۸ مگابایت نیاز به تأیید دارد. تماس، انتقال را متوقف می‌کند." :
-                    "Keep Sharing tools open on both phones on the same Wi-Fi. Files up to 8 MB require approval. Calls interrupt transfers.")
+                Text(fa ? "این صفحه را روی هر دو گوشی در یک وای‌فای باز نگه دارید. دریافت فایل تا ۲۵۶ مگابایت نیاز به تأیید دارد. با نسخه‌های جدید، انتقال پس از قطعی کوتاه ادامه می‌یابد." :
+                    "Keep Sharing tools open on both phones on the same Wi-Fi. Files up to 256 MB require approval. Updated apps resume after brief interruptions.")
             }
         }
         .navigationTitle(fa ? "ابزارهای اشتراک‌گذاری" : "Sharing tools")
@@ -434,30 +608,30 @@ struct CompanionView: View {
         .alert(fa ? "فایل خوانده نشد" : "Couldn’t read file", isPresented: $fileError) {
             Button(fa ? "باشه" : "OK", role: .cancel) {}
         } message: {
-            Text(fa ? "یک فایل در دسترس و غیرخالی تا ۸ مگابایت انتخاب کنید." :
-                "Choose a readable, nonempty file up to 8 MB.")
+            Text(fa ? "یک فایل در دسترس و غیرخالی تا ۲۵۶ مگابایت انتخاب کنید." :
+                "Choose a readable, nonempty file up to 256 MB.")
+        }
+        .onChange(of: photo) { selected in
+            guard let selected else { return }
+            loading = true
+            Task { @MainActor in
+                defer { loading = false; photo = nil }
+                if let file = try? await selected.loadTransferable(type: StagedPhoto.self) { session.offer(file) }
+                else { fileError = true }
+            }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { selection in
             guard let url = try? selection.get() else { return }
             session.result = nil
             loading = true
             Task { @MainActor in
-                let data = await Task.detached(priority: .userInitiated) { () -> Data? in
+                let file = await Task.detached(priority: .userInitiated) {
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    guard let input = try? FileHandle(forReadingFrom: url) else { return nil }
-                    defer { try? input.close() }
-                    do {
-                        var result = Data()
-                        while let part = try input.read(upToCount: 65_536), !part.isEmpty {
-                            guard result.count + part.count <= CompanionSession.limit else { return nil }
-                            result.append(part)
-                        }
-                        return result
-                    } catch { return nil }
+                    return try? StagedPhoto.stage(url)
                 }.value
                 loading = false
-                if let data, !data.isEmpty { session.offer(data, name: url.lastPathComponent) }
+                if let file { session.offer(file) }
                 else { fileError = true }
             }
         }

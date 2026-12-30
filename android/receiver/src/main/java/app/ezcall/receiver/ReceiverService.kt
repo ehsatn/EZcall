@@ -714,7 +714,7 @@ internal class ReceiverService : Service() {
     }
 
     override fun onDestroy() {
-        NearbyFiles.interrupted()
+        NearbyFiles.open?.cancel(notify = false)
         if (loading === this) loading = null
         startupPair?.fill(0)
         startupPair = null
@@ -742,6 +742,7 @@ internal class ReceiverService : Service() {
     }
 
     fun forget(onFinished: (Boolean) -> Unit = {}) {
+        NearbyFiles.open?.cancel(notify = false)
         if (leaving) return
         // Block queued writes before clearing so relayed data cannot reappear after the reset.
         leaving = true
@@ -1917,7 +1918,7 @@ internal class ReceiverService : Service() {
             }
             "app_notice" -> if (toolsReady) CompanionActivity.notice(this, message)
             "notice_result" -> if (toolsReady) SharedNoticeReply.result(this, id, message.optBoolean("ok"))
-            "file_invite", "file_lan", "file_cancel" -> if (toolsReady) {
+            "file_invite", "file_lan", "file_done", "file_cancel" -> if (toolsReady) {
                 NearbyFiles.dispatch("sender", message, state.inCall != null || state.managedCalls.isNotEmpty()) { link?.send(it) }
             }
             "recordings_batch" -> receiveRecordings(id, message)
@@ -1926,6 +1927,7 @@ internal class ReceiverService : Service() {
             "sync_lan", "sync_begin", "sms_batch", "sms_deleted_batch", "sms_unread_batch",
             "contacts_batch", "calls_batch", "sync_end", "error" -> receiveSyncControl(type, id, message)
             "unpair" -> if (runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false)) {
+                NearbyFiles.open?.cancel(notify = false)
                 // Stop reconnecting first: the Sender has already forgotten this phone.
                 leaving = true
                 dropPendingPersist()
