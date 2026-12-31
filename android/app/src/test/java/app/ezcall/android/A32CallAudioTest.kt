@@ -11,7 +11,7 @@ class A32CallAudioTest {
                 assertEquals(expected, A32CallAudio.allowsRedirect(uid, sim, flags and 1 != 0,
                     flags and 2 != 0, method, flags and 4 != 0))
             }
-        val parsed = AudioDiagnostics.attempt("attempt=1 stage=uplink_open route=redirect a32_probe=redirect_tx")!!
+        val parsed = AudioDiagnostics.attempt("attempt=1 stage=uplink_open route=redirect received_ms=0 voiced_ms=0 a32_probe=redirect_tx")!!
         assertEquals("redirect_tx", parsed["a32_probe"])
         assertFalse("a32_probe" in AudioDiagnostics.forUpload(parsed))
     }
