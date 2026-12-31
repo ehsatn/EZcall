@@ -23,7 +23,7 @@ internal object AudioBridge {
             "SM-A045F" -> 83
             else -> 82
         }
-        A32CallAudio.device() -> 85
+        A32CallAudio.device() -> 89
         else -> when (SenderFirmware.profile(android.os.Build.MODEL.orEmpty(), android.os.Build.VERSION.INCREMENTAL.orEmpty())) {
             SenderFirmware.GALAXY_A05_DZL1_AUDIO -> 79
             SenderFirmware.REDMI_OCEAN_AUDIO -> 84

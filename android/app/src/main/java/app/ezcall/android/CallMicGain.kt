@@ -81,6 +81,46 @@ internal class CallMicGain(private val ports: Ports) {
                 .filter { it.isSink && it.type == AudioDeviceInfo.TYPE_TELEPHONY && it.id > 0 }
         }
 
+        // Inspect the graph independently of patches(), which requires a public TX device.
+        // Keep identifiers inside this method and never use these observations to open a stream.
+        fun a32Snapshot(): A32TxTrace.Snapshot {
+            val publicTx = runCatching {
+                manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).count { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
+            }.getOrNull()
+            val generation = IntArray(1)
+            val ports = runCatching { list("listAudioPorts", generation) }.getOrNull()
+                ?: return A32TxTrace.Snapshot(publicTx)
+            val device = Class.forName("android.media.AudioDevicePort")
+            val devices = ports.filter(device::isInstance)
+            val raw = runCatching {
+                val ctor = AudioDeviceInfo::class.java.getDeclaredConstructor(device).apply { isAccessible = true }
+                devices.map { ctor.newInstance(it) }.filter {
+                    it.isSink && it.type == AudioDeviceInfo.TYPE_TELEPHONY && it.id > 0
+                }.map { it.id }.toSet()
+            }.getOrNull()
+            val native = runCatching {
+                val tx = Class.forName("android.media.AudioSystem").getField("DEVICE_OUT_TELEPHONY_TX").getInt(null)
+                devices.filter { it.number("type") == tx }.map { it.number("id") }.filter { it > 0 }.toSet()
+            }.getOrNull()
+            val partial = A32TxTrace.Snapshot(publicTx, raw?.size, native?.size)
+            if (raw == null && native == null) return partial
+            return runCatching {
+                val txIds = raw.orEmpty() + native.orEmpty()
+                val byId = ports.associateBy { it.number("id") }
+                val patchGeneration = IntArray(1)
+                val patches = list("listAudioPatches", patchGeneration)
+                check(generation[0] == patchGeneration[0])
+                val mix = Class.forName("android.media.AudioMixPort")
+                val txPatches = patches.filter { patch ->
+                    patch.array("sinks").any { it.get("port").number("id") in txIds }
+                }
+                val sources = txPatches.flatMap { it.array("sources") }
+                    .map { byId.getValue(it.get("port").number("id")) }
+                partial.copy(activeTx = txPatches.size, mixToTx = sources.count(mix::isInstance),
+                    deviceToTx = sources.count(device::isInstance))
+            }.getOrDefault(partial)
+        }
+
         fun patches(): List<DirectCallPaths.Patch> {
             val phone = manager.getDevices(AudioManager.GET_DEVICES_INPUTS or AudioManager.GET_DEVICES_OUTPUTS)
                 .filter { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
