@@ -281,6 +281,12 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         private val samsungRecorder = samsungRedirect || a22Shell || (A32CallAudio.device() && A32CallAudio.allows(Process.myUid(), sim,
             !allowRedirect, requireIsolation, method, micTrial))
         private var modemProbe: String? = null
+        private val txTrace = if (A32CallAudio.device()) A32TxTrace() else null
+        private var txPreference: Boolean? = null
+
+        private fun traceTx(phase: String) {
+            txTrace?.snapshot(phase) { CallMicGain.AndroidPorts(checkNotNull(audio)).a32Snapshot() }
+        }
         private val portAuthorization by lazy {
             // The public recorder and preferred-device APIs enforce their own permissions.
             // A recorder-capable shell need not have the global routing privilege.
@@ -441,6 +447,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         }
 
         private fun checkInterception(): Boolean {
+            traceTx("before")
             val interceptable = canIntercept()
             atOpenIntercept = interceptable
             rxPorts = telephonyPortCount(AudioManager.GET_DEVICES_INPUTS)
@@ -478,6 +485,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         }
 
         fun begin() {
+            if (record != null) traceTx("capture")
             record?.let(::startCapture)
             workers += thread(name = "xcall-uplink") { inject() }
         }
@@ -527,6 +535,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 if (samsungRedirect) {
                     // A change in call mode can replace the selected ports. Never rely on
                     // the earlier recorder check or send microphone data to the earpiece.
+                    traceTx("redirect")
                     modemProbe = "redirect_rx"
                     val input = checkNotNull(record)
                     val deadline = SystemClock.elapsedRealtime() + 250
@@ -752,7 +761,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 record?.activeRecordingConfiguration?.isClientSilenced
             }.getOrNull() else null
             val test = digitalSession
-            return AudioDiagnostics.encode(
+            traceTx("end")
+            val detail = AudioDiagnostics.encode(
                 "tap_hz" to test?.tapRate?.takeIf { it > 0 }, "tap_state" to test?.tapState,
                 "tap_score" to test?.tapScore, "reply_score" to test?.replyScore,
                 "attempt" to attempt, "stage" to stage.name.lowercase(),
@@ -791,6 +801,8 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 "telephony_rx" to atOpenRx, "telephony_tx" to atOpenTx, "interceptable" to atOpenIntercept,
                 "playback" to playback, "rx_channels" to record?.channelCount, "rx_hz" to record?.sampleRate, "tx_hz" to track?.sampleRate
             )
+            val trace = txTrace?.encode() ?: return detail
+            return "$detail a32_tx=$trace".takeIf { it.length <= AudioDiagnostics.MAX_DETAIL } ?: detail
         }
 
         private fun sendEvidence(detail: String?) {
@@ -1563,7 +1575,9 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             // Some policies select telephony automatically but reject a preferred-device request.
             // Prime with silence only. Activation and every write still require the exact modem port.
             return try {
-                if (!sink.setPreferredDevice(port)) log("TX preference declined, verifying policy-selected port")
+                val accepted = sink.setPreferredDevice(port)
+                txPreference = accepted
+                if (!accepted) log("TX preference declined, verifying policy-selected port")
                 sink
             } catch (error: Exception) {
                 sink.release()
@@ -1598,6 +1612,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
         @RequiresApi(31)
         private fun openSamsungUplink() {
             val input = checkNotNull(record)
+            traceTx("capture")
             for (policy in listOf(false, true)) {
                 for (rate in listOf(16_000, 8_000, 48_000)) {
                     if (audio?.mode != samsungMode || !matches(rxPort, singleRoute(input))) return
@@ -1607,24 +1622,39 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                         .filter { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
                     val raw = runCatching { CallMicGain.AndroidPorts(manager).modemOutputs() }.getOrNull()
                     val ports = (listed + raw.orEmpty()).distinctBy { it.id }
+                    txPreference = null
+                    var observedType: Int? = null
+                    var latePublic: Int? = null
+                    var lateRaw: Int? = null
+                    fun note(result: String) {
+                        txTrace?.trial(policy, rate, listed.size, raw?.size, txPreference, observedType, result,
+                            latePublic, lateRaw)
+                    }
                     if (ports.size > 1) {
+                        note("ambiguous")
                         modemProbe = "ambiguous"
                         return
                     }
                     txPort = ports.singleOrNull()
-                    if (!policy && txPort == null) break
+                    if (!policy && txPort == null) {
+                        note("absent")
+                        break
+                    }
                     val format = AudioFormat.Builder().setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
                     modemProbe = if (policy) "policy" else if (listed.isEmpty()) "raw_tx" else "late_tx"
+                    note("open")
                     val sink = runCatching {
                         if (policy) Samsung13Recorder.policyTrack(format) else portTrack(format)
                     }.onFailure { openError = openErrorCode(it) }.getOrNull() ?: continue
                     try {
+                        note("init")
                         if (sink.state != AudioTrack.STATE_INITIALIZED || sink.sampleRate != rate) {
                             openError = "not_initialized"
                             continue
                         }
-                        if (policy) txPort?.let { sink.setPreferredDevice(it) }
+                        if (policy) txPort?.let { txPreference = sink.setPreferredDevice(it) }
+                        note("write")
                         sink.setStartThresholdInFrames(rate / 25)
                         sink.play()
                         val silence = ByteArray(rate / 25 * 2)
@@ -1632,18 +1662,24 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                             openError = "invalid_state"
                             continue
                         }
+                        note("route")
                         val deadline = SystemClock.elapsedRealtime() + 220
                         var actual = routedOutput(sink)
                         while (actual?.type != AudioDeviceInfo.TYPE_TELEPHONY && waitForAudio(deadline))
                             actual = routedOutput(sink)
+                        traceTx("playing")
+                        observedType = actual?.type
                         // The policy track itself may publish TX after the initial port enumeration.
                         // Only accept a single modem sink and verify its actual route before speech.
                         if (txPort == null) {
                             val published = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                                 .filter { it.type == AudioDeviceInfo.TYPE_TELEPHONY }
                             val fresh = runCatching { CallMicGain.AndroidPorts(manager).modemOutputs() }.getOrNull()
+                            latePublic = published.size
+                            lateRaw = fresh?.size
                             val sinks = (published + fresh.orEmpty()).distinctBy { it.id }
                             if (sinks.size > 1) {
+                                note("ambiguous")
                                 modemProbe = "ambiguous"
                                 return
                             }
@@ -1651,19 +1687,22 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                             // The A22 initially reported its earpiece, even with a valid RX.
                             // A newly published TX still needs an explicit routing request.
                             if (txPort != null && !matches(txPort, actual)) {
-                                sink.setPreferredDevice(checkNotNull(txPort))
+                                txPreference = sink.setPreferredDevice(checkNotNull(txPort))
                                 val until = SystemClock.elapsedRealtime() + 180
                                 while (!matches(txPort, routedOutput(sink)) && waitForAudio(until)) Unit
                             }
                             actual = routedOutput(sink)
                         }
                         outputType = actual?.type
+                        observedType = outputType
                         if (actual == null || !actual.isSink || actual.id <= 0 || actual.type != AudioDeviceInfo.TYPE_TELEPHONY ||
                             (txPort != null && !matches(txPort, actual))) {
+                            note("wrong")
                             modemProbe = if (actual == null) "unreported" else "wrong_output"
                             openError = "unsupported"
                             continue
                         }
+                        note("matched")
                         if (samsungRedirect) modemProbe = "redirect_tx"
                         sink.pause()
                         sink.flush()

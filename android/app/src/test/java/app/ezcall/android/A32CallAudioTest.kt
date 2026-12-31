@@ -4,6 +4,45 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class A32CallAudioTest {
+    @Test fun txGraphAndPerRateResultsSurviveLocalJournalOnly() {
+        val trace = A32TxTrace()
+        trace.snapshot("before") { A32TxTrace.Snapshot(0, 0, 1, 1, 0, 1) }
+        trace.snapshot("before") { error("must not replace initial evidence") }
+        trace.snapshot("capture") { throw SecurityException("restricted") }
+        trace.snapshot("redirect") { A32TxTrace.Snapshot(0, 1, 1) }
+        trace.snapshot("playing") { A32TxTrace.Snapshot(1, 1, 1, 1, 1, 0) }
+        trace.snapshot("end") { A32TxTrace.Snapshot(0, 0) }
+        for (rate in listOf(16000, 8000, 48000)) {
+            trace.trial(false, rate, 1, 1, false, 1, "wrong")
+            trace.trial(true, rate, 0, null, null, 2, "wrong", 0, 0)
+        }
+        trace.trial(true, 48000, 0, 0, true, 18, "matched", 1, 1)
+        val detail = AudioDiagnostics.encode("attempt" to 9, "stage" to "uplink_open", "route" to "redirect",
+            "received_ms" to 0, "voiced_ms" to 0, "a32_tx" to trace.encode())
+        val entry = ConnectionJournal.Entry(100L, ConnectionJournal.Code.AUDIO_EVIDENCE, detail)
+        val decoded = ConnectionJournal.decode(ConnectionJournal.encode(entry))!!
+        assertEquals(detail, decoded.detail)
+        val local = ConnectionJournal.reportAudioAttempts(listOf(decoded), 0L).single()
+        val fields = local["a32_tx"] as Map<*, *>
+        fun row(key: String) = fields[key] as Map<*, *>
+        assertEquals(11, fields.size)
+        assertEquals(0, row("before")["public_tx"])
+        assertEquals(1, row("before")["native_tx"])
+        assertNull(row("capture")["raw_tx"])
+        assertEquals(false, row("direct16")["preferred"])
+        assertEquals(2, row("policy8")["output_type"])
+        assertEquals(1, row("policy48")["late_public_tx"])
+        assertEquals("matched", row("policy48")["result"])
+        assertFalse(DeviceProfile.json(local).contains("restricted"))
+        assertFalse("a32_tx" in AudioDiagnostics.forUpload(local))
+    }
+
+    @Test fun txTraceRejectsUnrecognizedFieldsAndValues() {
+        for (bad in listOf("name:0:0:1:0:0:0", "before:0:0:300:0:0:0",
+            "policy16:0:0:unset:1:unknown:0:0", "direct8:0:0:yes:18:matched:0:0",
+            "before:0:0:0:0:0:0,before:0:0:0:0:0:0")) assertNull(A32TxTrace.decode(bad))
+    }
+
     @Test fun redirectRequiresRootAndFullIsolation() {
         for (uid in listOf(0, 2000, 10100)) for (sim in SimPath.entries)
             for (method in HandsetMethod.entries) for (flags in 0..7) {
