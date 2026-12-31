@@ -121,6 +121,53 @@ internal class CallMicGain(private val ports: Ports) {
             }.getOrDefault(partial)
         }
 
+        // Type codes only. Do not retain Android port IDs, device addresses or product names.
+        fun outputGraph(): Map<String, String> {
+            val result = linkedMapOf<String, String>()
+            result["public"] = runCatching {
+                OutputSurvey.bounded(manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+                    .map { "t${it.type.coerceIn(0, 255)}" }.distinct(), 220)
+            }.getOrDefault("unavailable")
+            val generation = IntArray(1)
+            val ports = runCatching { list("listAudioPorts", generation) }.getOrNull()
+            val device = Class.forName("android.media.AudioDevicePort")
+            val mix = Class.forName("android.media.AudioMixPort")
+            val raw = runCatching {
+                checkNotNull(ports).filter(device::isInstance).mapNotNull { port ->
+                    val type = port.number("type")
+                    // Negative types identify input devices.
+                    if (type <= 0) null else port.number("id") to "x${type.toString(16)}"
+                }.toMap()
+            }.getOrNull()
+            result["raw"] = raw?.let { OutputSurvey.bounded(it.values.distinct(), 320) } ?: "unavailable"
+            result["patches"] = runCatching {
+                val byId = checkNotNull(ports).associateBy { it.number("id") }
+                val patchGeneration = IntArray(1)
+                val patches = list("listAudioPatches", patchGeneration)
+                check(generation[0] == patchGeneration[0])
+                val routes = patches.flatMap { patch ->
+                    val sources = patch.array("sources").map {
+                        val port = byId[it.get("port").number("id")]
+                        when {
+                            mix.isInstance(port) -> "mix"
+                            device.isInstance(port) -> "device"
+                            else -> "unknown"
+                        }
+                    }
+                    patch.array("sinks").flatMap { sink ->
+                        val id = sink.get("port").number("id")
+                        val target = when {
+                            mix.isInstance(byId[id]) -> "mix"
+                            else -> raw?.get(id) ?: "unknown"
+                        }
+                        sources.map { "$it.$target" }
+                    }
+                }
+                OutputSurvey.bounded(routes.distinct(), 400)
+            }.getOrDefault("unavailable")
+            return result
+        }
+
         fun patches(): List<DirectCallPaths.Patch> {
             val phone = manager.getDevices(AudioManager.GET_DEVICES_INPUTS or AudioManager.GET_DEVICES_OUTPUTS)
                 .filter { it.type == AudioDeviceInfo.TYPE_TELEPHONY }

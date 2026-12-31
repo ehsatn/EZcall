@@ -156,7 +156,7 @@ internal object DeviceProfile {
                 }
             }.map(::boundedTest)
         }
-        if (localFile && actions.isNotEmpty()) {
+        if (localFile && (actions.isNotEmpty() || attempts.any { "output_survey" in it })) {
             // A saved file need not discard early test methods to meet the cloud upload limit.
             val data = json(report).toByteArray(Charsets.UTF_8)
             return Payload(data, null) { data }

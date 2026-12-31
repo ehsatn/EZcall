@@ -14,28 +14,8 @@ import kotlin.math.sin
 // Loopback protocol between the relay and the call audio component that runs as the shell user.
 // Both sides prove the shared token before any audio flows. Messages are type, 16-bit length, payload.
 internal object AudioBridge {
-    val VERSION = when {
-        HanoferAudio.matchesDevice() -> 69
-        legacyRecorderSdk() -> if (SenderFirmware.profile(android.os.Build.MODEL, android.os.Build.VERSION.INCREMENTAL)
-            .retryRecorderPort(android.os.Build.VERSION.SDK_INT)) 86 else 77
-        A22CallAudio.device() -> when (android.os.Build.MODEL) {
-            "SM-N950F" -> 87
-            "SM-A045F" -> 83
-            else -> 82
-        }
-        A32CallAudio.device() -> 89
-        else -> when (SenderFirmware.profile(android.os.Build.MODEL.orEmpty(), android.os.Build.VERSION.INCREMENTAL.orEmpty())) {
-            SenderFirmware.GALAXY_A05_DZL1_AUDIO -> 79
-            SenderFirmware.REDMI_OCEAN_AUDIO -> 84
-            SenderFirmware.GALAXY_A54_AUDIO -> 81
-            SenderFirmware.MOTO_Z2_AUDIO, SenderFirmware.OPPO_A77_AUDIO, SenderFirmware.HONOR_RMO_AUDIO -> 88
-            SenderFirmware.NOKIA_61_PL2_AUDIO -> 75
-            SenderFirmware.GALAXY_A14_AUDIO -> 74
-            SenderFirmware.NOTHING_PHONE_2A_CALIBRATION -> 71
-            // Earlier helpers must restart to open capture after minimum volume is applied.
-            else -> 73
-        }
-    }
+    // All firmware profiles now include the local output survey during calibration.
+    const val VERSION = 90
     const val HANDSET_ISOLATION_FAILED = "Android couldn't keep audio off the sending phone."
     const val TELEPHONY_AUDIO_UNAVAILABLE = "Android doesn't expose the call audio route on this phone."
     const val SAMPLE_RATE = Opus.SAMPLE_RATE
