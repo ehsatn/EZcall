@@ -4244,6 +4244,7 @@ internal fun canResumeWirelessAudio(configured: Boolean, paired: Boolean, method
     configured && paired && method == CallAudio.Setup.Method.WIRELESS && active == null && !busy
 
 internal fun wirelessAudioSetupError(error: Throwable, manualPort: Boolean): Int = when {
+    error is LocalAdb.WirelessDisabled -> R.string.s_wireless_resume
     error is LocalAdb.PortNotFound -> R.string.s_audio_port_missing
     error is AdbIdentity.Unverified -> R.string.s_audio_unverified
     error is CallAudio.Setup.ComponentNotReady -> R.string.s_audio_component_failed

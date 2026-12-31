@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class A32CallAudioTest {
+    @Test fun redirectRequiresRootAndFullIsolation() {
+        for (uid in listOf(0, 2000, 10100)) for (sim in SimPath.entries)
+            for (method in HandsetMethod.entries) for (flags in 0..7) {
+                val expected = uid == 0 && flags == 3 && method == HandsetMethod.MUTE && sim == SimPath.SYSTEM
+                assertEquals(expected, A32CallAudio.allowsRedirect(uid, sim, flags and 1 != 0,
+                    flags and 2 != 0, method, flags and 4 != 0))
+            }
+        val parsed = AudioDiagnostics.attempt("attempt=1 stage=uplink_open route=redirect received_ms=0 voiced_ms=0 a32_probe=redirect_tx")!!
+        assertEquals("redirect_tx", parsed["a32_probe"])
+        assertFalse("a32_probe" in AudioDiagnostics.forUpload(parsed))
+    }
+
     @Test fun restrictedToTheReportedRootedRomInNormalIsolatedMode() {
         assertTrue(A32CallAudio.matches(33, "SM-A325F", "A325FXXSCDYB2"))
         assertFalse(A32CallAudio.matches(34, "SM-A325F", "A325FXXSCDYB2"))

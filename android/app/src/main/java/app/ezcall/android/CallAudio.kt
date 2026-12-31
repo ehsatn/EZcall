@@ -778,7 +778,11 @@ internal class CallAudio(private val context: Context, private val events: Event
                     if (interactive) 45 else 5, onRootGranted
                 )
                 Method.SHIZUKU -> ShizukuAudioLauncher.launch(context, port, token, interactive)
-                Method.WIRELESS -> LocalAdb.shell(context, launchCommand(apk, port, token), connectPort)
+                Method.WIRELESS -> {
+                    if (connectPort == null && LocalAdb.wirelessEnabled(context) == false)
+                        throw LocalAdb.WirelessDisabled()
+                    LocalAdb.shell(context, launchCommand(apk, port, token), connectPort)
+                }
                 Method.USB -> error("USB requires external setup")
             }
             // Keep the previous token if the launcher rejects the request.

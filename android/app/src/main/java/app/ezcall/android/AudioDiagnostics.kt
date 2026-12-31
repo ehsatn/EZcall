@@ -44,7 +44,10 @@ internal object AudioDiagnostics {
             "stall" -> value.takeIf(stalls::contains)
             "direct" -> value.takeIf(directValues::contains)
             "uplink_check" -> value.takeIf { it == "reached" || it == "unknown" }
-            "a32_probe", "a22_probe" -> value.takeIf { it in setOf("raw_tx", "late_tx", "policy", "ambiguous", "unreported", "wrong_output") }
+            "a32_probe", "a22_probe" -> value.takeIf {
+                it in setOf("raw_tx", "late_tx", "policy", "ambiguous", "unreported", "wrong_output") ||
+                    it in setOf("redirect_request", "redirect_rx", "redirect_tx", "redirect_refused")
+            }
             "recorder_source" -> value.takeIf { it == "mixed" || it == "downlink" || it == "unavailable" }
             "sim_path" -> value.takeIf { name -> SimPath.entries.any { it.name.lowercase() == name } }
             "handset_method" -> value.takeIf { name -> HandsetMethod.entries.any { it.name.lowercase() == name } }

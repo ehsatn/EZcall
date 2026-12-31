@@ -16,12 +16,19 @@ import kotlin.math.sin
 internal object AudioBridge {
     val VERSION = when {
         HanoferAudio.matchesDevice() -> 69
-        legacyRecorderSdk() -> 77
-        A22CallAudio.device() -> 80
-        A32CallAudio.device() -> 78
+        legacyRecorderSdk() -> if (SenderFirmware.profile(android.os.Build.MODEL, android.os.Build.VERSION.INCREMENTAL)
+            .retryRecorderPort(android.os.Build.VERSION.SDK_INT)) 86 else 77
+        A22CallAudio.device() -> when (android.os.Build.MODEL) {
+            "SM-N950F" -> 87
+            "SM-A045F" -> 83
+            else -> 82
+        }
+        A32CallAudio.device() -> 85
         else -> when (SenderFirmware.profile(android.os.Build.MODEL.orEmpty(), android.os.Build.VERSION.INCREMENTAL.orEmpty())) {
             SenderFirmware.GALAXY_A05_DZL1_AUDIO -> 79
             SenderFirmware.REDMI_OCEAN_AUDIO -> 84
+            SenderFirmware.GALAXY_A54_AUDIO -> 81
+            SenderFirmware.MOTO_Z2_AUDIO, SenderFirmware.OPPO_A77_AUDIO, SenderFirmware.HONOR_RMO_AUDIO -> 88
             SenderFirmware.NOKIA_61_PL2_AUDIO -> 75
             SenderFirmware.GALAXY_A14_AUDIO -> 74
             SenderFirmware.NOTHING_PHONE_2A_CALIBRATION -> 71

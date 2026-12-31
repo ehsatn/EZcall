@@ -337,7 +337,8 @@ internal class CallAudioCalibration {
     fun bind(id: String, candidates: List<Route>, testPorts: Boolean = false, internet: Boolean = false,
              prioritizeTx: Boolean = false, deferRedirect: Boolean = false, earlyRx: Boolean = false,
              android13Tx: Boolean = false, liveCallSource: Boolean = false, samsungRecorder: Boolean = false,
-             autoMinimum: Boolean = false, redmiTx: Boolean = false, android15Tx: Boolean = false) {
+             autoMinimum: Boolean = false, redmiTx: Boolean = false, android15Tx: Boolean = false,
+             samsungRedirect: Boolean = false) {
         if (phase != Phase.WAITING) return
         callId = id
         guidedCall = if (guidedNumber) GuidedCall() else null
@@ -367,7 +368,12 @@ internal class CallAudioCalibration {
                 // Mixed capture is reserved for a human listener, never for number recognition.
                 val normal = routes.filter { it.normal && it.sim == SimPath.SYSTEM }
                 val sources = if (liveConversation) listOf(SimPath.RX, SimPath.CALL_RX) else listOf(SimPath.RX)
-                normal.flatMap { base -> sources.map { base.copy(method = HandsetMethod.MUTE, sim = it) } } + normal
+                normal.flatMap { base ->
+                    val ports = sources.map { base.copy(method = HandsetMethod.MUTE, sim = it) }
+                    if (samsungRedirect && liveConversation && !internet)
+                        ports + base.copy(normal = false, method = HandsetMethod.MUTE)
+                    else ports
+                } + normal
             }
             (guidedNumber || liveConversation) && android13Tx && !testPorts -> {
                 // The system track and direct 16 kHz both failed on DXB1. Exercise
