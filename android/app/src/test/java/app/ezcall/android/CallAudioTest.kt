@@ -78,6 +78,58 @@ class CallAudioTest {
         assertEquals(9, AudioBridge.uplinkQueueFrames(true, extra))
     }
 
+    @Test fun reportedAudioTrialsAreLimitedToMatchingBuilds() {
+        for ((model, build, sdk) in listOf(Triple("Moto Z (2)", "10b08cba49", 35),
+                Triple("CPH2339", "S.270b831-12af1", 34))) {
+            val fw = SenderFirmware.profile(model, build)
+            assertTrue(fw.supportsLiveTest)
+            for (sim in listOf(SimPath.TX_16, SimPath.TX_8, SimPath.TX_48)) {
+                assertTrue(fw.supportsPath(sim, sdk))
+                assertFalse(fw.supportsPath(sim, sdk + 1))
+                assertFalse(SenderFirmware.profile(model, build + "x").supportsPath(sim, sdk))
+                assertFalse(sim.acceptsOutput(1, 23, 24, true))
+                assertFalse(sim.acceptsOutput(1, 23, 23, false))
+            }
+        }
+        val honor = SenderFirmware.profile("RMO-NX1", "7.1.0.337C185E7R2P4")
+        assertTrue(honor.supportsAndroid13Tx(33))
+        assertFalse(honor.supportsAndroid13Tx(34))
+        assertFalse(honor.supportsPath(SimPath.TX_16, 33))
+        val a31 = SenderFirmware.profile("SM-A315F", "A315FXXS5DXB1")
+        assertTrue(a31.retryRecorderPort(31))
+        assertFalse(a31.retryRecorderPort(32))
+        assertFalse(SenderFirmware.STANDARD.retryRecorderPort(31))
+        for ((model, build) in listOf("SM-A526B" to "A526BXXSCGYC1", "SM-A528B" to "A528BXXSBGYI3")) {
+            val fw = SenderFirmware.profile(model, build)
+            assertTrue(fw.supportsLiveTest && fw.prioritizeTx && fw.deferRedirect)
+            assertFalse(SenderFirmware.profile(model, build + "x").supportsLiveTest)
+        }
+    }
+
+    @Test fun a54AbsorbsBluetoothAndWifiBurstsWithoutIncreasingStartupReserve() {
+        val fw = SenderFirmware.profile("SM-A546E", "A546EXXSPGZL1")
+        assertEquals(0, SenderFirmware.profile("SM-A546E", "A546EXXSPGZL2").normalBurstFrames)
+        assertEquals(0, SenderFirmware.profile("SM-A546B", "A546EXXSPGZL1").normalBurstFrames)
+        for (wifi in listOf(false, true)) {
+            val capacity = AudioBridge.uplinkQueueFrames(wifi, fw.normalUplinkExtraFrames, fw.normalBurstFrames)
+            assertEquals(if (wifi) 12 else 8, capacity)
+            val queue = java.util.concurrent.ArrayBlockingQueue<AudioBridge.QueuedPcm>(capacity)
+            val voice = AudioBridge.UplinkPcm(fw.normalUplinkExtraFrames, burstFrames = fw.normalBurstFrames)
+            fun push(index: Int, at: Long) = queue.add(AudioBridge.QueuedPcm(byteArrayOf(index.toByte()), at, wifi))
+            val reserve = if (wifi) 5 else 3
+            repeat(reserve - 1) { push(it, 0) }
+            assertNull(voice.poll(queue, 0))
+            push(reserve - 1, 0)
+            assertArrayEquals(byteArrayOf(0), voice.poll(queue, 0))
+            for (i in reserve..capacity) push(i, 20)
+            for (i in 1..capacity) assertArrayEquals(byteArrayOf(i.toByte()), voice.poll(queue, i * 20L))
+            assertEquals(0, voice.expiredFrames)
+            push(42, 500)
+            assertNull(voice.poll(queue, 500 + capacity * AudioBridge.FRAME_MS))
+            assertEquals(1, voice.expiredFrames)
+        }
+    }
+
     @Test fun onlyTheVerifiedHanoferFirmwareEnablesTheModemMixer() {
         val rom = "alps/full_k37mv1_64_bsp/k37mv1_64_bsp:12/O11019/1721448493:user/test-keys"
         assertTrue(HanoferAudio.matchesFirmware(27, "hanofer 5300 4G", rom))

@@ -12,7 +12,7 @@ internal object AudioSetupDiagnostics {
     private fun scope() = "${AudioBridge.VERSION}|${Build.FINGERPRINT}"
 
     enum class Failure {
-        PORT_NOT_FOUND, CONNECT_FAILED, IDENTITY_UNVERIFIED, TIMEOUT, PERMISSION_DENIED, COMPONENT_NOT_READY, OTHER
+        WIRELESS_DISABLED, PORT_NOT_FOUND, CONNECT_FAILED, IDENTITY_UNVERIFIED, TIMEOUT, PERMISSION_DENIED, COMPONENT_NOT_READY, OTHER
     }
 
     enum class ShizukuIssue {
@@ -37,6 +37,7 @@ internal object AudioSetupDiagnostics {
     }
 
     fun classify(error: Throwable) = when (error) {
+        is LocalAdb.WirelessDisabled -> Failure.WIRELESS_DISABLED
         is LocalAdb.PortNotFound -> Failure.PORT_NOT_FOUND
         is LocalAdb.ConnectFailed -> Failure.CONNECT_FAILED
         is AdbIdentity.Unverified -> Failure.IDENTITY_UNVERIFIED

@@ -50,6 +50,13 @@ internal enum class SenderFirmware(
     // Short reconnects and bursty return audio on the otherwise verified normal CoC path.
     GALAXY_A25_AUDIO("SM-A256E" to "A256EXXSEFZK5",
         initialIphoneLinkDelayMs = AdaptiveLinkTiming.FAST_MS, normalUplinkExtraFrames = 3),
+    // Both CoC and Wi-Fi overflowed on normal calls. Leave startup buffering unchanged.
+    GALAXY_A54_AUDIO("SM-A546E" to "A546EXXSPGZL1", normalBurstFrames = 3),
+    GALAXY_A52_AUDIO("SM-A526B" to "A526BXXSCGYC1", prioritizeTx = true, deferRedirect = true),
+    MOTO_Z2_AUDIO("Moto Z (2)" to "10b08cba49"),
+    OPPO_A77_AUDIO("CPH2339" to "S.270b831-12af1"),
+    HONOR_RMO_AUDIO("RMO-NX1" to "7.1.0.337C185E7R2P4", normalBurstFrames = 3),
+    GALAXY_A31_RECORDER("SM-A315F" to "A315FXXS5DXB1"),
     REDMI_OCEAN_AUDIO("2303CRA44A" to "OS2.0.215.0.VHZMIXM", normalBurstFrames = 3),
     NOKIA_61_PL2_AUDIO("Nokia 6.1" to "bb9b385075"),
     SAMSUNG_PSTN_INTERCEPTION_CHECK(
@@ -76,10 +83,13 @@ internal enum class SenderFirmware(
         return preference.select(CallMedia.COC in paths, CallMedia.GATT in paths, CallMedia.WIFI in paths)
     }
 
+    fun retryRecorderPort(sdk: Int) = this == GALAXY_A31_RECORDER && sdk == 31
+
     val supportsLiveTest get() = this == NOTHING_PHONE_2A_CALIBRATION || this == NOTHING_PHONE_2A_BLE ||
         this == GALAXY_A73_AUDIO || this == GALAXY_A14_AUDIO || this == XIAOMI_MI_10T_PRO_AUDIO ||
         this == REDMI_OCEAN_AUDIO || this == GALAXY_A71_AUDIO || this == NOKIA_61_PL2_AUDIO ||
-        this == GALAXY_A05_DZL1_AUDIO
+        this == GALAXY_A05_DZL1_AUDIO || this == GALAXY_A54_AUDIO || this == GALAXY_A52_AUDIO ||
+        this == GALAXY_A52S_AUDIO || this == MOTO_Z2_AUDIO || this == OPPO_A77_AUDIO || this == HONOR_RMO_AUDIO
 
     fun calibrationPaths(preference: CallMediaPreference, paths: List<CallMedia>, live: Boolean, guided: Boolean): List<CallMedia> {
         val ordered = (listOfNotNull(calibrationMedia(preference, paths, live || guided)) + paths).distinct()
@@ -109,16 +119,19 @@ internal enum class SenderFirmware(
     val supportsLiveMinimumVolume get() = this == NOTHING_PHONE_2A_CALIBRATION || this == GALAXY_A14_AUDIO ||
         this == REDMI_OCEAN_AUDIO
 
-    // On Android 13 only this build may try a pinned output with full mute.
+    // Only tested Android 13 profiles may try a pinned output with full mute.
     // Keep the system recorder and normal call mode on both paths.
-    fun supportsAndroid13Tx(sdk: Int) = this == GALAXY_A71_AUDIO && sdk == 33
+    fun supportsAndroid13Tx(sdk: Int) = (this == GALAXY_A71_AUDIO || this == HONOR_RMO_AUDIO) && sdk == 33
 
-    fun supportsAndroid15Tx(sdk: Int) = sdk == 35 && (this == NOKIA_61_PL2_AUDIO || this == GALAXY_A05_DZL1_AUDIO)
+    fun supportsAndroid15Tx(sdk: Int) = sdk == 35 &&
+        (this == NOKIA_61_PL2_AUDIO || this == GALAXY_A05_DZL1_AUDIO || this == MOTO_Z2_AUDIO)
+
+    fun supportsRateTrials(sdk: Int) = supportsAndroid15Tx(sdk) || (sdk == 34 && this == OPPO_A77_AUDIO)
 
     fun supportsPath(sim: SimPath, sdk: Int): Boolean = when (sim) {
-        SimPath.TX_48 -> supportsAndroid13Tx(sdk) || supportsAndroid15Tx(sdk)
+        SimPath.TX_48 -> supportsAndroid13Tx(sdk) || supportsRateTrials(sdk)
         SimPath.TX_8 -> supportsAndroid13Tx(sdk) || supportsPath(SimPath.TX_16, sdk)
-        SimPath.TX_16 -> (this == REDMI_OCEAN_AUDIO && sdk >= 34) || supportsAndroid15Tx(sdk)
+        SimPath.TX_16 -> (this == REDMI_OCEAN_AUDIO && sdk >= 34) || supportsRateTrials(sdk)
         SimPath.CALL_RX -> (this == NOTHING_PHONE_2A_CALIBRATION || this == GALAXY_A14_AUDIO ||
             this == REDMI_OCEAN_AUDIO) && sdk >= 34
         else -> true

@@ -1058,6 +1058,9 @@ internal class RelayService : Service() {
             updateLocalHotspot()
             networkRecovery.start()
             rikka.shizuku.Shizuku.addBinderReceivedListener(resumeShizuku)
+            if (Build.VERSION.SDK_INT >= 30) runCatching {
+                contentResolver.registerContentObserver(LocalAdb.wirelessSetting, false, wirelessObserver)
+            }
             SenderInCallService.listeners.add(nativeCallListener)
             refreshNativeCalls()
             callAudio = CallAudio(applicationContext, audioEvents).also {
@@ -1095,6 +1098,23 @@ internal class RelayService : Service() {
                 postResumeNotice()
                 stopWith(null)
             } else stopWith("Could not start relay. Check Bluetooth and Nearby devices permissions.")
+        }
+    }
+
+    // A verified helper can stay live after debugging is switched off. Reconnect only
+    // when the user turns it back on and there is no active call or interactive setup.
+    private val recoverWireless = Runnable {
+        if (stopped || !started || call != null || audioCall != null || SenderTasks.audioSetup.running ||
+            callAudio?.status != CallAudio.Status.NONE || !CallAudio.Setup.enabled(this) ||
+            CallAudio.Setup.method(this) != CallAudio.Setup.Method.WIRELESS ||
+            LocalAdb.wirelessEnabled(this) != true || !WirelessPairing.isPaired(this)) return@Runnable
+        callAudio?.connect(launch = true)
+    }
+    private val wirelessObserver = object : ContentObserver(handler) {
+        override fun onChange(selfChange: Boolean) {
+            handler.removeCallbacks(recoverWireless)
+            if (!stopped && LocalAdb.wirelessEnabled(this@RelayService) == true)
+                handler.postDelayed(recoverWireless, 1_000L)
         }
     }
 
@@ -3217,6 +3237,7 @@ internal class RelayService : Service() {
                 compareModesPerTransport = firmware.compareCalibrationModesPerTransport
             ) else emptyList()
             calibration.bind(id, candidates, samsungRecorder = Samsung13Recorder.selected(this),
+                samsungRedirect = Samsung13Recorder.selected(this) && !CallAudio.Setup.normalCallMode(this),
                 testPorts = supportsHandsetAudioIsolation(), internet = channel.internetAudio(),
                 prioritizeTx = firmware.prioritizeTx, deferRedirect = firmware.deferRedirect,
                 earlyRx = firmware == SenderFirmware.XIAOMI_MI_10T_PRO_AUDIO,
@@ -3224,7 +3245,7 @@ internal class RelayService : Service() {
                 liveCallSource = firmware.supportsPath(SimPath.CALL_RX, Build.VERSION.SDK_INT),
                 autoMinimum = Build.VERSION.SDK_INT >= 33,
                 redmiTx = firmware == SenderFirmware.REDMI_OCEAN_AUDIO && firmware.supportsPath(SimPath.TX_16, Build.VERSION.SDK_INT),
-                android15Tx = firmware.supportsAndroid15Tx(Build.VERSION.SDK_INT))
+                android15Tx = firmware.supportsRateTrials(Build.VERSION.SDK_INT))
             if (!calibration.running) {
                 refreshTestOffer()
                 stopReceiverAudio(id)
@@ -3352,6 +3373,8 @@ internal class RelayService : Service() {
         val isolationSupported = supportsHandsetAudioIsolation()
         val normalRequested = CallAudio.Setup.normalCallMode(this)
         val manualMode = if (testing) null else peer?.let { UplinkHealth.overrides(this, it.id).mode }
+        val savedSamsung = !testing && !normalRequested && manualMode == null && !channel.internetAudio() &&
+            Samsung13Recorder.savedRedirect(fixed, media) && Samsung13Recorder.selected(this)
         val normalOnly = !isolationSupported || (normalRequested && manualMode == null)
         val learnedNormal = UplinkHealth.preferredAutomaticRouteIsNormal(this, peer?.id)
         callSetupWakeLock.acquire(AUDIO_SETUP_TIMEOUT_MS)
@@ -3364,7 +3387,7 @@ internal class RelayService : Service() {
         audioCommitted = false
         audioPublished = false
         val plan = routePlan?.takeIf { it.callId == id } ?:
-            (fixed?.takeIf { testing }?.let { CallAudioRoute(id, it.normal, canSwitch = false, canRemember = false) } ?:
+            (fixed?.takeIf { testing || savedSamsung }?.let { CallAudioRoute(id, it.normal, canSwitch = false, canRemember = false) } ?:
                 CallAudioRoute.initial(id, normalOnly,
                     Build.MODEL, Build.VERSION.INCREMENTAL, learnedNormal,
                     calibratedNormal = fixed?.normal,
@@ -3380,6 +3403,7 @@ internal class RelayService : Service() {
         activeAudioRoute = null
         val selection = when {
             testing -> "calibration"
+            savedSamsung -> "saved_calibration"
             !isolationSupported -> "platform_normal"
             manualMode == CallAudioMode.REDIRECT -> "manual_redirect"
             normalRequested || manualMode == CallAudioMode.NORMAL -> "manual_normal"
@@ -5283,6 +5307,8 @@ internal class RelayService : Service() {
         localHotspot = null
         localHotspotHolds.clear()
         manualHotspotPending = null
+        runCatching { contentResolver.unregisterContentObserver(wirelessObserver) }
+        handler.removeCallbacks(recoverWireless)
         rikka.shizuku.Shizuku.removeBinderReceivedListener(resumeShizuku)
         handler.removeCallbacks(recoverShizuku)
         SenderInCallService.listeners.remove(nativeCallListener)

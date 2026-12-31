@@ -38,6 +38,9 @@ class WirelessPairingTest {
 
     @Test fun refusedManualPortPointsToTheConnectionScreenAndKeepsIdentityErrorsDistinct() {
         val refused = LocalAdb.ConnectFailed()
+        assertEquals(AudioSetupDiagnostics.Failure.WIRELESS_DISABLED,
+            AudioSetupDiagnostics.classify(LocalAdb.WirelessDisabled()))
+        assertEquals(R.string.s_wireless_resume, wirelessAudioSetupError(LocalAdb.WirelessDisabled(), false))
         assertEquals(R.string.s_audio_port_missing,
             wirelessAudioSetupError(LocalAdb.PortNotFound(), manualPort = false))
         assertEquals(R.string.s_audio_port_help, wirelessAudioSetupError(refused, manualPort = true))

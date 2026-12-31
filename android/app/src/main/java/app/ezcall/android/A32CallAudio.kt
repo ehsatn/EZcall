@@ -16,6 +16,10 @@ internal object A32CallAudio {
 
     fun selected(context: Context) = device() && CallAudio.Setup.method(context) == CallAudio.Setup.Method.ROOT
 
+    fun allowsRedirect(uid: Int, path: SimPath, redirect: Boolean, isolated: Boolean,
+                       method: HandsetMethod, micTrial: Boolean) =
+        uid == 0 && path == SimPath.SYSTEM && redirect && isolated && method == HandsetMethod.MUTE && !micTrial
+
     fun allows(uid: Int, path: SimPath, normal: Boolean, isolated: Boolean, method: HandsetMethod,
                micTrial: Boolean) = uid == 0 && normal && isolated && method == HandsetMethod.MUTE &&
         !micTrial && (path == SimPath.RX || path == SimPath.CALL_RX)
@@ -24,6 +28,10 @@ internal object A32CallAudio {
 /** Try to discover a missing modem output after starting capture on two Android 13 builds. */
 internal object Samsung13Recorder {
     fun selected(context: Context) = A22CallAudio.selected(context) || A32CallAudio.selected(context)
+
+    fun savedRedirect(route: CallAudioCalibration.Route?, media: CallMedia) =
+        route != null && !route.normal && route.sim == SimPath.SYSTEM && route.method == HandsetMethod.MUTE &&
+            route.media == media && !route.internet
 
     fun canProbe(inCall: Boolean, rx: Int?, tx: Int?, authorized: Boolean) =
         inCall && authorized && rx == 1 && (tx == 0 || tx == 1)
