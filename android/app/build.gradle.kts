@@ -41,6 +41,24 @@ tasks.configureEach {
     }
 }
 
+// A separate read-only process keeps optional diagnostic ioctls off the call audio thread.
+run {
+    val nativeDir = layout.buildDirectory.dir("generated/outputSurveyJni")
+    val source = file("src/main/cpp/output_survey.c")
+    val probes = gatewayTargets.map { (abi, target) ->
+        val binary = nativeDir.get().file("$abi/libezcall_survey.so").asFile
+        tasks.register<Exec>("buildOutputSurvey${target.first}") {
+            inputs.files(source, ndkClang)
+            outputs.file(binary)
+            doFirst { binary.parentFile.mkdirs() }
+            commandLine(ndkClang, "--target=${target.second}26", "-Os", "-Wall", "-Werror",
+                "-fPIE", "-pie", "-Wl,-z,max-page-size=16384", source, "-o", binary)
+        }
+    }
+    android.sourceSets["main"].jniLibs.directories.add(nativeDir.get().asFile.absolutePath)
+    tasks.named("preBuild").configure { dependsOn(probes) }
+}
+
 // Only the tested 64-bit Hanofer ROM uses this root-side mixer helper.
 run {
     val nativeDir = layout.buildDirectory.dir("generated/hanoferJni")
@@ -94,8 +112,8 @@ android {
         applicationId = "app.ezcall.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 127
-        versionName = "0.1.124"
+        versionCode = 128
+        versionName = "0.1.125"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

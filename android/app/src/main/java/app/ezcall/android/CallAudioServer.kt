@@ -282,6 +282,11 @@ class CallAudioServer private constructor(private val token: ByteArray) {
             !allowRedirect, requireIsolation, method, micTrial))
         private var modemProbe: String? = null
         private val txTrace = if (A32CallAudio.device()) A32TxTrace() else null
+        private val survey = if (calibration && !digital && !acoustic) OutputSurvey() else null
+
+        private fun surveyOutputs(phase: String) {
+            survey?.start(phase) { CallMicGain.AndroidPorts(checkNotNull(audio)).outputGraph() }
+        }
         private var txPreference: Boolean? = null
 
         private fun traceTx(phase: String) {
@@ -412,6 +417,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                     }
                     // TX can appear later than MODE_IN_CALL. Don't mute a handset with no available route.
                     if (!interceptionChecked) interceptionChecked = checkInterception()
+                    if (!interceptionChecked || (!samsungRecorder && !allowRedirect)) surveyOutputs("before")
                     if (interceptionChecked && record == null) {
                         isolateHanofer()
                         if (requireIsolation && (!handset.holdingSilence ||
@@ -565,6 +571,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 sink.play()
                 val silence = ByteArray(AudioBridge.FRAME_BYTES * 2 * sink.sampleRate / AudioBridge.SAMPLE_RATE)
                 val primed = sink.write(silence, 0, silence.size, AudioTrack.WRITE_NON_BLOCKING)
+                surveyOutputs(if (allowRedirect) "redirect" else "playing")
                 if (primed < 0) writeError = primed
                 check(primed >= 0) { "Uplink priming failed: $primed" }
                 val deadline = SystemClock.elapsedRealtime() + 250
@@ -801,8 +808,10 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                 "telephony_rx" to atOpenRx, "telephony_tx" to atOpenTx, "interceptable" to atOpenIntercept,
                 "playback" to playback, "rx_channels" to record?.channelCount, "rx_hz" to record?.sampleRate, "tx_hz" to track?.sampleRate
             )
-            val trace = txTrace?.encode() ?: return detail
-            return "$detail a32_tx=$trace".takeIf { it.length <= AudioDiagnostics.MAX_DETAIL } ?: detail
+            val trace = txTrace?.encode()?.let { " a32_tx=$it" }.orEmpty()
+            val base = (detail + trace).takeIf { it.length <= AudioDiagnostics.MAX_DETAIL } ?: detail
+            val extra = survey?.finish()?.takeIf { OutputSurvey.decode(it) != null } ?: return base
+            return "$base output_survey=$extra".takeIf { it.length <= AudioDiagnostics.MAX_DETAIL } ?: base
         }
 
         private fun sendEvidence(detail: String?) {
@@ -1663,6 +1672,7 @@ class CallAudioServer private constructor(private val token: ByteArray) {
                             continue
                         }
                         note("route")
+                        surveyOutputs(if (samsungRedirect) "redirect" else "playing")
                         val deadline = SystemClock.elapsedRealtime() + 220
                         var actual = routedOutput(sink)
                         while (actual?.type != AudioDeviceInfo.TYPE_TELEPHONY && waitForAudio(deadline))

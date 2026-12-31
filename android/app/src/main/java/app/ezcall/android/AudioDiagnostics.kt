@@ -3,12 +3,12 @@ package app.ezcall.android
 /** The helper and the report exchange only these technical fields, never audio or raw log text. */
 internal object AudioDiagnostics {
     const val COMPONENT_PREFIX = "Audio report component: "
-    const val MAX_DETAIL = 1536
+    const val MAX_DETAIL = 6144
     val localLevels = setOf("downlink_voiced_ms", "rx_raw_peak_rms", "rx_sent_peak_rms",
         "tx_input_peak_rms", "tx_output_peak_rms", "echo_suppressed_ms", "first_rx_voice_ms", "first_tx_voice_ms")
     private val localFlags = setOf("root_process", "port_permission", "rx_matched", "tx_matched", "capture_silenced")
     private val localFields = localLevels + localFlags + setOf("rx_ports", "tx_ports", "input_type", "end_mode",
-        "recorder_source", "a32_probe", "a22_probe", "a32_tx")
+        "recorder_source", "a32_probe", "a22_probe", "a32_tx", "output_survey")
     fun forUpload(attempt: Map<String, Any>) = attempt - localFields
     const val RECENT_ATTEMPTS = 8
 
@@ -42,6 +42,7 @@ internal object AudioDiagnostics {
         when (key) {
             "stage" -> value.takeIf(stages::contains)
             "a32_tx" -> A32TxTrace.decode(value)
+            "output_survey" -> OutputSurvey.decode(value)
             "stall" -> value.takeIf(stalls::contains)
             "direct" -> value.takeIf(directValues::contains)
             "uplink_check" -> value.takeIf { it == "reached" || it == "unknown" }
