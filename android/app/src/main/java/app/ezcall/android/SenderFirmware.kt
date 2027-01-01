@@ -53,6 +53,13 @@ internal enum class SenderFirmware(
     // Both CoC and Wi-Fi overflowed on normal calls. Leave startup buffering unchanged.
     GALAXY_A54_AUDIO("SM-A546E" to "A546EXXSPGZL1", normalBurstFrames = 3),
     GALAXY_A52_AUDIO("SM-A526B" to "A526BXXSCGYC1", prioritizeTx = true, deferRedirect = true),
+    GALAXY_A30S_RECORDER("SM-A307FN" to "A307FNXXS4CWH1"),
+    REDMI_9S_RECORDER("Redmi Note 9S" to "V14.0.3.0.SJWMIXM"),
+    EDGE_40_NEO_AUDIO("motorola edge 40 neo" to "4aaeba-0525d"),
+    REDMI_14S_AUDIO("2502FRA65G" to "OS4.0.1.0.XFOMIXM"),
+    REDMI_11S_AUDIO("2201117SY" to "V816.0.9.0.TKEMIXM"),
+    POCO_X6_AUDIO("2311DRK48G" to "OS3.0.9.0.WNLMIXM"),
+    REALME_3636_AUDIO("RMX3636" to "T.R4T2.230da25-42be"),
     MOTO_Z2_AUDIO("Moto Z (2)" to "10b08cba49"),
     OPPO_A77_AUDIO("CPH2339" to "S.270b831-12af1"),
     HONOR_RMO_AUDIO("RMO-NX1" to "7.1.0.337C185E7R2P4", normalBurstFrames = 3),
@@ -78,14 +85,24 @@ internal enum class SenderFirmware(
 
     // Both guided CoC offers lost the link before receiver readiness. Ordinary CoC calls started.
     fun calibrationMedia(preference: CallMediaPreference, paths: List<CallMedia>, guided: Boolean): CallMedia? {
+        if (this == EDGE_40_NEO_AUDIO && preference == CallMediaPreference.HYBRID &&
+            CallMedia.GATT in paths) return CallMedia.GATT
         if (this == NOTHING_PHONE_2A_CALIBRATION && guided && preference == CallMediaPreference.HYBRID &&
             CallMedia.GATT in paths) return CallMedia.GATT
         return preference.select(CallMedia.COC in paths, CallMedia.GATT in paths, CallMedia.WIFI in paths)
     }
 
-    fun retryRecorderPort(sdk: Int) = this == GALAXY_A31_RECORDER && sdk == 31
+    fun retryRecorderPort(sdk: Int) = (this == GALAXY_A31_RECORDER && sdk == 31) ||
+        (this == GALAXY_A30S_RECORDER && sdk == 30)
 
-    val supportsLiveTest get() = this == NOTHING_PHONE_2A_CALIBRATION || this == NOTHING_PHONE_2A_BLE ||
+    // Avoid a second recorder competing for call capture on these two builds.
+    fun skipPassiveMonitor(calibration: Boolean) = !calibration &&
+        (this == POCO_X6_AUDIO || this == REALME_3636_AUDIO)
+
+    fun pinLegacyInput(sdk: Int) = this == REDMI_9S_RECORDER && sdk == 31
+
+    val supportsLiveTest get() = this == REDMI_14S_AUDIO || this == REDMI_11S_AUDIO ||
+        this == NOTHING_PHONE_2A_CALIBRATION || this == NOTHING_PHONE_2A_BLE ||
         this == GALAXY_A73_AUDIO || this == GALAXY_A14_AUDIO || this == XIAOMI_MI_10T_PRO_AUDIO ||
         this == REDMI_OCEAN_AUDIO || this == GALAXY_A71_AUDIO || this == NOKIA_61_PL2_AUDIO ||
         this == GALAXY_A05_DZL1_AUDIO || this == GALAXY_A54_AUDIO || this == GALAXY_A52_AUDIO ||
@@ -121,7 +138,8 @@ internal enum class SenderFirmware(
 
     // Only tested Android 13 profiles may try a pinned output with full mute.
     // Keep the system recorder and normal call mode on both paths.
-    fun supportsAndroid13Tx(sdk: Int) = (this == GALAXY_A71_AUDIO || this == HONOR_RMO_AUDIO) && sdk == 33
+    fun supportsAndroid13Tx(sdk: Int) = (this == GALAXY_A71_AUDIO || this == HONOR_RMO_AUDIO ||
+        this == REDMI_11S_AUDIO) && sdk == 33
 
     fun supportsAndroid15Tx(sdk: Int) = sdk == 35 &&
         (this == NOKIA_61_PL2_AUDIO || this == GALAXY_A05_DZL1_AUDIO || this == MOTO_Z2_AUDIO)
@@ -132,13 +150,15 @@ internal enum class SenderFirmware(
         SimPath.TX_48 -> supportsAndroid13Tx(sdk) || supportsRateTrials(sdk)
         SimPath.TX_8 -> supportsAndroid13Tx(sdk) || supportsPath(SimPath.TX_16, sdk)
         SimPath.TX_16 -> (this == REDMI_OCEAN_AUDIO && sdk >= 34) || supportsRateTrials(sdk)
-        SimPath.CALL_RX -> (this == NOTHING_PHONE_2A_CALIBRATION || this == GALAXY_A14_AUDIO ||
+        SimPath.CALL_RX -> (this == REDMI_14S_AUDIO || this == NOTHING_PHONE_2A_CALIBRATION || this == GALAXY_A14_AUDIO ||
             this == REDMI_OCEAN_AUDIO) && sdk >= 34
         else -> true
     }
 
     // Both 48 and 16 kHz system writes completed silently on DXB1.
     fun systemUplinkRates(sim: SimPath) = when {
+        // The system track accepted 48 kHz on this ROM but the far end heard silence.
+        this == MOTO_Z2_AUDIO && sim == SimPath.SYSTEM -> listOf(16_000, 8_000, 48_000)
         this == GALAXY_A71_AUDIO && sim == SimPath.SYSTEM -> listOf(8_000, 16_000, 48_000)
         (this == XIAOMI_MI_10T_PRO_AUDIO || this == NOTHING_PHONE_2A_CALIBRATION) && sim == SimPath.RX ->
             TelephonyPcm.portRates(null)
