@@ -40,7 +40,7 @@ internal object Samsung13Recorder {
     @android.annotation.SuppressLint("SoonBlockedPrivateApi")
     private fun nativeRouteMethod(): java.lang.reflect.Method? {
         val uid = android.os.Process.myUid()
-        if (!(A32CallAudio.device() && uid == 0 || A22CallAudio.device() && uid == 2000)) return null
+        if (!(A32CallAudio.device() && uid == 0 || A22CallAudio.shellDevice() && uid == 2000)) return null
         return runCatching {
             AudioTrack::class.java.getDeclaredMethod("native_getRoutedDeviceId").apply { isAccessible = true }
         }.getOrNull()

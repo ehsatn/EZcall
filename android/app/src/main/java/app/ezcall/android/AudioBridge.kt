@@ -15,7 +15,7 @@ import kotlin.math.sin
 // Both sides prove the shared token before any audio flows. Messages are type, 16-bit length, payload.
 internal object AudioBridge {
     // All firmware profiles now include the local output survey during calibration.
-    const val VERSION = 90
+    const val VERSION = 91
     const val HANDSET_ISOLATION_FAILED = "Android couldn't keep audio off the sending phone."
     const val TELEPHONY_AUDIO_UNAVAILABLE = "Android doesn't expose the call audio route on this phone."
     const val SAMPLE_RATE = Opus.SAMPLE_RATE

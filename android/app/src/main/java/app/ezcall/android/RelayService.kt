@@ -534,9 +534,14 @@ internal class RelayService : Service() {
                             "route=${if (routePlan?.normal == false) "redirect" else "normal"}, attempt=$attempt, " +
                                 "media=${ConnectionJournal.audioTransport(media, transport?.internetAudio() == true)}, " +
                                 "downlink=$downlink, uplink=${if (uplink) "opus20" else "off"}")
-                        awaitAudioRoute(if (media == CallMedia.WIFI && !offeredPreparedWifi &&
-                            (bluetoothDroppedCall == callId || peer?.id in wifiProvenReceivers)) WIFI_SWITCH_TIMEOUT_MS
-                            else AUDIO_RECEIVER_TIMEOUT_MS)
+                        val edgeTest = calibration.running && calibration.callId == callId &&
+                            SenderFirmware.profile(Build.MODEL, Build.VERSION.INCREMENTAL) == SenderFirmware.EDGE_40_NEO_AUDIO
+                        awaitAudioRoute(when {
+                            edgeTest -> AUDIO_ROUTE_TIMEOUT_MS
+                            media == CallMedia.WIFI && !offeredPreparedWifi &&
+                                (bluetoothDroppedCall == callId || peer?.id in wifiProvenReceivers) -> WIFI_SWITCH_TIMEOUT_MS
+                            else -> AUDIO_RECEIVER_TIMEOUT_MS
+                        })
                     } else stopAudio(restart = true)
                 } finally {
                     key.fill(0)
